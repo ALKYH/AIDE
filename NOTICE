@@ -1,0 +1,21 @@
+AIDE
+Copyright 2026 ALKYH and AIDE contributors.
+
+Original AIDE source code is licensed under the Apache License, Version 2.0.
+The following notices and upstream licenses apply to their respective components.
+
+Miuix Compose UI and Preference
+https://github.com/compose-miuix-ui/miuix
+License text: app/src/main/assets/licenses/miuix.txt
+
+Shizuku API and provider
+https://github.com/RikkaApps/Shizuku-API
+Copyright (c) 2021 RikkaW. MIT License.
+License text: app/src/main/assets/licenses/shizuku-api.txt
+
+Gradle Wrapper scripts and bootstrap JAR are distributed by the Gradle project.
+https://github.com/gradle/gradle/blob/master/LICENSE
+
+Additional libraries resolved by Gradle are declared in app/build.gradle.kts.
+Tools obtained on demand, including Termux, JADX and Apktool, retain their
+upstream licenses. Repository links are also available in the app settings.

@@ -1,0 +1,139 @@
+package com.alky.aide
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URL
+import java.net.URI
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resumeWithException
+
+private val modelWorkers=ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,ArrayBlockingQueue(4)).apply {
+    allowCoreThreadTimeOut(true)
+}
+
+private fun HttpsURLConnection.readModelJson():JSONObject {
+    val bytes=inputStream.use { stream ->
+        val out=java.io.ByteArrayOutputStream()
+        val buffer=ByteArray(8192)
+        while(true){
+            val count=stream.read(buffer)
+            if(count<0)break
+            require(out.size()+count<=2*1024*1024){"模型响应超过 2 MB"}
+            out.write(buffer,0,count)
+        }
+        out.toByteArray()
+    }
+    return JSONObject(bytes.toString(Charsets.UTF_8))
+}
+
+fun msg(role:String, text:String)=JSONObject().put("role",role).put("content",text)
+private fun tool(name:String,description:String,vararg keys:String):JSONObject {
+    val props=JSONObject()
+    keys.forEach { props.put(it,JSONObject().put("type","string")) }
+    val spec=JSONObject().put("type","object").put("properties",props).put("required",JSONArray(keys.toList()))
+    return JSONObject().put("type","function").put("function",JSONObject().put("name",name).put("description",description).put("parameters",spec))
+}
+internal fun chatEndpoint(value: String): String {
+    val uri = runCatching { URI(value.trim()) }.getOrNull()
+    require(uri != null && uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() &&
+        uri.rawUserInfo == null && uri.rawFragment == null) { "请输入有效的 HTTPS 服务地址" }
+    val path = uri.rawPath.orEmpty().trimEnd('/')
+    val fullPath = when {
+        path.isEmpty() -> "/v1/chat/completions"
+        path.endsWith("/v1") -> path + "/chat/completions"
+        else -> path
+    }
+    return "https://" + uri.rawAuthority + fullPath + (uri.rawQuery?.let { "?" + it } ?: "")
+}
+
+class Agent(val endpoint:String,val model:String,val token:String,
+    private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) {
+    private fun open(address: String): HttpsURLConnection =
+        connect(URL(address)).apply {
+            instanceFollowRedirects=false
+            connectTimeout=20000
+            readTimeout=120000
+            setRequestProperty("Accept","application/json")
+            if(token.isNotBlank()) setRequestProperty("Authorization","Bearer "+token)
+        }
+
+    fun listModels(): List<String> {
+        val uri = URI(chatEndpoint(endpoint))
+        require(uri.rawPath.endsWith("/chat/completions")) { "此自定义地址请手动填写模型 ID" }
+        val address = uri.resolve("../models").toString() + (uri.rawQuery?.let { "?" + it } ?: "")
+        val conn = open(address)
+        try {
+            require(conn.responseCode in 200..299) { "模型列表 HTTP "+conn.responseCode+"，可手动填写模型 ID" }
+            val models = conn.readModelJson().getJSONArray("data")
+            return (0 until models.length()).mapNotNull { models.optJSONObject(it)?.optString("id") }
+                .filter { it.isNotBlank() }.distinct().sorted()
+        } finally { conn.disconnect() }
+    }
+
+    suspend fun next(history:JSONArray, allowed:Set<String>) = withTimeout(130_000L) {
+        suspendCancellableCoroutine { wait ->
+            val connection=AtomicReference<HttpsURLConnection?>()
+            val task=Runnable {
+                if(wait.isActive)wait.resumeWith(runCatching { step(history,allowed) { conn ->
+                    connection.set(conn)
+                    if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
+                } })
+            }
+            wait.invokeOnCancellation {
+                modelWorkers.remove(task)
+                connection.get()?.let { conn -> Thread({conn.disconnect()},"aide-model-close").apply {isDaemon=true;start()} }
+            }
+            try {modelWorkers.execute(task)} catch(e:java.util.concurrent.RejectedExecutionException){
+                wait.resumeWithException(IllegalStateException("模型请求繁忙，请稍后重试",e))
+            }
+        }
+    }
+
+    fun step(history:JSONArray,allowed:Set<String>, opened:(HttpsURLConnection)->Unit={}):JSONObject {
+        val conn=open(chatEndpoint(endpoint))
+        try {
+            opened(conn)
+            conn.requestMethod="POST"; conn.doOutput=true
+            conn.setRequestProperty("Content-Type","application/json")
+            val tools=JSONArray().put(tool("list_files","List project files")).put(tool("read_file","Read project source","path"))
+                .put(tool("read_lines","Read a numbered range, start is 1-based, count is 1-200","path","start","count"))
+                .put(tool("git_status","Inspect the current branch and changed files"))
+                .put(tool("git_diff","Inspect the working tree diff for one project file","path"))
+                .put(tool("list_artifacts","List available project APKs and their sizes"))
+                .put(tool("checkpoint_goal","Save verified progress and the next concrete action for this project's current goal.","progress","next"))
+                .put(tool("sandbox_inspect","Read visible controls in the current debug sandbox. Bounds use a 480x800 display."))
+                .put(tool("sandbox_frame","Observe the current sandbox image, 480x800."))
+                .put(tool("sandbox_tap","Tap one point inside the current sandbox, in 480x800 pixels","x","y"))
+                .put(tool("sandbox_type","Enter text in the focused sandbox input","text"))
+                .put(tool("sandbox_swipe","Swipe between two sandbox points in 480x800 pixels","x","y","endX","endY"))
+                .put(tool("sandbox_back","Go back in the active sandbox Activity"))
+                .put(tool("sandbox_open","Open the current project's on-device debugging session with user approval"))
+                .put(tool("sandbox_build","Build the project's separate, permission-restricted debug APK with user approval"))
+                .put(tool("sandbox_close","Close the current debugging session and revoke its grants"))
+                .put(tool("search_source","Find literal text in the project, returning file, 1-based line and column","query"))
+                .put(tool("replace_at","Review and replace exact text at a single 1-based source location","path","line","column","before","after"))
+                .put(tool("install_apk","Install the current lightweight APK using the user's device settings"))
+                .put(tool("gradle_build","Submit a Kotlin/Gradle build to Termux using selected release settings; inspect_release for results"))
+                .put(tool("inspect_release","Inspect selected release profile and latest Gradle job result"))
+                .put(tool("run_project_tests","Run the current Gradle repository's unit tests on the phone and return actual JUnit results"))
+                .put(tool("read_test_results","Read the current project's most recent test results"))
+                .put(tool("write_file","Propose creating or replacing a project file","path","content")).put(tool("build_apk","Request a local signed APK build"))
+            val enabled=JSONArray()
+            for(i in 0 until tools.length()) {
+                val item=tools.getJSONObject(i)
+                if(item.getJSONObject("function").getString("name") in allowed) enabled.put(item)
+            }
+            val payload=JSONObject().put("model",model).put("messages",history)
+            if(enabled.length()>0) payload.put("tools",enabled)
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
+            return conn.readModelJson().getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+        } finally {conn.disconnect()}
+    }
+}

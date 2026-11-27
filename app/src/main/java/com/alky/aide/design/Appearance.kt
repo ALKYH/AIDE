@@ -1,0 +1,190 @@
+package com.alky.aide
+
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+
+import android.content.SharedPreferences
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import java.util.Locale
+
+internal enum class VisualStyle(val title:String) {
+    GLASS("液态玻璃"), MATERIAL3("MD3"), CLASSIC("经典 MD")
+}
+
+@Immutable internal data class DisplayOptions(
+    val style:VisualStyle=VisualStyle.GLASS,
+    val glassLevel:Int=1,
+    val navLabels:Boolean=true,
+    val iconHints:Boolean=true,
+    val predictiveBack:Boolean=true
+)
+internal val LocalDisplay=staticCompositionLocalOf { DisplayOptions() }
+private val classicShapes=Shapes(
+    extraSmall=RoundedCornerShape(2.dp),small=RoundedCornerShape(4.dp),medium=RoundedCornerShape(4.dp),
+    large=RoundedCornerShape(8.dp),extraLarge=RoundedCornerShape(12.dp)
+)
+private val baseType=Typography()
+private val classicType=baseType.copy(
+    titleLarge=baseType.titleLarge.copy(fontSize=20.sp,fontWeight=FontWeight.Medium,letterSpacing=.15.sp),
+    labelLarge=baseType.labelLarge.copy(letterSpacing=.5.sp)
+)
+private val paletteStyles = linkedMapOf(
+    "原色" to null, "柔和" to com.materialkolor.PaletteStyle.TonalSpot,
+    "鲜明" to com.materialkolor.PaletteStyle.Vibrant, "表现" to com.materialkolor.PaletteStyle.Expressive,
+    "中性" to com.materialkolor.PaletteStyle.Neutral, "保真" to com.materialkolor.PaletteStyle.Fidelity,
+    "单色" to com.materialkolor.PaletteStyle.Monochrome
+)
+private val palettes=linkedMapOf("AIDE" to "14674F","海蓝" to "2168A5","鸢紫" to "8056A8","琥珀" to "A05B14")
+internal fun accentHex(input:String):String? = input.trim().removePrefix("#").takeIf {
+    it.matches(Regex("[0-9A-Fa-f]{6}"))
+}?.uppercase(Locale.ROOT)
+private fun color(hex:String)=Color(0xff000000.toInt() or hex.toInt(16))
+private fun ink(surface:Color)=if(surface.luminance()>.179f)Color.Black else Color.White
+private fun contrast(first:Color,second:Color):Float {
+    val a=first.luminance();val b=second.luminance()
+    return (maxOf(a,b)+.05f)/(minOf(a,b)+.05f)
+}
+private fun readable(seed:Color,background:Color):Color {
+    if(contrast(seed,background)>=4.5f)return seed
+    val end=ink(background)
+    var low=0f;var high=1f
+    repeat(10){
+        val mid=(low+high)/2
+        if(contrast(lerp(seed,end,mid),background)>=4.5f)high=mid else low=mid
+    }
+    return lerp(seed,end,high)
+}
+
+internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme {
+    val surface=lerp(if(dark)Color(0xff141414) else Color(0xfffcfbfa),seed,if(dark).045f else .025f)
+    val primary=readable(seed,surface)
+    val container=lerp(surface,seed,if(dark).40f else .18f)
+    val secondary=readable(lerp(seed,Color.Gray,.55f),surface)
+    val secondaryContainer=lerp(surface,secondary,.16f)
+    val text=lerp(ink(surface),seed,.09f)
+    fun layer(amount:Float)=lerp(surface,primary,amount)
+    return base.copy(primary=primary,onPrimary=ink(primary),primaryContainer=container,onPrimaryContainer=readable(seed,container),
+        secondary=secondary,onSecondary=ink(secondary),secondaryContainer=secondaryContainer,onSecondaryContainer=readable(secondary,secondaryContainer),
+        surface=surface,onSurface=text,background=surface,onBackground=text,surfaceTint=primary,
+        onSurfaceVariant=readable(secondary,surface),surfaceVariant=layer(.12f),surfaceContainerLowest=surface,
+        surfaceContainerLow=layer(.045f),surfaceContainer=layer(.075f),surfaceContainerHigh=layer(.11f),surfaceContainerHighest=layer(.15f),
+        outlineVariant=layer(.26f),inversePrimary=readable(seed,base.inverseSurface))
+}
+
+@Composable internal fun AideTheme(store:SharedPreferences,dark:Boolean,content:@Composable ()->Unit){
+    val styleName by pref(store,"visualStyle",VisualStyle.GLASS.name)
+    val strength by pref(store,"glassLevel","1")
+    val labels by pref(store,"navLabels","开")
+    val hints by pref(store,"iconHints","开")
+    val back by pref(store,"predictiveBack","开")
+    val palette by pref(store,"palette","AIDE")
+    val hex by pref(store,"accentHex","14674F")
+    val style=VisualStyle.entries.firstOrNull {it.name==styleName} ?: VisualStyle.GLASS
+    val display=DisplayOptions(style,strength.toIntOrNull()?.coerceIn(0,2) ?: 1,labels=="开",hints=="开",back=="开")
+    val base=if(dark)studioDark else studioLight
+    val context=LocalContext.current
+    val preset by pref(store,"paletteStyle","原色")
+    val variant=paletteStyles[preset]
+    val seed=if(palette=="系统" && Build.VERSION.SDK_INT>=31)
+        androidx.compose.ui.res.colorResource(android.R.color.system_accent1_500)
+        else color(palettes[palette] ?: accentHex(hex) ?: "14674F")
+    val scheme=when {
+        variant!=null->com.materialkolor.rememberDynamicColorScheme(seedColor=seed,isDark=dark,style=variant)
+        palette=="系统" && Build.VERSION.SDK_INT>=31->if(dark)dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        palette=="AIDE"->base
+        else->remember(base,palette,hex){accentScheme(base,color(palettes[palette] ?: accentHex(hex) ?: "14674F"),dark)}
+    }
+    val scene=remember {GlassScene()}
+    CompositionLocalProvider(LocalGlassScene provides scene,LocalDisplay provides display){
+        MaterialTheme(colorScheme=scheme,typography=if(style==VisualStyle.CLASSIC)classicType else baseType,
+            shapes=if(style==VisualStyle.CLASSIC)classicShapes else Shapes(),
+            motionScheme=if(style==VisualStyle.CLASSIC)MotionScheme.standard() else MotionScheme.expressive()){ AideMiuixTheme { AideHapticProvider(store,content) } }
+    }
+}
+
+@Composable internal fun AppearanceSettings(store:SharedPreferences){
+    var theme by pref(store,"theme","跟随系统")
+    var style by pref(store,"visualStyle",VisualStyle.GLASS.name)
+    var strength by pref(store,"glassLevel","1")
+    var palette by pref(store,"palette","AIDE")
+    var hex by pref(store,"accentHex","14674F")
+    var labels by pref(store,"navLabels","开")
+    var hints by pref(store,"iconHints","开")
+    var back by pref(store,"predictiveBack","开")
+    var preset by pref(store,"paletteStyle","原色")
+    var touch by pref(store,"interactionHaptics","开")
+    var dense by pref(store,"textHaptics","开")
+    var editor by rememberSaveable {mutableStateOf(false)}
+    var draft by rememberSaveable {mutableStateOf("")}
+    val scheme=MaterialTheme.colorScheme
+    SettingsSection("显示"){
+        SettingsChoice("明暗模式",listOf("跟随系统","浅色","深色"),theme){theme=it}
+        val selected=LocalDisplay.current.style
+        SettingsChoice("界面风格",VisualStyle.entries.map {it.title},selected.title){name->
+            style=VisualStyle.entries.first {it.title==name}.name
+        }
+        PanelExpansion(selected==VisualStyle.GLASS){
+            val levels=listOf("柔和","均衡","通透")
+            SettingSlider("玻璃质感",LocalDisplay.current.glassLevel,0..2,{levels[it]}){strength=it.toString()}
+        }
+    }
+    SettingsSection("颜色"){
+        val automatic="系统动态取色"
+        val custom="自定义颜色"
+        val options=palettes.keys.toList()+listOfNotNull(automatic.takeIf {Build.VERSION.SDK_INT>=31},custom)
+        val selected=when(palette){"系统"->automatic;"自定义"->custom;else->palette}
+        SettingsChoice("强调色",options,selected,startAction={
+            Box(Modifier.padding(end=12.dp).size(22.dp).background(scheme.primary,CircleShape))
+        }){name->
+            when(name){
+                automatic->palette="系统"
+                custom->{draft="#"+hex;editor=true}
+                else->palette=name
+            }
+        }
+        PanelExpansion(palette=="自定义"){SettingsLink("sun","编辑颜色","#"+hex){draft="#"+hex;editor=true}}
+        SettingsChoice("取色风格",paletteStyles.keys.toList(),preset){preset=it}
+    }
+    SettingsSection("触感反馈"){
+        SettingsSwitch("交互触感",touch=="开"){touch=if(it)"开" else "关"}
+        SettingsSwitch("选字与助手逐字触感",dense=="开",enabled=touch=="开"){dense=if(it)"开" else "关"}
+    }
+    SettingsSection("导航与交互"){
+        SettingsSwitch("显示底栏图标文字",labels=="开"){labels=if(it)"开" else "关"}
+        SettingsSwitch("长按工具图标显示说明",hints=="开"){hints=if(it)"开" else "关"}
+        SettingsSwitch("应用内预见性返回",back=="开",enabled=Build.VERSION.SDK_INT>=34,
+            summary=if(Build.VERSION.SDK_INT>=34)"从屏幕边缘滑动时预览上一页" else "需要 Android 14 或更高版本"){back=if(it)"开" else "关"}
+    }
+    DialogWhen(editor){
+        val valid=accentHex(draft)
+        WorkspaceDialog(onDismissRequest={editor=false},title="自定义强调色",text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Field(draft,{draft=it.take(16)},"十六进制颜色")
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Box(Modifier.size(22.dp).background(valid?.let(::color) ?: scheme.surfaceVariant,CircleShape))
+                    Text("输入六位 RGB 色值，如 #14674F",style=MaterialTheme.typography.bodySmall)
+                }
+            }
+        },confirmButton={WorkbenchButton({if(valid!=null){hex=valid;palette="自定义";editor=false}},enabled=valid!=null){Text("应用颜色")}},
+            dismissButton={WorkbenchButton({editor=false}){Text("取消")}})
+    }
+}

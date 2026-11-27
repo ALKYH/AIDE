@@ -1,0 +1,72 @@
+plugins {
+    id("com.android.application") version "9.5.3"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
+}
+android {
+    namespace = "com.alky.aide"
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    defaultConfig {
+        applicationId = "com.alky.aide"
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 2
+        versionName = "1.1"
+    }
+    buildFeatures { compose = true; aidl = true }
+    packaging.resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
+}
+androidComponents.onVariants { variant ->
+    variant.outputs.forEach { output -> output.outputFileName.set("AIDE-${variant.name}.apk") }
+}
+
+dependencies {
+    implementation("androidx.core:core-splashscreen:1.2.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    implementation("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
+    implementation("org.codehaus.janino:janino:3.1.12")
+    implementation("com.jakewharton.android.repackaged:dalvik-dx:16.0.1")
+
+    val miuixVersion = "0.9.4"
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuixVersion")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuixVersion")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.material3:material3:1.5.0")
+    implementation("com.materialkolor:material-kolor:3.0.1")
+    implementation("com.android.tools.build:apksig:9.5.3")
+}
+
+
+
+// Package the exact wrapper and launcher sources used by this checkout for project export.
+val projectKit by tasks.registering(Sync::class) {
+    from(rootProject.projectDir) { include("gradlew", "gradlew.bat", "gradle/wrapper/gradle-wrapper.jar") }
+    from(rootProject.file("preview/src/main")) {
+        include("AndroidManifest.xml", "java/dev/local/preview/Preview.kt")
+        into("app/src/main")
+    }
+    into(layout.buildDirectory.dir("generated/project-kit/project-kit"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/project-kit").get().asFile)
+tasks.named("preBuild") { dependsOn(projectKit) }
+
+val previewRuntime = configurations.create("previewRuntime") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+dependencies {
+    add(previewRuntime.name, project(path = ":preview", configuration = "previewRuntimeElements"))
+}
+
+val runtimeAssetsDirectory = layout.buildDirectory.dir("generated/preview-runtime")
+val packagePreviewRuntime by tasks.registering(Sync::class) {
+    from(previewRuntime)
+    include("*.apk")
+    rename { "runtime.bin" }
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    into(runtimeAssetsDirectory)
+}
+android.sourceSets["main"].assets.srcDir(runtimeAssetsDirectory.get().asFile)
+tasks.named("preBuild") { dependsOn(packagePreviewRuntime) }

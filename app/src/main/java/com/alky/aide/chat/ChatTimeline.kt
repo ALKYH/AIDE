@@ -1,0 +1,72 @@
+package com.alky.aide
+
+import android.content.SharedPreferences
+import androidx.compose.runtime.compositionLocalOf
+import androidx.core.content.edit
+import org.json.JSONObject
+import java.util.UUID
+
+internal val messageSeparator=Regex("\n\n(?=(?:你|助手|工具) · )")
+internal data class ChatLine(val offset:Int,val text:String)
+internal fun chatLines(transcript:String):List<ChatLine>{
+    var offset=0
+    return transcript.split(messageSeparator).map { line->ChatLine(offset,line).also {offset+=line.length+2} }
+}
+internal class ChatTimeline(val prefs:SharedPreferences){
+    val thread:String get()=prefs.getString("chatThread","first") ?: "first"
+    fun turnKey(offset:Int)="turn.$thread.$offset"
+    fun openTurn(offset:Int,id:String){prefs.edit(commit=true){putString(turnKey(offset),id)}}
+    private fun tool(id:String)=runCatching {JSONObject(prefs.getString("call.$id","{}")!!)}.getOrDefault(JSONObject())
+    fun attachLog(id:String,file:java.io.File){
+        val record=tool(id)
+        if(record.optString("state")=="running")prefs.edit {putString("call.$id",record.put("log",file.path).toString())}
+    }
+    fun startCall(name:String,arguments:JSONObject,turn:String):String{
+        val id=UUID.randomUUID().toString()
+        val detail=arguments.keys().asSequence().filter {it!="content"}.take(4).joinToString("\n"){key->"$key · "+arguments.optString(key).take(240)}
+        val record=JSONObject().put("name",name).put("turn",turn).put("state","running").put("detail",detail.ifBlank {"正在执行 $name"})
+        prefs.edit {putString("call.$id",record.toString())}
+        return id
+    }
+    fun finishCall(id:String,state:String,detail:String){
+        val record=tool(id)
+        if(record.optString("state")!="running")return
+        val summary=if(record.optString("name")=="list_files" && state=="ok")"已列出 "+detail.lineSequence().count {it.isNotBlank()}+" 个文件"
+            else detail.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
+        record.put("state",state).put("detail",detail.take(6000)).put("summary",summary).put("end",System.currentTimeMillis())
+        prefs.edit {putString("call.$id",record.toString())}
+    }
+    fun interruptOrphans(){
+        val delegated=prefs.all.filterKeys {it.startsWith("gradleCard.")}.values
+        prefs.all.keys.filter {it.startsWith("call.") && it.removePrefix("call.") !in delegated}.forEach {key->finishCall(key.removePrefix("call."),"stopped","上一次执行已中断")}
+    }
+    fun finishJob(job:String,ok:Boolean,detail:String){
+        val key="gradleCard.$job"
+        val id=prefs.getString(key,null) ?: return
+        finishCall(id,if(ok)"ok" else "failed",detail)
+        tool(id).optString("log").takeIf {it.endsWith("/build-results/$job.log")}?.let {java.io.File(it).delete()}
+        prefs.edit {remove(key);remove("pendingTurn."+tool(id).optString("turn"))}
+    }
+    fun trackJob(job:String,id:String){
+        prefs.edit(commit=true){putString("gradleCard.$job",id);putString("pendingTurn."+tool(id).optString("turn"),job)}
+    }
+    fun history(transcript:String):String {
+        var withdrawn=false
+        return buildString {
+            for((offset,line) in chatLines(transcript)){
+                if(line.startsWith("你 · ")){
+                    val id=prefs.getString(turnKey(offset),null)
+                    withdrawn=id!=null && prefs.getBoolean("undone.$id",false)
+                }
+                if(withdrawn)continue
+                if(line.startsWith("工具 · @")){
+                    val record=tool(line.removePrefix("工具 · @"))
+                    appendLine("工具 · "+record.optString("name")+" · "+record.optString("detail").take(400))
+                } else appendLine(line)
+            }
+        }.takeLast(12000)
+    }
+}
+internal data class TimelineActions(val data:ChatTimeline,val busy:Boolean,val undo:(String)->Unit,
+    val pendingCall:String?,val proposal:String,val decide:(Boolean)->Unit)
+internal val LocalTimeline=compositionLocalOf<TimelineActions?> {null}

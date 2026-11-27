@@ -1,0 +1,65 @@
+// Applied only to the throwaway checkout used for a sandbox build.
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
+
+def kit = new File(System.getProperty("aide.sandbox.kit"))
+def suffix = System.getProperty("aide.sandbox.suffix")
+if (!(suffix ==~ /\.aidesbx[0-9a-f]{12}/)) throw new GradleException("Invalid sandbox id")
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin("com.android.application") {
+        project.androidComponents.finalizeDsl { android ->
+            def debug = android.buildTypes.getByName("debug")
+            debug.applicationIdSuffix = (debug.applicationIdSuffix ?: "") + suffix
+            def sources = android.sourceSets.getByName("debug")
+            sources.java.srcDir(new File(kit, "java"))
+            def factory = DocumentBuilderFactory.newInstance()
+            factory.namespaceAware = true
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            def builder = factory.newDocumentBuilder()
+            def original = sources.manifest.srcFile
+            def doc = original.isFile() ? builder.parse(original) : builder.newDocument()
+            def root = doc.documentElement ?: doc.appendChild(doc.createElement("manifest"))
+            def ns = "http://schemas.android.com/apk/res/android"
+            root.setAttributeNS("http://www.w3.org/2000/xmlns/","xmlns:android",ns)
+            def toolsNs = "http://schemas.android.com/tools"
+            root.setAttributeNS("http://www.w3.org/2000/xmlns/","xmlns:tools",toolsNs)
+            ["uses-permission","uses-permission-sdk-23"].each { tag ->
+                def entries = root.getElementsByTagName(tag)
+                while(entries.length>0) root.removeChild(entries.item(0))
+                def marker = doc.createElement(tag)
+                marker.setAttributeNS(toolsNs,"tools:node","removeAll")
+                root.appendChild(marker)
+            }
+            def app = root.getElementsByTagName("application").item(0) ?: root.appendChild(doc.createElement("application"))
+            // Changes apply only to the separate debug package.
+            def activities = [] as Set
+            android.sourceSets.each { source ->
+                def file = source.manifest.srcFile
+                if(file.isFile()){
+                    def other = builder.parse(file).getElementsByTagName("activity")
+                    for(int i=0;i<other.length;i++) activities.add(other.item(i).getAttributeNS(ns,"name"))
+                }
+            }
+            activities.findAll {it}.each { name ->
+                def nodes = app.getElementsByTagName("activity")
+                def activity = (0..<nodes.length).collect {nodes.item(it)}.find {it.getAttributeNS(ns,"name")==name}
+                if(activity==null){activity=doc.createElement("activity");activity.setAttributeNS(ns,"android:name",name);app.appendChild(activity)}
+                activity.setAttributeNS(ns,"android:supportsPictureInPicture","true")
+                activity.setAttributeNS(ns,"android:resizeableActivity","true")
+                def replace = activity.getAttributeNS(toolsNs,"replace").tokenize(",").collect {it.trim()} + ["android:supportsPictureInPicture","android:resizeableActivity"]
+                activity.setAttributeNS(toolsNs,"tools:replace",replace.unique().join(","))
+            }
+            def service = doc.createElement("service")
+            service.setAttributeNS(ns,"android:name","dev.aide.sandbox.DebugGuest")
+            service.setAttributeNS(ns,"android:exported","true")
+            service.setAttributeNS(ns,"android:permission","com.alky.aide.permission.DEBUG_PROJECT")
+            app.appendChild(service)
+            def manifest = new File(project.layout.buildDirectory.get().asFile,"aideSandbox/AndroidManifest.xml")
+            manifest.parentFile.mkdirs()
+            TransformerFactory.newInstance().newTransformer().transform(new DOMSource(doc),new StreamResult(manifest))
+            sources.manifest.srcFile(manifest)
+        }
+    }
+}

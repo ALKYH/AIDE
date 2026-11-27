@@ -1,0 +1,14 @@
+<resources>
+    <color name="aide_green">#3DDC84</color>
+    <color name="aide_ink">#18251E</color>
+    <color name="aide_paper">#F9FAF7</color>
+    <!-- Shared 96 × 28 artwork for the system starting window and the chat header. -->
+    <string name="aide_letter_a" translatable="false">M0,28 L10.3,0 H18.7 L29,28 H21.1 L19.3,22.5 H9.5 L7.7,28 Z M11.5,16.4 H17.3 L14.4,7.4 Z</string>
+    <string name="aide_letters_ide" translatable="false">M33,0 H40.5 V28 H33 Z M47,0 H58.2 C67.1,0 72.4,4.7 72.4,13.9 C72.4,23 66.9,28 58.1,28 H47 Z M54.4,6.3 V21.7 H57.8 C62.5,21.7 64.8,19.2 64.8,13.9 C64.8,8.6 62.4,6.3 57.8,6.3 Z M77,0 H96 V6.2 H84.4 V10.8 H94.5 V16.8 H84.4 V21.8 H96 V28 H77 Z</string>
+    <style name="AideLaunchBase" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/aide_paper</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/aide_splash_mark</item>
+        <item name="postSplashScreenTheme">@android:style/Theme.Material.Light.NoActionBar</item>
+    </style>
+    <style name="AideLaunch" parent="AideLaunchBase"/>
+</resources>

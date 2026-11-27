@@ -1,0 +1,160 @@
+package com.alky.aide
+
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+internal const val offlineModel = "本地助手"
+
+internal class ModelSession : ViewModel() {
+    private var sessionEndpoint = ""
+    private var sessionKey = ""
+
+    private fun vault(context: Context) =
+        EncryptedConnection(context, "model-connection", "aide-model-api-key")
+
+    fun saved(context: Context, address: String) = address.isNotEmpty() && vault(context).name == address
+
+    fun key(context: Context, address: String): String {
+        if (address == sessionEndpoint) return sessionKey
+        val store = vault(context)
+        return if (address.isNotEmpty() && store.name == address) store.read() else ""
+    }
+
+    fun update(context: Context, address: String, key: String, persist: Boolean) {
+        val store = vault(context)
+        if (persist && key.isNotEmpty()) store.save(address, key) else store.clear()
+        sessionEndpoint = address
+        sessionKey = key
+    }
+}
+
+@Composable
+internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives: String, selected: String,
+    session: ModelSession, onLocal: () -> Unit, onClear: () -> Unit, onSave: (String, String, String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var remote by remember { mutableStateOf(selected != offlineModel) }
+    var address by remember { mutableStateOf(endpoint) }
+    var model by remember { mutableStateOf(defaultModel) }
+    var otherModels by remember { mutableStateOf(alternatives) }
+    var token by remember { mutableStateOf(session.key(context, endpoint)) }
+    var persist by remember { mutableStateOf(session.saved(context, endpoint)) }
+    var feedback by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var discovered by remember { mutableStateOf<List<String>?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun online(list: Boolean) {
+        val url = runCatching { chatEndpoint(address) }.getOrElse { feedback = it.message.orEmpty(); return }
+        val client = Agent(url, model.trim(), token.trim())
+        busy = true
+        feedback = ""
+        scope.launch {
+            try {
+                if (list) {
+                    val ids = withContext(Dispatchers.IO) { client.listModels() }
+                    if (ids.isEmpty()) feedback = "服务返回了空列表，可手动填写模型 ID" else discovered = ids
+                } else {
+                    withContext(Dispatchers.IO) {
+                        client.step(JSONArray().put(msg("user", "Reply OK.")), emptySet())
+                    }
+                    feedback = "连接成功 · " + client.model
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { feedback = e.localizedMessage ?: "请求失败" }
+            finally { busy = false }
+        }
+    }
+
+    SettingsSection("服务提供方"){
+        top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=offlineModel,selected=!remote,
+            summary="离线处理项目文件、构建和安装指令",enabled=!busy,onClick={remote=false;feedback=""})
+        top.yukonga.miuix.kmp.preference.RadioButtonPreference(title="远程模型",selected=remote,
+            enabled=!busy,onClick={remote=true;feedback=""})
+    }
+    PanelExpansion(remote){Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+        SettingsSection("服务连接"){
+            SettingsForm {
+                AideInput(address,{
+                    if(it!=address){token="";address=it;feedback=""}
+                },enabled=!busy,label="HTTPS 服务地址")
+                Text("支持 /v1 或完整的 Chat Completions 地址",style=MaterialTheme.typography.bodySmall)
+                top.yukonga.miuix.kmp.basic.TextField(token,{token=it;feedback=""},Modifier.fillMaxWidth(),
+                    enabled=!busy,singleLine=true,label="API 密钥（可选）",visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
+            }
+            ToggleRow("在此设备加密保存密钥",persist,enabled=!busy){persist=it}
+        }
+        SettingsSection("模型"){
+            SettingsForm {
+                AideInput(model,{model=it;feedback=""},enabled=!busy,label="默认模型 ID")
+                AideInput(otherModels,{otherModels=it;feedback=""},enabled=!busy,label="快捷切换的模型（每行一个）",maxLines=8)
+            }
+            SettingsAction("获取模型列表",enabled=!busy && address.isNotBlank()){online(true)}
+            SettingsAction("测试连接",enabled=!busy && address.isNotBlank() && model.isNotBlank()){online(false)}
+        }
+    }}
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (feedback.isNotBlank()) SettingsCard {SettingsInfo("配置状态",feedback)}
+    WorkbenchButton({
+        try {
+            if (remote) {
+                val url = chatEndpoint(address)
+                val id = model.trim()
+                require(id.isNotEmpty() && id != offlineModel) { "请输入远程模型 ID" }
+                val choices = otherModels.lines().map(String::trim).filter { it.isNotEmpty() && it != offlineModel }
+                    .distinct().joinToString("\n")
+                session.update(context, url, token.trim(), persist)
+                onSave(url, id, choices)
+                address = url
+            } else onLocal()
+            feedback = if (remote) "已保存，当前使用 " + model.trim() else "已使用本地助手"
+        } catch (e: Exception) { feedback = e.localizedMessage ?: "保存失败" }
+    }, enabled = !busy,emphasis=WorkbenchEmphasis.Primary) { Text("保存模型配置") }
+    if (endpoint.isNotEmpty()) SettingsCard {
+        SettingsAction("移除远程配置",enabled=!busy){confirmClear=true}
+    }
+    DialogWhen(confirmClear){WorkspaceDialog(onDismissRequest = { confirmClear = false },
+        title="移除远程配置？",
+        text = { Text("将清除服务地址、模型列表和设备上的密钥，并切回本地助手。") },
+        confirmButton = { WorkbenchButton({
+            session.update(context, "", "", false)
+            onClear()
+            address = ""; model = ""; otherModels = ""; token = ""; persist = false
+            remote = false; confirmClear = false; feedback = "已移除远程配置"
+        }) { Text("移除") } },
+        dismissButton = { WorkbenchButton({ confirmClear = false }) { Text("取消") } })}
+    DialogRequest(discovered){ ids ->
+        var filter by remember { mutableStateOf("") }
+        WorkspaceDialog(onDismissRequest = { discovered = null }, title="选择模型",
+            text = {
+                Column {
+                    Field(filter, { filter = it }, "搜索模型 ID")
+                    val matches = ids.filter { it.contains(filter, ignoreCase = true) }
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        if (matches.isEmpty()) item { Text("没有匹配的模型", Modifier.padding(12.dp)) }
+                        items(matches, key = { it }) { id ->
+                            top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=id,selected=id==model,
+                                onClick={model=id;feedback="";discovered=null})
+                        }
+                    }
+                }
+            }, confirmButton = { WorkbenchButton({ discovered = null }) { Text("关闭") } })
+    }
+}
