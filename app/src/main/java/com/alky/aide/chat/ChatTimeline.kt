@@ -7,12 +7,18 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal val messageSeparator=Regex("\n\n(?=(?:你|助手|工具) · )")
+// Quote role-looking paragraphs inside Markdown without changing historical turn offsets.
+private val quotedRole=Regex("\n\n(?=\u2063*(?:你|助手|工具) · )")
+private val storedRole=Regex("\n\n\u2063(?=\u2063*(?:你|助手|工具) · )")
+internal fun encodeChatLine(text:String)=text.replace(quotedRole,"\n\n\u2063")
 internal data class ChatLine(val offset:Int,val text:String)
 internal fun chatLines(transcript:String):List<ChatLine>{
+    if(transcript.isEmpty())return emptyList()
     var offset=0
-    return transcript.split(messageSeparator).map { line->ChatLine(offset,line).also {offset+=line.length+2} }
+    return transcript.split(messageSeparator).map { line->ChatLine(offset,line.replace(storedRole,"\n\n")).also {offset+=line.length+2} }
 }
 internal class ChatTimeline(val prefs:SharedPreferences){
+    val rows=ConversationRows()
     val thread:String get()=prefs.getString("chatThread","first") ?: "first"
     fun turnKey(offset:Int)="turn.$thread.$offset"
     fun openTurn(offset:Int,id:String){prefs.edit(commit=true){putString(turnKey(offset),id)}}
@@ -28,22 +34,24 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         prefs.edit {putString("call.$id",record.toString())}
         return id
     }
-    fun finishCall(id:String,state:String,detail:String){
+    fun finishCall(id:String,state:String,detail:String,tail:String=""){
         val record=tool(id)
         if(record.optString("state")!="running")return
         val summary=if(record.optString("name")=="list_files" && state=="ok")"已列出 "+detail.lineSequence().count {it.isNotBlank()}+" 个文件"
             else detail.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
+        if(tail.isNotEmpty())record.put("tail",tail.takeLast(8000))
         record.put("state",state).put("detail",detail.take(6000)).put("summary",summary).put("end",System.currentTimeMillis())
         prefs.edit {putString("call.$id",record.toString())}
     }
     fun interruptOrphans(){
-        val delegated=prefs.all.filterKeys {it.startsWith("gradleCard.")}.values
-        prefs.all.keys.filter {it.startsWith("call.") && it.removePrefix("call.") !in delegated}.forEach {key->finishCall(key.removePrefix("call."),"stopped","上一次执行已中断")}
+        val saved=prefs.all
+        val delegated=saved.filterKeys {it.startsWith("gradleCard.")}.values.toSet()
+        saved.keys.filter {it.startsWith("call.") && it.removePrefix("call.") !in delegated}.forEach {key->finishCall(key.removePrefix("call."),"stopped","上一次执行已中断")}
     }
-    fun finishJob(job:String,ok:Boolean,detail:String){
+    fun finishJob(job:String,ok:Boolean,detail:String,tail:String=""){
         val key="gradleCard.$job"
         val id=prefs.getString(key,null) ?: return
-        finishCall(id,if(ok)"ok" else "failed",detail)
+        finishCall(id,if(ok)"ok" else "failed",detail,tail)
         tool(id).optString("log").takeIf {it.endsWith("/build-results/$job.log")}?.let {java.io.File(it).delete()}
         prefs.edit {remove(key);remove("pendingTurn."+tool(id).optString("turn"))}
     }

@@ -38,8 +38,9 @@ fun AideWordmark(modifier: Modifier = Modifier) {
     }
 }
 
-internal fun SplashScreenViewProvider.exitTo(target: Rect?, headerAlpha: (Float) -> Unit) {
+internal fun SplashScreenViewProvider.exitTo(target: Rect?, onFrame: (Float, Float) -> Unit) {
     if (target == null || target.isEmpty || iconView.width == 0 || !ValueAnimator.areAnimatorsEnabled()) {
+        onFrame(1f,1f)
         remove()
         return
     }
@@ -49,7 +50,7 @@ internal fun SplashScreenViewProvider.exitTo(target: Rect?, headerAlpha: (Float)
     val dy = target.center.y - (position[1] + icon.height / 2f)
     // The 288-unit splash drawable has 168 units of visible lettering.
     val endScale = target.width / (icon.width * (168f / 288f))
-    headerAlpha(0f)
+    onFrame(0f,0f)
     ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 480
         interpolator = PathInterpolator(0.35f, 0f, 0.15f, 1f)
@@ -62,11 +63,11 @@ internal fun SplashScreenViewProvider.exitTo(target: Rect?, headerAlpha: (Float)
             view.background?.mutate()?.alpha = (255 * (1f - t)).toInt()
             val handoff = ((t - .8f) / .2f).coerceIn(0f, 1f)
             icon.alpha = 1f - handoff
-            headerAlpha(handoff)
+            onFrame(handoff,((t-.12f)/.76f).coerceIn(0f,1f))
         }
         addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
-                headerAlpha(1f)
+                onFrame(1f,1f)
                 remove()
             }
         })

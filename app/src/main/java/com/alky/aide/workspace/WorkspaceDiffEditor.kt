@@ -1,5 +1,13 @@
 package com.alky.aide
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,7 +58,7 @@ internal fun diffLines(patch:String):List<DiffLine> = buildList {
     }
 }
 
-@Composable internal fun WorkspaceDiffEditor(ws:Workspace,request:WorkspaceDiffRequest,revision:Int,font:Int,close:()->Unit){
+@Composable internal fun WorkspaceDiffEditor(ws:Workspace,request:WorkspaceDiffRequest,revision:Int,font:Int,close:()->Unit,edit:(Int)->Unit){
     var layer by rememberSaveable(request){mutableStateOf(request.layer)}
     var lines by remember(request,layer,revision){mutableStateOf<List<DiffLine>?>(null)}
     var error by remember(request,layer,revision){mutableStateOf<String?>(null)}
@@ -65,29 +73,85 @@ internal fun diffLines(patch:String):List<DiffLine> = buildList {
     val green=if(dark)Color(0xff84dca6) else Color(0xff17633b)
     val red=if(dark)Color(0xffffa69e) else Color(0xff952e31)
     val style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,fontSize=font.sp,lineHeight=(font+5).sp)
+    val rows=remember(lines){
+        val patch=lines.orEmpty()
+        val firstHunk=patch.indexOfFirst {it.sign=='@'}
+        if(firstHunk>0)patch.subList(firstHunk,patch.size) else patch
+    }
+    val hunks=remember(rows){rows.indices.filter {rows[it].sign=='@'}}
+    val counts=remember(rows){rows.count {it.sign=='+'} to rows.count {it.sign=='-'}}
+    val list=key(request,layer){rememberLazyListState()}
+    val scope=rememberCoroutineScope()
+    val at by remember(list,hunks){derivedStateOf {hunks.indexOfLast {it<=list.firstVisibleItemIndex}}}
+    val next=hunks.getOrNull(at+1)
+    val previous=hunks.lastOrNull {it<list.firstVisibleItemIndex}
+    val fileAvailable=remember(ws,request,layer,revision){request.commit==null && layer=="工作区" &&
+        runCatching {ws.file(request.path).isFile}.getOrDefault(false)}
+    var wrap by rememberSaveable {mutableStateOf(true)}
+    val horizontal=key(request,layer){rememberScrollState()}
+    val gutterStyle=MaterialTheme.typography.labelSmall.copy(fontFamily=FontFamily.Monospace)
     Column(Modifier.fillMaxSize()){
         GroupCard {
             val comparison=request.commit?.let {"提交 "+it.take(10)} ?: if(layer=="暂存区")"HEAD → 暂存区" else "暂存区 → 工作区"
-            WorkspacePanelHeader("文件差异",comparison){ActionIcon("back","关闭差异",onClick=close)}
-            Text(oldPath?.let {"$it → "+request.path} ?: request.path,Modifier.padding(start=16.dp,end=16.dp,bottom=10.dp),style=MaterialTheme.typography.bodySmall)
+            WorkspacePanelHeader(request.path.substringAfterLast('/'),comparison){
+                if(fileAvailable)ActionIcon("code","编辑工作区文件"){
+                    edit(rows.asSequence().drop(list.firstVisibleItemIndex).firstNotNullOfOrNull {it.new} ?: 1)
+                }
+                ActionIcon("close","关闭差异",onClick=close)
+            }
+            if(oldPath!=null || '/' in request.path)Text(oldPath?.let {"$it → "+request.path} ?: request.path,Modifier.padding(start=16.dp,end=16.dp),
+                maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
             if(request.both)TabRowWithContour(listOf("工作区","暂存区"),if(layer=="工作区")0 else 1,
                 onTabSelected={layer=if(it==0)"工作区" else "暂存区"},modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp),height=40.dp)
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                Text("+${counts.first}",color=green,style=gutterStyle);Spacer(Modifier.width(6.dp))
+                Text("−${counts.second}",color=red,style=gutterStyle);Spacer(Modifier.weight(1f))
+                if(hunks.isNotEmpty())Text("${(at+1).coerceAtLeast(1)} / ${hunks.size}",style=gutterStyle)
+                ActionIcon("up","上一处变更",previous!=null){previous?.let {scope.launch {list.scrollToItem(it)}}}
+                ActionIcon("down","下一处变更",next!=null){next?.let {scope.launch {list.scrollToItem(it)}}}
+                WorkbenchButton({wrap=!wrap}){Text(if(wrap)"自动换行" else "横向滚动")}
+            }
         }
-        val rows=lines
-        if(rows==null)Text(error ?: "正在读取差异…",Modifier.padding(12.dp))
-        else key(request,layer){
-            LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(top=6.dp,bottom=LocalDockInset.current+64.dp)){
-                items(rows){line->
-                    val ink=when(line.sign){'+'->green;'-'->red;'@'->scheme.primary;else->scheme.onSurface}
-                    val bg=if(line.sign in "+-@")lerp(scheme.surface,ink,if(dark).15f else .10f) else scheme.surface
-                    Row(Modifier.fillMaxWidth().background(bg).padding(start=4.dp,end=8.dp,top=1.dp,bottom=1.dp)){
-                        if(line.old!=null || line.new!=null){
-                            val gutter=MaterialTheme.typography.labelSmall.copy(fontFamily=FontFamily.Monospace)
-                            Text(line.old?.toString().orEmpty(),Modifier.widthIn(min=30.dp),style=gutter,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                            Text(line.new?.toString().orEmpty(),Modifier.widthIn(min=30.dp),style=gutter,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                            Text(line.sign.toString(),Modifier.width(20.dp),color=ink,style=style,textAlign=TextAlign.Center)
+        if(lines==null)Text(error ?: "正在读取差异…",Modifier.padding(12.dp))
+        else {
+            if(hunks.isNotEmpty())Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.width(82.dp)){
+                    Text("旧",Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                    Text("新",Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                    Spacer(Modifier.width(18.dp))
+                }
+                Text("代码",Modifier.padding(start=5.dp),style=gutterStyle,color=scheme.onSurfaceVariant)
+            }
+            BoxWithConstraints(Modifier.fillMaxSize()){
+                val viewport=maxWidth
+                // One horizontal viewport keeps every unwrapped line at the same code column.
+                val lineWidth=if(wrap)Modifier.width(viewport) else Modifier.widthIn(min=viewport)
+                Box(if(wrap)Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(horizontal)){
+                    LazyColumn(modifier=lineWidth.fillMaxHeight(),state=list,
+                        contentPadding=PaddingValues(top=4.dp,bottom=LocalDockInset.current+60.dp)){
+                        items(rows.size,contentType={rows[it].sign}){index->
+                            val line=rows[index]
+                            val ink=when(line.sign){'+'->green;'-'->red;'@'->scheme.primary;else->scheme.onSurfaceVariant}
+                            val bg=if(line.sign in "+-@")lerp(scheme.surface,ink,if(dark).15f else .09f) else scheme.surface
+                            val code=line.new!=null || line.old!=null
+                            Row(lineWidth.background(bg),verticalAlignment=Alignment.Top){
+                                if(code){
+                                    Row(Modifier.width(82.dp).then(if(fileAvailable && line.new!=null)
+                                        Modifier.clickable(onClickLabel="编辑第 ${line.new} 行"){edit(line.new)} else Modifier)
+                                        .padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Text(line.old?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                                        Text(line.new?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                                        Text(line.sign.toString(),Modifier.width(18.dp),color=ink,style=gutterStyle,textAlign=TextAlign.Center)
+                                    }
+                                }
+                                val content=remember(line,dark){
+                                    val raw=AnnotatedString(line.text.ifEmpty {" "})
+                                    if(code)highlight(raw,dark).text else raw
+                                }
+                                SelectionContainer {Text(content,Modifier.padding(start=5.dp,end=8.dp,top=1.dp,bottom=1.dp),
+                                    style=style,color=if(code)scheme.onSurface else ink,softWrap=wrap)}
+                            }
                         }
-                        SelectionContainer {Text(line.text.ifEmpty {" "},style=style,color=ink)}
                     }
                 }
             }

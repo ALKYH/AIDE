@@ -9,7 +9,7 @@
 ![Miuix 0.9.4](https://img.shields.io/badge/Miuix-0.9.4-275987?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-465362?style=flat-square)](LICENSE)
 
-[手机上手](#手机上手) · [从源码构建](#从源码构建) · [GitHub 工程实操](docs/github-gradle.md) · [设备增强](docs/device-capabilities.md)
+[下载正式版 APK](https://github.com/ALKYH/AIDE/releases/latest) · [手机上手](#手机上手) · [从源码构建](#从源码构建) · [GitHub 工程实操](docs/github-gradle.md) · [设备增强](docs/device-capabilities.md)
 
 </div>
 
@@ -40,6 +40,14 @@
 4. 也可以打开对话，输入 **「创建并运行一个 Kotlin 应用」**。在工具链就绪后，AIDE 可以连贯完成项目创建、Gradle 构建、查找 APK、签名和请求安装。模型服务可在设置中配置，本地助手也能执行内置工作流。
 
 **设备权限按场景选择。** 编辑、Git 和标准安装流程可在普通设备上使用。授权 Shizuku 或 Root 后，可启用快速安装、启动应用以及读取项目运行日志。工作区路径、工具下载与清理、模型配置都在设置中管理。[设备能力与回退行为](docs/device-capabilities.md)
+
+## 助手的 Python 环境
+
+在「设置 → 开发环境 → Python 沙箱」运行自检，然后在本地助手中输入 `/python print(sum(range(10)))`。配置模型后，助手可以在执行模式调用 `run_python` 计算、整理 JSON、处理二进制数据，或使用 `ulab.numpy` 做数值分析。
+
+每次调用都在 Android System WebView 提供的隔离进程中启动 MicroPython。当前目录为 `/work`。启用文件保留后，可以把可复用的纯 Python 模块写入 `/work/lib`，在后续调用中直接导入。`/tmp` 和解释器变量会随运行结束释放。项目环境变量可用 `os.getenv("MODE")` 读取。
+
+设置中可以导入或导出指定文件、调整 Python 堆和超时、查看占用，以及清理当前或全部项目的数据。虚拟文件和环境变量统一存放在应用私有目录，所有项目的已保存数据合计上限为 4 MiB。脚本访问的路径均属于虚拟文件系统。需要 CPython 原生扩展、pip 或完整 Gradle 工具链的工作流仍通过独立的 Termux 入口运行。
 
 ## 从源码构建
 

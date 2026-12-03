@@ -35,7 +35,7 @@ internal enum class HeaderPanel { Projects, History }
 
 @Composable internal fun ProjectBar(title:String,tab:Int,expanded:Boolean,overlay:Boolean,enabled:Boolean,project:()->Unit,
     leading:@Composable RowScope.(Boolean)->Unit,trailing:@Composable RowScope.()->Unit,terminal:@Composable ()->Unit){
-    BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).background(MaterialTheme.colorScheme.surface).padding(horizontal=4.dp)){
+    BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(horizontal=4.dp)){
         val spacious=maxWidth>=372.dp && !overlay
         val side=if(tab==0 || tab==1)96.dp else 48.dp
         val budget=(maxWidth/2-24.dp).coerceAtLeast(0.dp)

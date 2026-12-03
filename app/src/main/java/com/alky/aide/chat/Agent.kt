@@ -76,11 +76,11 @@ class Agent(val endpoint:String,val model:String,val token:String,
         } finally { conn.disconnect() }
     }
 
-    suspend fun next(history:JSONArray, allowed:Set<String>) = withTimeout(130_000L) {
+    suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?=null) = withTimeout(130_000L) {
         suspendCancellableCoroutine { wait ->
             val connection=AtomicReference<HttpsURLConnection?>()
             val task=Runnable {
-                if(wait.isActive)wait.resumeWith(runCatching { step(history,allowed) { conn ->
+                if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText) { conn ->
                     connection.set(conn)
                     if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
                 } })
@@ -95,13 +95,16 @@ class Agent(val endpoint:String,val model:String,val token:String,
         }
     }
 
-    fun step(history:JSONArray,allowed:Set<String>, opened:(HttpsURLConnection)->Unit={}):JSONObject {
+    fun step(history:JSONArray,allowed:Set<String>, opened:(HttpsURLConnection)->Unit={}):JSONObject =
+        request(history,allowed,null,opened)
+
+    private fun request(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?,opened:(HttpsURLConnection)->Unit):JSONObject {
         val conn=open(chatEndpoint(endpoint))
         try {
             opened(conn)
             conn.requestMethod="POST"; conn.doOutput=true
             conn.setRequestProperty("Content-Type","application/json")
-            val tools=JSONArray().put(tool("list_files","List project files")).put(tool("read_file","Read project source","path"))
+            val tools=JSONArray().put(tool(pythonTool,"Run MicroPython offline in an isolated process for computation, JSON processing and ulab.numpy. print results. Fresh interpreter each call. /work and /work/lib can persist per project on success; /tmp is temporary. No host files, shell, network or pip. Use existing approved file tools to exchange project data.","code")).put(tool("list_files","List project files")).put(tool("read_file","Read project source","path"))
                 .put(tool("read_lines","Read a numbered range, start is 1-based, count is 1-200","path","start","count"))
                 .put(tool("git_status","Inspect the current branch and changed files"))
                 .put(tool("git_diff","Inspect the working tree diff for one project file","path"))
@@ -131,8 +134,22 @@ class Agent(val endpoint:String,val model:String,val token:String,
             }
             val payload=JSONObject().put("model",model).put("messages",history)
             if(enabled.length()>0) payload.put("tools",enabled)
+            if(onText!=null){
+                payload.put("stream",true)
+                conn.setRequestProperty("Accept","text/event-stream, application/json")
+            }
             conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            if(onText!=null && conn.responseCode in listOf(400,422)){
+                val reason=conn.errorStream?.bufferedReader()?.use {reader->
+                    val buffer=CharArray(1024)
+                    val n=reader.read(buffer)
+                    if(n>0)String(buffer,0,n) else ""
+                }.orEmpty()
+                if("stream" in reason.lowercase())return request(history,allowed,null,opened)
+            }
             require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
+            if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true))
+                return conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText)}
             return conn.readModelJson().getJSONArray("choices").getJSONObject(0).getJSONObject("message")
         } finally {conn.disconnect()}
     }

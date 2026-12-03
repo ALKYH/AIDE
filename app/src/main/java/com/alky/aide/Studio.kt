@@ -39,6 +39,7 @@ import org.json.*
 class Studio:ComponentActivity(){
     private var chatLogoBounds: Rect? = null
     private var chatLogoAlpha by mutableFloatStateOf(1f)
+    private var launchProgress by mutableFloatStateOf(1f)
     private val modelSession by lazy { ViewModelProvider(this)[ModelSession::class.java] }
     private var inForeground by mutableStateOf(false)
     override fun onResume() { super.onResume(); inForeground=true }
@@ -60,12 +61,13 @@ class Studio:ComponentActivity(){
         val guide=getSharedPreferences("first-run",MODE_PRIVATE)
         if(!guide.contains("complete")){
             val existing=java.io.File(filesDir,"workspace").isDirectory || java.io.File(filesDir,"projects").isDirectory
-            guide.edit().putBoolean("complete",existing).commit()
+            guide.edit().putBoolean("complete",existing).apply()
         }
         if (savedInstanceState == null && intent.action != Intent.ACTION_SEND) {
-            if(!guide.getBoolean("complete",false))splash.setKeepOnScreenCondition {chatLogoBounds==null}
+            val deadline=android.os.SystemClock.uptimeMillis()+1200L
+            splash.setKeepOnScreenCondition {chatLogoBounds==null && android.os.SystemClock.uptimeMillis()<deadline}
             splash.setOnExitAnimationListener { screen ->
-                screen.exitTo(chatLogoBounds) { chatLogoAlpha = it }
+                screen.exitTo(chatLogoBounds) { logo, progress -> chatLogoAlpha=logo; launchProgress=progress }
             }
         }
         if(savedInstanceState==null)acceptShare(intent)
@@ -83,17 +85,36 @@ class Studio:ComponentActivity(){
                 var active by remember {mutableStateOf(library.getString("active","default")!!)}
                 val paths=WorkspaceStorage.prefs(this)
                 val location by pref(paths,"root.$active","")
+                var enterWorkspace by rememberSaveable {mutableStateOf(false)}
                 var retry by remember {mutableIntStateOf(0)}
                 key(active,location,retry) {
-                    val result=remember {runCatching {Workspace(this,active)}}
-                    if(result.isFailure){
+                    val opening by produceState<Result<OpenProject>?>(null){
+                        value=withContext(Dispatchers.IO){runCatching {openProject(this@Studio,active)}}
+                    }
+                    val result=opening
+                    if(result==null){
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding()){
+                            if(!enterWorkspace && guide.getBoolean("complete",false)){
+                                Box(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(horizontal=4.dp),
+                                    contentAlignment=androidx.compose.ui.Alignment.CenterStart){
+                                    AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}
+                                        .graphicsLayer {alpha=chatLogoAlpha})
+                                }
+                            }
+                            var slow by remember {mutableStateOf(false)}
+                            LaunchedEffect(Unit){delay(240);slow=true}
+                            if(slow)androidx.compose.material3.CircularProgressIndicator(Modifier.align(androidx.compose.ui.Alignment.Center))
+                        }
+                    } else if(result.isFailure){
                         SideEffect {chatLogoBounds=Rect.Zero}
                         var pick by remember {mutableStateOf(false)}
                         StorageRecovery(result.exceptionOrNull()?.localizedMessage.orEmpty(),paths.getString("mode.$active","")?.startsWith("/")==true,{retry++},{pick=true})
                         DialogWhen(pick){LibraryDialog(library,active,{pick=false}){pick=false;library.edit().putString("active",it).apply();active=it;retry++}}
                         } else {
-                    val ws=result.getOrThrow()
+                    val opened=result.getOrThrow()
+                    val ws=opened.workspace
                     val switch:(String)->Unit={ id ->
+                        enterWorkspace=true
                         library.edit().putString("active",id).apply()
                         active=id
                     }
@@ -102,19 +123,20 @@ class Studio:ComponentActivity(){
                     var firstRun by remember {mutableStateOf(!guide.getBoolean("complete",false))}
                     TerminalHost(ws){
                     if(firstRun)FirstRunGuide(ws,guide,Modifier.fillMaxSize(),logoModifier=Modifier
-                        .onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.alpha(chatLogoAlpha)) {
+                        .onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha}) {
                         guide.edit().putBoolean("complete",true).remove("step").commit()
-                        ws.preferences.edit().putInt("lastMainTab",1).apply()
+                        enterWorkspace=false
                         chatLogoBounds=null
                         firstRun=false
-                    } else Home(ws,title,switch)
+                    } else Home(opened,title,enterWorkspace,switch)
                     }
                     }
                 }
             }
         }
     }
-    @Composable private fun Home(ws:Workspace, projectTitle:String, switchProject:(String)->Unit){
+    @Composable private fun Home(opened:OpenProject, projectTitle:String, enterWorkspace:Boolean, switchProject:(String)->Unit){
+        val ws=opened.workspace
         val prefs=ws.preferences
         val settings=remember {getSharedPreferences("studio",MODE_PRIVATE)}
         val library=getSharedPreferences("projects",MODE_PRIVATE)
@@ -123,7 +145,7 @@ class Studio:ComponentActivity(){
         val terminals=remember(ws){mutableStateListOf<State<TerminalSource>>()}
         var projectsOpen by remember {mutableStateOf(false)}
         val apkProject=prefs.getString("projectType","")=="apk"
-        var tab by rememberSaveable { mutableIntStateOf(prefs.getInt("lastMainTab",if(ws.isRepository || apkProject)1 else 0).coerceIn(0,1)) }
+        var tab by rememberSaveable { mutableIntStateOf(if(enterWorkspace)1 else 0) }
         val assistantState=rememberSaveable {mutableStateOf(false)}
         var assistantOpen by assistantState
         val directoryState=rememberSaveable {mutableStateOf(false)}
@@ -131,15 +153,14 @@ class Studio:ComponentActivity(){
         val listMotion=remember(ws){WorkspaceListMotion(workspaceReveal)}
         var apkView by remember {mutableStateOf(WorkspaceView("APK · 包信息"))}
         val apkScreen=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        val settingsScreens=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         val scope=rememberCoroutineScope()
         val sandbox=remember(ws){SandboxSession(ws,scope)}
         DisposableEffect(sandbox){
             onDispose {sandbox.close()}
         }
-        var path by rememberSaveable { mutableStateOf(prefs.getString("lastFile",null)?.takeIf {
-            it.isEmpty() || runCatching {ws.file(it).isFile}.getOrDefault(false)
-        } ?: if(ws.isRepository)ws.names().firstOrNull {it.substringAfterLast('/') in listOf("settings.gradle","settings.gradle.kts")} ?: "README.md" else "index.html") }
-        var source by remember { mutableStateOf(if(path.isEmpty())"" else runCatching {ws.readSource(path)}.getOrDefault("")) }
+        var path by remember(ws){mutableStateOf(opened.path)}
+        var source by remember(ws){mutableStateOf(opened.source)}
         var dirty by remember { mutableStateOf(false) }
         val edits=remember(ws,path){EditHistory()}
         fun editSource(next:String){
@@ -156,6 +177,7 @@ class Studio:ComponentActivity(){
         var createDirectory by rememberSaveable {mutableStateOf("")}
         var gitPreview by rememberSaveable(ws.projectId){mutableStateOf(false)}
         var diffRequest by rememberSaveable(ws.projectId){mutableStateOf<WorkspaceDiffRequest?>(null)}
+        var editingDiff by rememberSaveable(ws.projectId){mutableStateOf(false)}
         var diffReturn by rememberSaveable(ws.projectId){mutableStateOf("编辑器")}
         var activeThread by remember(ws){mutableStateOf(prefs.getString("chatThread","first"))}
         var fileDialog by rememberSaveable { mutableStateOf("") }
@@ -168,7 +190,7 @@ class Studio:ComponentActivity(){
         val repoBuildable=repository && (!checkGradleRoots || discoveredGradle)
         var status by remember { mutableStateOf("") }
         fun flushEditor() {
-            if(editorTab=="编辑器" && dirty){ws.write(path,source);dirty=false;revision++}
+            if((editorTab=="编辑器" || (editorTab=="差异" && editingDiff)) && dirty){ws.write(path,source);dirty=false;revision++}
         }
         fun saveForNavigation():Boolean=try {
             flushEditor()
@@ -197,12 +219,23 @@ class Studio:ComponentActivity(){
         val model by pref(settings,"model","")
         val modelList by pref(settings,"modelList",model)
         var chosenModel by pref(settings,"chatModel",if(endpoint.isBlank() || model.isBlank()) "本地助手" else model)
-        val models=if(endpoint.isBlank()) listOf(offlineModel) else
-            (listOf(offlineModel,model)+modelList.lines()).map {it.trim()}.filter {it.isNotEmpty()}.distinct()
+        val models=remember(endpoint,model,modelList){
+            if(endpoint.isBlank())listOf(offlineModel) else
+                (listOf(offlineModel,model)+modelList.lines()).map {it.trim()}.filter {it.isNotEmpty()}.distinct()
+        }
+        val modelForm:@Composable ()->Unit={
+            ModelSettings(endpoint,model,modelList,chosenModel,modelSession,{chosenModel=offlineModel},onClear={
+                settings.edit().putString("url","").putString("model","").putString("modelList","")
+                    .putString("chatModel",offlineModel).apply()
+            }) {url,id,choices->
+                settings.edit().putString("url",url).putString("model",id).putString("modelList",choices)
+                    .putString("chatModel",id).apply()
+            }
+        }
         var groupSetting by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
         var deniedSetting by pref(settings,"agentDeniedTools","")
         fun currentGrants()=groupSetting.split(",").flatMap {toolGroups[it].orEmpty()}.toSet()-deniedSetting.split(",").toSet()
-        val allowed=if(apkProject)currentGrants().intersect(setOf("inspect_release","list_artifacts")) else currentGrants()
+        val allowed=remember(groupSetting,deniedSetting,apkProject){if(apkProject)currentGrants().intersect(setOf("inspect_release","list_artifacts")) else currentGrants()}
         val trace by pref(settings,"trace","开")
         val stepLimit by pref(settings,"steps","16")
         val editorFont by pref(settings,"editorFont","14")
@@ -234,8 +267,7 @@ class Studio:ComponentActivity(){
         val snapshots=remember(ws){TurnSnapshots(java.io.File(ws.projectDir,"chat-snapshots.git"),ws::file)}
         var liveCall by remember {mutableStateOf<String?>(null)}
         var undoFeedback by remember {mutableStateOf("")}
-        LaunchedEffect(timeline){timeline.interruptOrphans()}
-        fun append(line:String){dialogue=(dialogue+"\n\n"+line).trim();prefs.edit().putString("chat",dialogue).putLong("seen."+timeline.thread,System.currentTimeMillis()).apply()}
+        fun append(line:String){dialogue=if(dialogue.isEmpty())encodeChatLine(line) else dialogue+"\n\n"+encodeChatLine(line);prefs.edit().putString("chat",dialogue).putLong("seen."+timeline.thread,System.currentTimeMillis()).apply()}
         val repoState by pref(prefs,"repoState","")
         val pendingChat by pref(prefs,"repoChatJob","")
         var repoPermissionWait by remember {mutableStateOf<CompletableDeferred<Boolean>?>(null)}
@@ -477,6 +509,13 @@ class Studio:ComponentActivity(){
             history.put(msg("user",question));append("你 · "+(skill?.let {it.command+"  "+it.name} ?: question));input="";busy=true
             if(snapshot!=null)append("工具 · 工作区上下文 · "+snapshot.summary())
             agentJob=scope.launch {
+                fun preserveDraft(){
+                    val draft=reveal ?: return
+                    if(draft.live && draft.thread==thread && draft.offset==(if(dialogue.isEmpty())0 else dialogue.length+2)){
+                        if(draft.partial.value.isNotBlank())append("助手 · "+draft.partial.value)
+                        reveal=null
+                    }
+                }
                 try {
                     withContext(Dispatchers.IO){snapshots.begin(thread,turn)}
                     timeline.openTurn(offset,turn)
@@ -491,16 +530,18 @@ class Studio:ComponentActivity(){
                             for(index in history.length()-1 downTo 0)
                                 if(history.getJSONObject(index).optJSONArray("content")!=null)history.remove(index)
                         }
+                        val marker=ReplyReveal(thread,if(dialogue.isEmpty())0 else dialogue.length+2,live=agent!=null)
+                        if(agent!=null)reveal=marker
                         val answer=withContext(Dispatchers.IO){when {
-                            agent!=null -> agent.next(history,turnTools)
+                            agent!=null -> agent.next(history,turnTools){marker.partial.value=it}
                             snapshot!=null && question.lowercase().trimEnd('？','?','。') in setOf("查看工作区状态","工作区状态","workspace status",
                                 "当前文件是什么","我在哪个文件","当前工作区") -> msg("assistant",snapshot.summary())
                             mode==AgentMode.PLAN -> localPlan(history,turnTools)
                             else -> localStep(history,attached){assets.open("starter/Preview.kt").bufferedReader().use{it.readText()}}
                         }}
                         history.put(answer)
-                        if(!answer.isNull("content")){
-                            reveal=if(chatVisible())ReplyReveal(timeline.thread,if(dialogue.isEmpty())0 else dialogue.length+2) else null
+                        if(!answer.isNull("content") && answer.optString("content").isNotEmpty()){
+                            reveal=if(chatVisible())marker else null
                             append("助手 · "+answer.optString("content"))
                             if(answer.optJSONArray("tool_calls")==null && prefs.getString("repoState","")!="running")
                                 prefs.edit().remove("repoChatJob").apply()
@@ -539,6 +580,7 @@ class Studio:ComponentActivity(){
                             }
                             val result=runCatching {
                                 when(name){
+                                    pythonTool -> AgentPython(this@Studio,ws.projectId).run(args.getString("code"))
                                     "checkpoint_goal" -> {
                                         check(goal.isNotBlank())
                                         checkpoint=args.getString("progress").take(600)+"\n下一步："+args.getString("next").take(400)
@@ -662,7 +704,8 @@ class Studio:ComponentActivity(){
                                 else->"ok"
                             }
                             if(name!="gradle_build" || ws.isRepository || outcome!="ok")
-                                timeline.finishCall(card,outcome,if(name=="read_file" && outcome=="ok")"已读取 "+args.optString("path")+" · "+result.length+" 字符" else result)
+                                timeline.finishCall(card,outcome,if(name=="read_file" && outcome=="ok")"已读取 "+args.optString("path")+" · "+result.length+" 字符" else result,
+                                    if(name=="read_file" && outcome=="ok")result else "")
                             liveCall=null
                         }
                         frame?.takeIf {sandbox.ready && sandbox.allowInspect}?.let {jpeg->
@@ -674,10 +717,13 @@ class Studio:ComponentActivity(){
                         }
                         if(step==limit)append("助手 · 达到本轮步骤上限，已停止工具调用。")
                     }
-                }catch(e:TimeoutCancellationException){status="模型请求超时，可以重试";liveCall?.let {timeline.finishCall(it,"failed",status)}}
+                }catch(e:TimeoutCancellationException){preserveDraft();status="模型请求超时，可以重试";liveCall?.let {timeline.finishCall(it,"failed",status)}}
                 catch(e:CancellationException){throw e}
-                catch(e:Exception){status=e.message ?: "请求失败";append("助手 · "+status);liveCall?.let {timeline.finishCall(it,"failed",status)}}
-                finally{liveCall?.let {timeline.finishCall(it,"stopped","执行已停止")};liveCall=null;busy=false;approval=null;agentJob=null}
+                catch(e:Exception){preserveDraft();status=e.message ?: "请求失败";append("助手 · "+status);liveCall?.let {timeline.finishCall(it,"failed",status)}}
+                finally{
+                    preserveDraft()
+                    liveCall?.let {timeline.finishCall(it,"stopped","执行已停止")};liveCall=null;busy=false;approval=null;agentJob=null
+                }
             }
         }
         DialogWhen(projectsOpen){LibraryDialog(library,ws.projectId,{projectsOpen=false},libraryPage) { id ->
@@ -710,7 +756,7 @@ class Studio:ComponentActivity(){
             revision++
             fileDialog=""
         }}
-        val saveOnPause by rememberUpdatedState { if(tab==1 && editorTab=="编辑器")saveForNavigation() }
+        val saveOnPause by rememberUpdatedState { if(tab==1)saveForNavigation() }
         DisposableEffect(ws) {
             val observer=androidx.lifecycle.LifecycleEventObserver { _,event ->
                 if(event==androidx.lifecycle.Lifecycle.Event.ON_PAUSE)saveOnPause()
@@ -730,15 +776,25 @@ class Studio:ComponentActivity(){
         fun showDiff(request:WorkspaceDiffRequest){
             if(!saveForNavigation())return
             if(editorTab!="差异")diffReturn=editorTab
-            diffRequest=request;editorTab="差异"
+            editingDiff=false;diffRequest=request;editorTab="差异"
         }
-        fun closeDiff(){editorTab=diffReturn}
+        fun closeDiff(){
+            if(!saveForNavigation())return
+            if(editingDiff)editingDiff=false else editorTab=diffReturn
+        }
+        fun editDiffLine(request:WorkspaceDiffRequest,line:Int){
+            runCatching {ws.readSource(request.path)}.onSuccess {
+                path=request.path;source=it;dirty=false;editingDiff=true
+                browserDirectory=path.substringBeforeLast('/',"")
+                prefs.edit().putString("lastFile",path).apply()
+                issueJump=SourceIssue(path,line,1,"")
+            }.onFailure {status=it.localizedMessage.orEmpty()}
+        }
         fun navigate(index:Int){
             headerPanel=null
             if(tab==1 && !saveForNavigation())return
             if(index!=1){assistantOpen=false;directoryState.value=false}
             tab=index;status=""
-            if(index in 0..1)prefs.edit().putInt("lastMainTab",index).apply()
         }
         fun buildFromEditor(test:Boolean){
             navigate(2)
@@ -779,7 +835,7 @@ class Studio:ComponentActivity(){
         }
         CompositionLocalProvider(LocalHeaderTerminals provides terminals,LocalWorkspaceListMotion provides listMotion,LocalReplyReveal provides reveal?.takeIf {chatVisible() && it.thread==timeline.thread},LocalTimeline provides TimelineActions(timeline,busy,undoTurn,liveCall.takeIf {approval!=null},proposal,{approval?.complete(it)})){
         Box(Modifier.fillMaxSize()){
-        val fixedFooter=tab==0 || (tab==1 && (apkProject || (editorTab=="编辑器" && !listMotion.active)))
+        val fixedFooter=tab==0 || (tab==1 && (apkProject || ((editorTab=="编辑器" || (editorTab=="差异" && editingDiff)) && !listMotion.active)))
         val pageInput=Modifier.pointerInput(assistantState){
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
@@ -787,14 +843,19 @@ class Studio:ComponentActivity(){
             }
         }
         GlassNavigationLayout(tab,::navigate,modifier=pageInput,showRelease=!apkProject,contentUnderDock=!fixedFooter){
-            Column(Modifier.fillMaxSize()){
+            Column(Modifier.fillMaxSize().drawWithCache {
+                val wash=Brush.verticalGradient(listOf(toolbarTint,paper),endY=210.dp.toPx())
+                val reflection=Brush.radialGradient(listOf(reflectedTint,reflectedTint.copy(alpha=0f)),
+                    center=androidx.compose.ui.geometry.Offset(size.width*.20f,size.height+42.dp.toPx()),radius=134.dp.toPx())
+                onDrawBehind {if(glass){drawRect(wash);drawRect(reflection)}else drawRect(paper)}
+            }){
                 ProjectBar(projectTitle,tab,headerPanel==HeaderPanel.Projects,headerPanel!=null || directoryState.value,!busy && !installing,project={
                     directoryState.value=false;assistantOpen=false
                     headerPanel=if(headerPanel==HeaderPanel.Projects)null else HeaderPanel.Projects
                 },leading={spacious->
                     if(tab==0){
                         DisposableEffect(Unit){onDispose {chatLogoBounds=null}}
-                        AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.alpha(chatLogoAlpha))
+                        AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha})
                     }else if(tab==1 && !apkProject){
                         WorkspaceDirectoryButton(previewMode,expand={headerPanel=null;directoryState.value=false;expandWorkspace()}){
                             if(saveForNavigation()){headerPanel=null;assistantOpen=false;directoryState.value=!directoryState.value}
@@ -825,15 +886,16 @@ class Studio:ComponentActivity(){
                             }
                     }
                 },terminal={HeaderTerminalButton(terminals.lastOrNull()?.value ?: TerminalSource(projectTitle)){headerPanel=null;directoryState.value=false}})
-                Box(Modifier.fillMaxWidth().weight(1f).semantics {if(headerPanel!=null || directoryState.value)hideFromAccessibility()}){
-            PanelSwap(tab to (tab==3 && settingsPage=="设置引导"),Modifier.fillMaxSize(),
-                direction={from,to->if(from.first==to.first)to.second.compareTo(from.second) else 0}){destination->
+                Box(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
+                    alpha=launchProgress;translationY=(1f-launchProgress)*12.dp.toPx()
+                }.semantics {if(headerPanel!=null || directoryState.value)hideFromAccessibility()}){
+            MainPage(tab to (tab==3 && settingsPage=="设置引导"),3 to false,settingsPage.isEmpty()){destination->
             val shownTab=destination.first
             if(destination.second){
                 FirstRunGuide(ws,getSharedPreferences("first-run",MODE_PRIVATE),Modifier.fillMaxSize().padding(bottom=LocalDockInset.current)){
                     settingsPage="开发环境"
                 }
-                return@PanelSwap
+                return@MainPage
             }
             if(apkProject && shownTab==1){
                 Box(Modifier.fillMaxSize().padding(bottom=LocalDockInset.current)){
@@ -842,15 +904,10 @@ class Studio:ComponentActivity(){
                             {navigate(3);settingsPage="Termux"})
                     }
                 }
-                return@PanelSwap
+                return@MainPage
             }
-            val footerInset=if(fixedFooter)LocalDockInset.current else 0.dp
-            Column(Modifier.fillMaxSize().drawWithCache {
-                val wash=Brush.verticalGradient(listOf(toolbarTint,paper),endY=150.dp.toPx())
-                val reflection=Brush.radialGradient(listOf(reflectedTint,reflectedTint.copy(alpha=0f)),
-                    center=androidx.compose.ui.geometry.Offset(size.width*.20f,size.height+42.dp.toPx()),radius=134.dp.toPx())
-                onDrawBehind {if(glass){drawRect(wash);drawRect(reflection)}else drawRect(paper)}
-            }.padding(horizontal=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGutter).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+            val footerInset=if(shownTab==0 || (shownTab==1 && (editorTab=="编辑器" || (editorTab=="差异" && editingDiff)) && !listMotion.active))LocalDockInset.current else 0.dp
+            Column(Modifier.fillMaxSize().padding(horizontal=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGutter).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                 if(installing){
                     if(shownTab==2 || shownTab==3)top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -864,7 +921,7 @@ class Studio:ComponentActivity(){
                 }
                 when(shownTab){
                     0 -> key(activeThread){ChatPage(dialogue,input,{input=it},{send()},busy,chatBuildState=="building",chosenModel,models,{chosenModel=it},
-                        {settingsPage="模型服务";navigate(3)},trace=="开",if(chatBuildState=="offered" && !installing) { {runCatching {installSelected(chatApk())}.onFailure {status=it.localizedMessage.orEmpty()};Unit} } else null,chatPath,{chatPath=""},
+                        modelForm,trace=="开",if(chatBuildState=="offered" && !installing) { {runCatching {installSelected(chatApk())}.onFailure {status=it.localizedMessage.orEmpty()};Unit} } else null,chatPath,{chatPath=""},
                         mode,{modeName=it.name},listOf(goal,checkpoint.takeIf {goal.isNotEmpty()}.orEmpty()).filter {it.isNotBlank()}.joinToString("\n"),{send(true)},{append("助手 · 已结束目标："+goal);goal="";checkpoint=""},
                         if(agentJob==null)null else { {agentJob?.cancel();approval?.complete(false);status="已停止本轮助手操作"} })}
                     1 -> {
@@ -874,6 +931,11 @@ class Studio:ComponentActivity(){
                             translationY=(1f-p)*28.dp.toPx()
                         },immediate=directoryState.value,direction={_,to->if(to=="Git")1 else -1}){mode->
                         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                        val editActions:@Composable RowScope.()->Unit={
+                                ActionIcon("undo","撤销编辑",edits.canUndo(source)){source=edits.undo(source);dirty=true}
+                                ActionIcon("redo","重做编辑",edits.canRedo(source)){source=edits.redo(source);dirty=true}
+                                ActionIcon("save","保存文件",dirty){flushEditor()}
+                        }
                         if(mode=="编辑器") {
                             rememberBackPreview(editorFromFiles && !directoryState.value && !assistantOpen){
                                 if(saveForNavigation()){editorFromFiles=false;editorTab="文件";previewMode="文件"}
@@ -881,14 +943,21 @@ class Studio:ComponentActivity(){
                             if(path.isEmpty()){
                                 SettingsAction("选择项目文件"){editorTab="文件";previewMode="文件"}
                             }else SourceEditor(path,source,::editSource,editorFont.toInt(),numbers=="开",indent.toInt(),issueJump,actions={
-                                ActionIcon("undo","撤销编辑",edits.canUndo(source)){source=edits.undo(source);dirty=true}
-                                ActionIcon("redo","重做编辑",edits.canRedo(source)){source=edits.redo(source);dirty=true}
-                                ActionIcon("save","保存文件",dirty){flushEditor()}
+                                editActions()
                             }){issueJump=null}
                         } else if(mode=="差异"){
                             val request=diffRequest
                             rememberBackPreview(!directoryState.value && !assistantOpen){closeDiff()}
-                            if(request!=null)WorkspaceDiffEditor(ws,request,revision,editorFont.toInt(),::closeDiff)
+                            val patchState=key(request){androidx.compose.runtime.saveable.rememberSaveableStateHolder()}
+                            if(request!=null && editingDiff){
+                                WorkspacePanelHeader(request.path.substringAfterLast('/'),"工作区 · 编辑"){
+                                    WorkbenchButton(::closeDiff){Glyph("check",16);Text("保存并查看差异")}
+                                }
+                                SourceEditor(path,source,::editSource,editorFont.toInt(),numbers=="开",indent.toInt(),issueJump,
+                                    actions=editActions){issueJump=null}
+                            }else if(request!=null)patchState.SaveableStateProvider("patch"){
+                                WorkspaceDiffEditor(ws,request,revision,editorFont.toInt(),::closeDiff){line->editDiffLine(request,line)}
+                            }
                         } else if(mode=="文件"){
                             WorkspaceFilesPage(ws,path,browserDirectory,revision,directoryState.value || assistantOpen,
                                 goTo={browserDirectory=it},open={openFile(it,fromBrowser=true)},create={createDirectory=browserDirectory;fileDialog="create"},
@@ -992,15 +1061,7 @@ class Studio:ComponentActivity(){
                                 }
                             })
                     }
-                    3 -> PrefsPage(settings,settingsPage,{settingsPage=it},modelContent={
-                        ModelSettings(endpoint,model,modelList,chosenModel,modelSession,{chosenModel=offlineModel},onClear={
-                            settings.edit().putString("url","").putString("model","").putString("modelList","")
-                                .putString("chatModel",offlineModel).apply()
-                        }) {url,id,choices->
-                            settings.edit().putString("url",url).putString("model",id).putString("modelList",choices)
-                                .putString("chatModel",id).apply()
-                        }
-                    },storage={StorageSettings(ws,!busy && repoState!="running" && chatBuildState!="building" && prefs.all.filterKeys {it.endsWith("State")}.values.none {it in listOf("running","decoding","building")})},gitHub={GitHubPanel(ws,sharedRepo,{sharedRepo=null},switchProject,{
+                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,{settingsPage=it},modelContent=modelForm,storage={StorageSettings(ws,!busy && repoState!="running" && chatBuildState!="building" && prefs.all.filterKeys {it.endsWith("State")}.values.none {it in listOf("running","decoding","building")})},gitHub={GitHubPanel(ws,sharedRepo,{sharedRepo=null},switchProject,{
                         val file=path.takeIf {it.isNotEmpty()}?.let(ws::file)
                         if(file?.isFile==true)openFile(path) else ws.gradleRoots().firstOrNull()?.let {dir->
                             ws.names().firstOrNull {it.substringBeforeLast('/',"")==dir && it.substringAfterLast('/') in listOf("settings.gradle","settings.gradle.kts")}?.let(::openFile)

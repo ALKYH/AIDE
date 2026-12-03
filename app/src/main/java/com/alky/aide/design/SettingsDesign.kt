@@ -41,10 +41,11 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
 @Composable internal fun MiuixPanelStyle(content:@Composable ()->Unit){
     val colors=MiuixTheme.colorScheme
     val text=MiuixTheme.textStyles
-    val typography=androidx.compose.material3.Typography(titleLarge=text.title2,titleMedium=text.subtitle,titleSmall=text.subtitle,
-        bodyLarge=text.main,bodyMedium=text.body1,bodySmall=text.body2,labelLarge=text.button,labelMedium=text.footnote1,labelSmall=text.footnote2)
-    val scheme=MaterialTheme.colorScheme.copy(surface=colors.surface,surfaceContainer=colors.surfaceContainer,
-        onSurface=colors.onSurface,onSurfaceVariant=colors.onSurfaceVariantSummary,primary=colors.primary)
+    val typography=remember(text){androidx.compose.material3.Typography(titleLarge=text.title2,titleMedium=text.subtitle,titleSmall=text.subtitle,
+        bodyLarge=text.main,bodyMedium=text.body1,bodySmall=text.body2,labelLarge=text.button,labelMedium=text.footnote1,labelSmall=text.footnote2)}
+    val parentScheme=MaterialTheme.colorScheme
+    val scheme=remember(parentScheme,colors){parentScheme.copy(surface=colors.surface,surfaceContainer=colors.surfaceContainer,
+        onSurface=colors.onSurface,onSurfaceVariant=colors.onSurfaceVariantSummary,primary=colors.primary)}
     CompositionLocalProvider(LocalSettingsUi provides true,androidx.compose.material3.LocalContentColor provides colors.onSurface){
         MaterialTheme(colorScheme=scheme,typography=typography){androidx.compose.material3.ProvideTextStyle(text.main,content)}
     }
@@ -68,13 +69,13 @@ private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<Termin
     val output=remember(title){mutableStateOf<State<TerminalSource>?>(null)}
     MiuixPanelStyle {
         CompositionLocalProvider(LocalPageTerminal provides output){
-            Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface)){
-                TopAppBar(title=title,scrollBehavior=bar,defaultWindowInsetsPadding=false,
-                    actions={actions();TerminalAction(output.value?.value ?: terminal)},
+            Column(Modifier.fillMaxSize()){
+                TopAppBar(title=title,color=androidx.compose.ui.graphics.Color.Transparent,scrollBehavior=bar,
+                    defaultWindowInsetsPadding=false,actions={actions();TerminalAction(output.value?.value ?: terminal)},
                     navigationIcon={if(back!=null)ActionIcon("back","返回",onClick=back)})
                 Column(Modifier.fillMaxWidth().weight(1f).nestedScroll(bar.nestedScrollConnection)
-                    .verticalScroll(rememberScrollState()).padding(start=WorkbenchGutter,end=WorkbenchGutter,bottom=LocalDockInset.current+12.dp),
-                    verticalArrangement=Arrangement.spacedBy(WorkbenchGap),content=content)
+                    .verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp),
+                    verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
             }
         }
     }
@@ -91,7 +92,7 @@ private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<Termin
 
 @Composable internal fun SettingsSection(title:String,content:@Composable ColumnScope.()->Unit){
     Column(Modifier.fillMaxWidth()){
-        SmallTitle(title,modifier=Modifier.semantics {heading()})
+        SmallTitle(title,modifier=Modifier.semantics {heading()},insideMargin=PaddingValues(start=16.dp,end=16.dp,top=12.dp,bottom=7.dp))
         Card(Modifier.fillMaxWidth(),content=content)
     }
 }

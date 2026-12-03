@@ -61,11 +61,15 @@ private val glyphs=mapOf(
     "more" to "M5 11 h1 v2 H5 Z M11.5 11 h1 v2 h-1 Z M18 11 h1 v2 h-1 Z",
     "play" to "M6 3 L21 12 L6 21 Z", "book" to "M3 4 H10 L12 6 L14 4 H21 V19 H14 L12 21 L10 19 H3 Z M12 6 V20")
 
+// Only the fixed, app-owned glyph vocabulary is cached; outlines are never mutated after parsing.
+private val glyphPaths=mutableMapOf<String,androidx.compose.ui.graphics.Path>()
+private val glyphStroke=Stroke(1.7f,cap=StrokeCap.Round,join=StrokeJoin.Round)
+
 @Composable fun Glyph(name:String, size:Int=22, description:String?=null, tint:Color=LocalContentColor.current) {
-    val path=remember(name){PathParser().parsePathString(glyphs.getValue(name)).toPath()}
+    val path=remember(name){glyphPaths.getOrPut(name){PathParser().parsePathString(glyphs.getValue(name)).toPath()}}
     Canvas(Modifier.size(size.dp).then(if(description==null) Modifier else Modifier.semantics {contentDescription=description})) {
         scale(this.size.width/24f,this.size.height/24f,androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(path,tint,style=Stroke(1.7f,cap=StrokeCap.Round,join=StrokeJoin.Round))
+            drawPath(path,tint,style=glyphStroke)
         }
     }
 }

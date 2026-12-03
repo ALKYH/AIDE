@@ -4,6 +4,9 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -24,16 +27,47 @@ internal fun Modifier.blockExitingPanel():Modifier = clearAndSetSemantics {}.poi
 
 internal val LocalPanelActive=compositionLocalOf {true}
 
+// Retain only the visited settings index. It has no editor, credentials form or running device session.
+// While parked its subtree is neither measured nor placed, and cannot register a page terminal.
+@Composable internal fun <T> MainPage(target:T,settingsTarget:T,keepSettingsIndex:Boolean,content:@Composable (T)->Unit){
+    var visitedSettings by remember {mutableStateOf(false)}
+    val first=remember {target}
+    var switched by remember {mutableStateOf(false)}
+    SideEffect {
+        if(target==settingsTarget)visitedSettings=true
+        if(target!=first)switched=true
+    }
+    val enter=remember(target){Animatable(if(switched || target!=first)0f else 1f)}
+    LaunchedEffect(enter){if(enter.value!=1f)enter.animateTo(1f,tween(185,easing=DecelerateEasing(1.5f)))}
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        alpha=.72f+.28f*enter.value
+        translationY=(1f-enter.value)*6.dp.toPx()
+    }){
+        if(target!=settingsTarget)key(target){content(target)}
+        val visible=target==settingsTarget
+        if(visible || (visitedSettings && keepSettingsIndex)){
+            val placement=if(visible)Modifier else Modifier.clearAndSetSemantics {}.layout {_,_->
+                layout(0,0){}
+            }
+            Box(placement){
+                CompositionLocalProvider(LocalPanelActive provides visible){content(settingsTarget)}
+            }
+        }
+    }
+}
+
 @Composable internal fun <T> PanelSwap(target:T,modifier:Modifier=Modifier,direction:(T,T)->Int={_,_->0},
-    immediate:Boolean=false,content:@Composable (T)->Unit){
+    immediate:Boolean=false,fixedSize:Boolean=false,content:@Composable (T)->Unit){
     val rtl=if(LocalLayoutDirection.current==LayoutDirection.Rtl)-1 else 1
     AnimatedContent(targetState=target,modifier=modifier.clipToBounds(),transitionSpec={
         val sign=direction(initialState,targetState)*rtl
         if(immediate)(EnterTransition.None togetherWith ExitTransition.None).using(null)
-        else ((fadeIn(panelSpring())+slideInHorizontally(panelSpring()){sign*it/6}) togetherWith
-            (fadeOut(panelDismiss())+slideOutHorizontally(panelDismiss()){-sign*it/12})).apply {
-                targetContentZIndex=1f
-            }.using(SizeTransform {_,_->panelSpring()})
+        else {
+            val enter=if(sign==0)fadeIn(panelSpring()) else fadeIn(panelSpring())+slideInHorizontally(panelSpring()){sign*it/6}
+            val exit=if(sign==0)fadeOut(panelDismiss()) else fadeOut(panelDismiss())+slideOutHorizontally(panelDismiss()){-sign*it/12}
+            (enter togetherWith exit).apply {targetContentZIndex=1f}
+                .using(if(fixedSize)null else SizeTransform {_,_->panelSpring()})
+        }
     },label="面板切换"){shown->
         CompositionLocalProvider(LocalPanelActive provides (LocalPanelActive.current && shown==target)){
             Box(if(shown==target)Modifier else Modifier.blockExitingPanel()){content(shown)}

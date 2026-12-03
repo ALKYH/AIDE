@@ -84,10 +84,13 @@ class GradleResult : BroadcastReceiver() {
             } catch(e:Exception) {
                 prefs.edit(commit=true) { putString("chatBuildMessage","构建或签名失败："+e.localizedMessage); putString("chatBuildState","failed") }
             } finally {
+                val timeline=ChatTimeline(prefs)
+                val progress=context.externalMediaDirs.firstOrNull()?.let {java.io.File(it,"build-results/$id.log")}
+                val tail=progress?.let {runCatching {readLogTail(it,8000)}.getOrDefault("")}.orEmpty()
+                timeline.finishJob(id,prefs.getString("chatBuildState","")=="ready",prefs.getString("chatBuildMessage","").orEmpty(),tail)
                 if(removeProgress)runCatching {
                     context.externalMediaDirs.firstOrNull()?.let {java.io.File(it,"build-results/"+UUID.fromString(id)+".log").delete()}
                 }
-                ChatTimeline(prefs).finishJob(id,prefs.getString("chatBuildState","")=="ready",prefs.getString("chatBuildMessage","").orEmpty())
                 pending.finish()
             }
         }.start()

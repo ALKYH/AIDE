@@ -75,12 +75,19 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     val height=dockHeight()
     val inset=dockInset(height)
     val shared=LocalGlassScene.current
-    val liveDock=contentUnderDock && !keyboard
+    // During the page entrance the tint and icon lens keep moving. Start live background
+    // sampling once the destination has settled, instead of blurring each entrance frame.
+    var settledTab by remember {mutableIntStateOf(tab)}
+    LaunchedEffect(tab){
+        if(settledTab!=tab){kotlinx.coroutines.delay(200);settledTab=tab}
+    }
+    val liveDock=contentUnderDock && !keyboard && settledTab==tab
     val accelerated=glass && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     // The workspace can open either panel. Keep its display list attached so a
     // sheet settling or dismissing doesn't replace the editor's draw modifier.
     val samplePage=accelerated && (tab==1 || liveDock || (shared?.floatingSurfaces ?: 0)>0)
-    val scene=if(samplePage)rememberGraphicsLayer() else null
+    val pageLayer=if(accelerated)rememberGraphicsLayer() else null
+    val scene=pageLayer.takeIf {samplePage}
     DisposableEffect(shared,scene){
         shared?.layer=scene
         onDispose {if(shared?.layer===scene)shared?.layer=null}
@@ -129,10 +136,21 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                 .widthIn(max=520.dp).fillMaxWidth().height(height)
                 .shadow(5.dp, CircleShape).clip(CircleShape)) {
                 val light = scheme.surface.luminance() > .5f
-                if (liveDock && scene != null) DockBackdrop(scene, light, display.glassLevel)
+                val baseOptics=remember(light,display.glassLevel,density.density){BackdropOptics(light,display.glassLevel,density.density,false)}
+                val lensOptics=remember(light,display.glassLevel,density.density){BackdropOptics(light,display.glassLevel,density.density,true)}
+                val backdrop=if(accelerated)rememberGraphicsLayer() else null
+                var dockOrigin by remember {mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)}
+                if(liveDock && scene!=null && backdrop!=null){
+                    Box(Modifier.matchParentSize().onGloballyPositioned {dockOrigin=it.positionOnScreen()}.drawWithContent {
+                        backdrop.record {this@drawWithContent.drawContent()}
+                        drawLayer(backdrop)
+                    }){
+                        DockBackdrop(scene,baseOptics,originOfScene={shared?.origin ?: androidx.compose.ui.geometry.Offset.Zero})
+                    }
+                }
                 val body = scheme.surface.copy(alpha=if (!accelerated) .90f else if (light) .72f-display.glassLevel*.14f else .78f-display.glassLevel*.12f)
                 val glint = Color.White.copy(alpha=if (light) .90f else .39f)
-                val rim = Brush.linearGradient(listOf(glint, scheme.outline.copy(alpha=.20f), glint.copy(alpha=.56f)))
+                val rim = remember(glint,scheme.outline){Brush.linearGradient(listOf(glint, scheme.outline.copy(alpha=.20f), glint.copy(alpha=.56f)))}
                 Box(Modifier.matchParentSize().background(body).border(1.dp,rim,CircleShape))
                 BoxWithConstraints(Modifier.fillMaxSize().padding(5.dp)) {
                     val selectedIndex=items.indexOfFirst {it.tab==tab}.coerceAtLeast(0)
@@ -141,20 +159,22 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                     val cell = maxWidth / items.size
                     val tint=scheme.primary
                     val strength=display.glassLevel
-                    val coating=Brush.verticalGradient(listOf(
+                    val coating=remember(scheme.surface,tint,strength){Brush.verticalGradient(listOf(
                         lerp(scheme.surface,tint,.22f).copy(alpha=.84f-strength*.07f),
                         lerp(scheme.surface,tint,.30f).copy(alpha=.74f-strength*.07f),
-                        lerp(scheme.surface,tint,.48f).copy(alpha=.85f-strength*.05f)))
+                        lerp(scheme.surface,tint,.48f).copy(alpha=.85f-strength*.05f)))}
                     val glintStep=remember(motion){derivedStateOf {(motion.bend.value*8f).toInt()}}
+                    val contactStep=remember(motion){derivedStateOf {(motion.contact.value*motion.held.value*4).toInt()}}
                     Box(Modifier.fillMaxSize().then(drag)){
                     val lensModifier=motion.layer(Modifier.width(cell).fillMaxHeight(),cell).clip(CircleShape)
                     Box(lensModifier){
-                        if(liveDock && scene!=null)DockBackdrop(scene,light,strength,selected=true,travel=motion.bend)
+                        if(liveDock && backdrop!=null)DockBackdrop(backdrop,lensOptics,originOfScene={dockOrigin},travel=motion.bend)
                         Spacer(Modifier.matchParentSize().background(coating).drawWithCache {
                             val tilt=glintStep.value/8f
+                            val contact=contactStep.value/4f
                             val rim=Brush.linearGradient(listOf(lerp(tint,Color.White,.84f),tint.copy(alpha=.38f),
                                 scheme.surface.copy(alpha=.16f),lerp(tint,Color.White,.56f)),
-                                start=androidx.compose.ui.geometry.Offset(size.width*(.22f+tilt*.37f),0f),
+                                start=androidx.compose.ui.geometry.Offset(size.width*(.22f+tilt*.37f),size.height*contact*.22f),
                                 end=androidx.compose.ui.geometry.Offset(size.width*(.78f+tilt*.18f),size.height))
                             val stroke=1.dp.toPx()
                             onDrawBehind {drawRoundRect(rim,topLeft=androidx.compose.ui.geometry.Offset(stroke/2,stroke/2),
@@ -183,28 +203,34 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     }
 }
 
+private class BackdropOptics(val light:Boolean,val level:Int,val density:Float,val selected:Boolean){
+    private val shader by lazy(LazyThreadSafetyMode.NONE){if(Build.VERSION.SDK_INT>=33)RuntimeShader(dockLensShader) else null}
+    private var size=androidx.compose.ui.unit.IntSize.Zero
+    private val effects=mutableMapOf<Int,RenderEffect?>()
+
+    fun effect(extent:androidx.compose.ui.unit.IntSize,step:Int):RenderEffect?{
+        if(extent.width<=0 || extent.height<=0)return null
+        if(size!=extent){size=extent;effects.clear()}
+        return effects.getOrPut(step){
+            if(Build.VERSION.SDK_INT>=33)refraction(requireNotNull(shader),extent.width.toFloat(),extent.height.toFloat(),
+                density,light,level,selected,step/8f)
+            else if(Build.VERSION.SDK_INT>=31 && !selected){
+                val blur=(5f-level)*density
+                BlurEffect(blur,blur,TileMode.Clamp)
+            }else null
+        }
+    }
+}
+
 @Composable
-private fun DockBackdrop(scene: GraphicsLayer, light: Boolean, level:Int, selected:Boolean=false,travel:State<Float>?=null) {
-    val density = LocalDensity.current.density
-    val shared=LocalGlassScene.current
+private fun DockBackdrop(scene:GraphicsLayer,optics:BackdropOptics,originOfScene:()->androidx.compose.ui.geometry.Offset,travel:State<Float>?=null){
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    val shader = if (Build.VERSION.SDK_INT >= 33) remember { RuntimeShader(dockLensShader) } else null
-    var extent by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val effects=remember(shader,extent,density,light,level,selected){mutableMapOf<Int,RenderEffect?>()}
+    var extent by remember {mutableStateOf(androidx.compose.ui.unit.IntSize.Zero)}
     Box(Modifier.fillMaxSize().onGloballyPositioned {origin=it.positionOnScreen()}.onSizeChanged {extent=it}.graphicsLayer {
         clip=true
-        val step=((travel?.value ?: 0f)*8).toInt()
-        renderEffect=effects.getOrPut(step){
-            val blur=if(selected)density else (5f-level)*density
-            when{
-                extent.width<=0 || extent.height<=0->null
-                Build.VERSION.SDK_INT>=33 && shader!=null->refraction(shader,extent.width.toFloat(),extent.height.toFloat(),density,light,level,selected,step/8f)
-                Build.VERSION.SDK_INT>=31->BlurEffect(blur,blur,TileMode.Clamp)
-                else->null
-            }
-        }
+        renderEffect=optics.effect(extent,((travel?.value ?: 0f)*8).toInt())
     }.drawWithContent {
-        val offset=(shared?.origin ?: androidx.compose.ui.geometry.Offset.Zero)-origin
+        val offset=originOfScene()-origin
         translate(offset.x,offset.y) {
             drawLayer(scene)
         }
@@ -219,7 +245,8 @@ private fun refraction(shader: RuntimeShader, width: Float, height: Float, densi
     shader.setFloatUniform("travel",travel)
     shader.setFloatUniform("shine",if(selected) .66f else if (light) .48f else .26f)
     val lens = android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"scene")
-    val radius=if(selected)density else (5f-level)*density
+    if(selected)return lens.asComposeRenderEffect() // The small dock texture is already blurred.
+    val radius=(5f-level)*density
     val blur = android.graphics.RenderEffect.createBlurEffect(radius,radius,android.graphics.Shader.TileMode.CLAMP)
     return android.graphics.RenderEffect.createChainEffect(lens,blur).asComposeRenderEffect()
 }

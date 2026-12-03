@@ -4,14 +4,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.activity.compose.LocalActivity
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -24,34 +28,84 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-private data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
+internal data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
+
+// Owned by the current project's timeline. Switching panels can reuse the same immutable rows.
+internal class ConversationRows {
+    private var previous:String?=null
+    private var all:List<ConversationRow> = emptyList()
+    private var recent:List<ConversationRow> = emptyList()
+
+    fun read(transcript:String,onlyRecent:Boolean):List<ConversationRow>{
+        if(previous!=transcript){
+            val messages=chatLines(transcript)
+            var turn:Int?=null
+            val ordered=messages.mapIndexed {index,(offset,message)->
+                val role=message.substringBefore(" · ")
+                if(role=="你")turn=offset
+                val end=index==messages.lastIndex || messages[index+1].text.startsWith("你 · ")
+                ConversationRow(offset,role,message.substringAfter(" · ",message),if(end)turn else null)
+            }
+            all=ordered.asReversed()
+            val lastUser=all.indexOfFirst {it.role=="你"}
+            recent=if(lastUser<0)all else all.subList(0,lastUser+1)
+            previous=transcript
+        }
+        return if(onlyRecent)recent else all
+    }
+}
 
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier) {
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
-    val rows=remember(transcript,recent){
-        val messages=chatLines(transcript)
-        val first=if(recent)messages.indexOfLast {it.text.startsWith("你 · ")}.coerceAtLeast(0) else 0
-        var turn:Int?=null
-        (first until messages.size).map {index->
-            val (offset,message)=messages[index]
-            val role=message.substringBefore(" · ")
-            if(role=="你")turn=offset
-            val lastInTurn=index==messages.lastIndex || messages[index+1].text.startsWith("你 · ")
-            ConversationRow(offset,role,message.substringAfter(" · ",message),if(lastInTurn)turn else null)
-        }.asReversed()
-    }
+    val cache=actions?.data?.rows ?: remember {ConversationRows()}
+    val rows=remember(cache,transcript,recent){cache.read(transcript,recent)}
     val thread=actions?.data?.thread
-    val list=rememberLazyListState()
-    LaunchedEffect(transcript,thread){if(rows.isNotEmpty())list.scrollToItem(0)}
-    LazyColumn(modifier,state=list,reverseLayout=true,verticalArrangement=Arrangement.Top){
-        items(rows,key={it.offset},contentType={it.role}){row->
+    val marker=LocalReplyReveal.current
+    val stream=marker?.takeIf {it.live && it.thread==thread && it.offset>=transcript.length}
+    val draft=stream?.partial?.collectAsState()
+    val hasDraft by remember(draft){derivedStateOf {!draft?.value.isNullOrEmpty()}}
+    val visibleRows=remember(rows,stream,hasDraft){
+        val ordered=rows.asReversed()
+        if(stream==null || !hasDraft)ordered else ordered+ConversationRow(stream.offset,"助手","",null)
+    }
+    val list=rememberLazyListState(initialFirstVisibleItemIndex=visibleRows.lastIndex.coerceAtLeast(0))
+    val renderer=rememberChatMarkdown()
+    var follow by rememberSaveable(thread){mutableStateOf(true)}
+    LaunchedEffect(list,thread){
+        var wasMoving=false
+        snapshotFlow {list.isScrollInProgress to list.canScrollForward}.collect {(moving,canAdvance)->
+            if(moving || wasMoving)follow=!canAdvance
+            wasMoving=moving
+        }
+    }
+    // Anchor history from the top. A growing last reply cannot move a paragraph being read.
+    // Follow actual measured text, including tables and asynchronous image layout.
+    LaunchedEffect(list,thread){
+        snapshotFlow {
+            val layout=list.layoutInfo
+            val last=layout.visibleItemsInfo.lastOrNull()
+            val index=layout.totalItemsCount-1
+            if(!follow || list.isScrollInProgress || last==null || index<0) null
+            else index to if(last.index<index)null else
+                (last.offset+last.size-layout.viewportEndOffset).coerceAtLeast(0)
+        }.collect {target->
+            if(target!=null){
+                val (index,distance)=target
+                if(distance==null)list.requestScrollToItem(index)
+                else if(distance>0)list.dispatchRawDelta(distance.toFloat())
+            }
+        }
+    }
+    Box(modifier){
+    LazyColumn(Modifier.fillMaxSize(),state=list){
+        items(visibleRows,key={it.offset},contentType={it.role}){row->
             val (offset,role,body,undoOffset)=row
             Column {
                 when(role) {
                     "你" -> Row(Modifier.fillMaxWidth().padding(start=38.dp,top=12.dp,bottom=8.dp),horizontalArrangement=Arrangement.End){
                         Surface(shape=RoundedCornerShape(19.dp,19.dp,5.dp,19.dp),color=MaterialTheme.colorScheme.secondaryContainer){
-                            SelectionContainer {Text(body,Modifier.padding(horizontal=14.dp,vertical=10.dp))}
+                            Box(Modifier.padding(horizontal=14.dp,vertical=10.dp)){AssistantReply(body,renderer)}
                         }
                     }
                     "工具" -> if(body.startsWith("@") && actions!=null) {
@@ -65,7 +119,8 @@ private data class ConversationRow(val offset:Int,val role:String,val body:Strin
                     }
                     else -> Column(Modifier.fillMaxWidth().padding(vertical=10.dp)){
                         Row(verticalAlignment=Alignment.CenterVertically){Glyph("chat",16,tint=MaterialTheme.colorScheme.primary);Text("  AIDE",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
-                        AssistantReply(body,offset)
+                        val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
+                        if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset})
                     }
                 }
                 val id=if(actions!=null && undoOffset!=null)actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null
@@ -79,6 +134,12 @@ private data class ConversationRow(val offset:Int,val role:String,val body:Strin
             }
         }
     }
+    if(!follow)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
+        WorkbenchButton({follow=true},emphasis=WorkbenchEmphasis.Secondary){
+            Glyph("down",15);Text("回到最新")
+        }
+    }
+    }
 }
 
 @Composable private fun ToolActivityCard(id:String,actions:TimelineActions){
@@ -91,23 +152,26 @@ private data class ConversationRow(val offset:Int,val role:String,val body:Strin
     val running=state=="running"
     val pending=actions.pendingCall==id
     var expanded by rememberSaveable(id){mutableStateOf(running)}
+    var observedRunning by remember(id){mutableStateOf(running)}
     val log=record.optString("log")
-    val progress by produceState("",running,expanded,log){
-        if(!running || !expanded || log.isEmpty())return@produceState
-        while(true){
-            value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
-                runCatching {java.io.RandomAccessFile(log,"r").use {reader->
-                    val n=minOf(reader.length(),4096).toInt();reader.seek(reader.length()-n)
-                    ByteArray(n).also(reader::readFully).toString(Charsets.UTF_8).trim().lines().takeLast(5).joinToString("\n")
-                }}.getOrDefault("")
-            }
-            delay(900)
+    val lifecycle=(LocalActivity.current as ComponentActivity).lifecycle
+    val progress by produceState("",running,expanded,log,lifecycle){
+        if(!expanded || log.isEmpty() || (!running && record.optString("tail").isNotEmpty()))return@produceState
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            do{
+                val tail=withContext(Dispatchers.IO){
+                    runCatching {readLogTail(java.io.File(log),24*1024)}.getOrDefault("")
+                }
+                if(running || tail.isNotEmpty())value=tail
+                if(running)delay(450)
+            }while(running)
         }
     }
     val flash=remember(id){Animatable(0f)}
     LaunchedEffect(state){
-        if(running)expanded=true
-        else if(System.currentTimeMillis()-record.optLong("end") in 0..1200){
+        if(running){expanded=true;observedRunning=true}
+        else if(observedRunning || System.currentTimeMillis()-record.optLong("end") in 0..750){
+            observedRunning=false
             expanded=true
             flash.animateTo(.20f,tween(150));flash.animateTo(0f,tween(340));expanded=false
         }
@@ -124,9 +188,9 @@ private data class ConversationRow(val offset:Int,val role:String,val body:Strin
             }
             if(expanded || pending){
                 if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
-                SelectionContainer {Text(if(pending)actions.proposal else if(running && progress.isNotBlank()) progress else detail,
-                    Modifier.fillMaxWidth().heightIn(min=if(running)48.dp else 0.dp,max=144.dp).verticalScroll(rememberScrollState()).padding(vertical=6.dp),
-                    style=MaterialTheme.typography.bodySmall)}
+                val output=if(pending)actions.proposal else listOf(detail,if(running)progress else record.optString("tail").ifEmpty {progress}).filter {it.isNotBlank()}.distinct().joinToString("\n")
+                val maxHeight=(androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp*.23f).coerceIn(96f,196f).dp
+                key(pending){FollowingLog(output,Modifier.fillMaxWidth().heightIn(max=maxHeight),followInitially=running && !pending)}
                 if(pending)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                     WorkbenchButton({actions.decide(false)},emphasis=WorkbenchEmphasis.Secondary){Text("拒绝")};WorkbenchButton({actions.decide(true)},emphasis=WorkbenchEmphasis.Primary){Text("确认")}
                 }

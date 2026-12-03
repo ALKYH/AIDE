@@ -18,9 +18,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.*
 
-internal class DockMotion(val position:State<Float>,val bend:State<Float>,val held:State<Float>,val rtl:Boolean){
-    val stretchX get()=1f+abs(bend.value)*.20f+held.value*.025f
-    val stretchY get()=1f-abs(bend.value)*.13f+held.value*.035f
+internal class DockMotion(val position:State<Float>,val bend:State<Float>,val held:State<Float>,val contact:State<Float>,val rtl:Boolean){
+    val stretchX get()=1f+abs(bend.value)*.22f+held.value*.055f
+    val stretchY get()=1f-abs(bend.value)*.13f-held.value*.035f
     fun left(width:Float,cell:Float)=if(rtl)width-cell*(1f+position.value) else cell*position.value
     fun layer(modifier:Modifier,cell:androidx.compose.ui.unit.Dp)=modifier
         .offset {androidx.compose.ui.unit.IntOffset((cell.toPx()*position.value).roundToInt(),0)}
@@ -29,6 +29,8 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
 
 @Composable internal fun rememberDockMotion(selected:Int,count:Int,pick:(Int)->Unit):Pair<DockMotion,Modifier>{
     var drag by remember(count){mutableStateOf<Float?>(null)}
+    var pressedLens by remember {mutableStateOf(false)}
+    val contact=remember {mutableFloatStateOf(0f)}
     var impulse by remember {mutableFloatStateOf(0f)}
     val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
     val position=animateFloatAsState(drag ?: selected.toFloat(),if(drag!=null)snap() else panelSpring(),label="透镜位置")
@@ -36,8 +38,8 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
         ((if(drag!=null)impulse else (selected-position.value).coerceIn(-1f,1f))*if(rtl)-1f else 1f)
     }}
     val bend=animateFloatAsState(target,spring(dampingRatio=.82f,stiffness=500f),label="玻璃形变")
-    val held=animateFloatAsState(if(drag!=null)1f else 0f,panelSpring(),label="透镜按压")
-    val motion=remember(position,bend,held,rtl){DockMotion(position,bend,held,rtl)}
+    val held=animateFloatAsState(if(pressedLens || drag!=null)1f else 0f,panelSpring(),label="透镜按压")
+    val motion=remember(position,bend,held,rtl){DockMotion(position,bend,held,contact,rtl)}
     val choose by rememberUpdatedState(pick)
     val gesture=Modifier.pointerInput(count,rtl){
         awaitEachGesture {
@@ -56,14 +58,17 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
                 drag=(logical(x)+grabOffset).coerceIn(0f,(count-1).toFloat())
                 previousX=x;previousTime=time
             }
+            fun contactAt(y:Float){contact.floatValue=((y/size.height.coerceAtLeast(1)) * 2f-1f).coerceIn(-1f,1f)}
+            contactAt(down.position.y)
+            pressedLens=abs(position.value-start)<=.5f
             try{
                 val first=awaitHorizontalTouchSlopOrCancellation(down.id){change,_->change.consume()} ?: return@awaitEachGesture
                 move(first.position.x,first.uptimeMillis)
                 val released=horizontalDrag(first.id){change->
-                    move(change.position.x,change.uptimeMillis);change.consume()
+                    contactAt(change.position.y);move(change.position.x,change.uptimeMillis);change.consume()
                 }
                 if(released)drag?.let {choose(it.roundToInt().coerceIn(0,count-1))}
-            }finally{drag=null;impulse=0f}
+            }finally{pressedLens=false;drag=null;impulse=0f}
         }
     }
     return motion to gesture
@@ -74,7 +79,6 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
     if(layer==null)return this
     val outline=remember {Path()}
     return drawWithContent {
-        layer.record {this@drawWithContent.drawContent()}
         val cell=size.width/count
         val cx=motion.left(size.width,cell)+cell/2
         val cy=size.height/2
@@ -84,7 +88,11 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
         outline.reset()
         outline.addRoundRect(RoundRect(Rect(cx-halfWidth,cy-halfHeight,cx+halfWidth,cy+halfHeight),
             CornerRadius(radius*motion.stretchX,radius*motion.stretchY)))
-        clipPath(outline,ClipOp.Difference){drawLayer(layer)}
+        clipPath(outline,ClipOp.Difference){this@drawWithContent.drawContent()}
+    }.graphicsLayer().drawWithContent {
+        // Keep motion reads outside this recording layer. Text, icons and ripples invalidate it independently.
+        layer.record {this@drawWithContent.drawContent()}
+        drawLayer(layer)
     }
 }
 

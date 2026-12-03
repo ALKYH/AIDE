@@ -9,8 +9,8 @@ android {
         applicationId = "com.alky.aide"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2.0"
     }
     buildFeatures { compose = true; aidl = true }
     packaging.resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
@@ -28,6 +28,13 @@ dependencies {
     implementation("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
     implementation("org.codehaus.janino:janino:3.1.12")
     implementation("com.jakewharton.android.repackaged:dalvik-dx:16.0.1")
+
+    implementation("androidx.javascriptengine:javascriptengine:1.1.1")
+
+    val markwonVersion = "4.6.2"
+    listOf("core", "ext-tables", "ext-tasklist", "ext-strikethrough", "linkify", "html", "image").forEach {
+        implementation("io.noties.markwon:$it:$markwonVersion")
+    }
 
     val miuixVersion = "0.9.4"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuixVersion")

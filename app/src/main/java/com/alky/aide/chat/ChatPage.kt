@@ -15,7 +15,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
 val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","read_lines","search_source"),"文件修改" to setOf("write_file","replace_at"),
-    "Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts"),
+    pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts"),
     "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
     "沙箱会话" to setOf("sandbox_open","sandbox_close","sandbox_build"),
     "构建" to setOf("build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"))
@@ -33,28 +33,12 @@ val studioSkills=listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ColumnScope.ChatPage(transcript:String,input:String,edit:(String)->Unit,send:()->Unit,busy:Boolean,building:Boolean,
-    model:String,models:List<String>,chooseModel:(String)->Unit,config:()->Unit,
+    model:String,models:List<String>,chooseModel:(String)->Unit,modelForm:@Composable ()->Unit,
     showTools:Boolean,installer:(()->Unit)?,contextPath:String="",clearContext:()->Unit={},
     mode:AgentMode,chooseMode:(AgentMode)->Unit,goal:String,continueGoal:()->Unit,finishGoal:()->Unit,stop:(()->Unit)?) {
-    var sheet by rememberSaveable {mutableStateOf("")}
+    var sheet by rememberSaveable {mutableStateOf("技能")}
+    var sheetOpen by rememberSaveable {mutableStateOf(false)}
     val skill=studioSkills.firstOrNull {it.command==input.trim()}
-    var modelMenu by remember {mutableStateOf(false)}
-    Row(verticalAlignment=Alignment.CenterVertically) {
-      Box(Modifier.weight(1f,fill=false)) {
-        WorkbenchButton({modelMenu=true},enabled=!busy){Glyph("model",18);Text(model,Modifier.weight(1f,fill=false).padding(horizontal=6.dp),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall);Glyph("down",15)}
-        WorkbenchMenu(modelMenu,{modelMenu=false},models.map { name ->
-            WorkbenchChoice(name,selected=name==model){chooseModel(name)}
-        } + WorkbenchChoice("管理模型",activate=config))
-      }
-      var modeMenu by remember {mutableStateOf(false)}
-      Box {
-        WorkbenchButton({modeMenu=true},enabled=!busy){Text(mode.title);Glyph("down",15)}
-        WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
-            WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
-        })
-      }
-      if(stop!=null) WorkbenchButton(stop){Text("停止")}
-    }
     if(mode==AgentMode.GOAL && goal.isNotEmpty()){
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(goal,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.bodyMedium)
@@ -79,16 +63,36 @@ val studioSkills=listOf(
                 cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox={inner->Box{if(input.isEmpty())Text("发送消息",color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                WorkbenchButton({sheet="技能"},enabled=!busy){Glyph("skill",17);Text("  技能")}
-                Spacer(Modifier.weight(1f))
-                WorkbenchIcon("send","发送",input.isNotBlank() && !busy,prominent=true,click=send)
+                Box(Modifier.weight(1f)){
+                    var modelMenu by remember {mutableStateOf(false)}
+                    WorkbenchButton({modelMenu=true},enabled=!busy){
+                        Text(model,Modifier.weight(1f,fill=false),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Glyph("down",14)
+                    }
+                    WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
+                        WorkbenchChoice(name,selected=name==model){chooseModel(name)}
+                    }+WorkbenchChoice("管理模型"){sheet="模型服务";sheetOpen=true})
+                }
+                Box{
+                    var modeMenu by remember {mutableStateOf(false)}
+                    WorkbenchButton({modeMenu=true},enabled=!busy){Text(mode.title);Glyph("down",14)}
+                    WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
+                        WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
+                    })
+                }
+                WorkbenchIcon("skill","技能",!busy){sheet="技能";sheetOpen=true}
+                if(stop!=null)WorkbenchButton(stop){Text("停止")}
+                else WorkbenchIcon("send","发送",input.isNotBlank() && !busy,prominent=true,click=send)
             }
         }
     }
-    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=sheet.isNotEmpty(),title="技能",
-        onDismissRequest={sheet=""},insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
-            studioSkills.forEach { item -> MenuRow(item.icon,item.name,item.command){edit(item.command);sheet=""} }
+    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=sheetOpen,title=sheet,
+        onDismissRequest={sheetOpen=false},insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+            if(sheet=="模型服务")MiuixPanelStyle {modelForm()}
+            else studioSkills.forEach {item->MenuRow(item.icon,item.name,item.command){edit(item.command);sheetOpen=false}}
         }
     }
 }

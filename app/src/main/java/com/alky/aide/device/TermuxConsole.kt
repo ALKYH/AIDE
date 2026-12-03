@@ -10,9 +10,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -47,7 +43,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.RandomAccessFile
 import java.util.UUID
 
 private const val consoleLimit=12_000
@@ -181,10 +176,7 @@ internal val LocalHeaderTerminals=compositionLocalOf<androidx.compose.runtime.sn
                 value=withContext(Dispatchers.IO){
                     try{
                         val log=file?.invoke()
-                        if(log==null || !log.isFile)"" else RandomAccessFile(log,"r").use {
-                            val n=minOf(it.length(),consoleLimit.toLong()).toInt()
-                            it.seek(it.length()-n);ByteArray(n).also(it::readFully).toString(Charsets.UTF_8)
-                        }
+                        log?.let {readLogTail(it,consoleLimit)}.orEmpty()
                     }catch(e:java.io.IOException){e.localizedMessage.orEmpty()}
                     catch(e:SecurityException){e.localizedMessage.orEmpty()}
                     catch(e:IllegalStateException){e.localizedMessage.orEmpty()}
@@ -198,9 +190,7 @@ internal val LocalHeaderTerminals=compositionLocalOf<androidx.compose.runtime.sn
 }
 
 @Composable private fun TerminalText(value:String,modifier:Modifier){
-    Box(modifier.fillMaxWidth().padding(horizontal=14.dp).verticalScroll(rememberScrollState())){
-        SelectionContainer {Text(value,style=MiuixTheme.textStyles.body2,fontFamily=FontFamily.Monospace,color=MiuixTheme.colorScheme.onSurface)}
-    }
+    FollowingLog(value,modifier.fillMaxWidth().padding(horizontal=14.dp))
 }
 
 @Composable private fun TermuxCommandPane(ws:Workspace,input:String,edit:(String)->Unit,focus:(Boolean)->Unit,modifier:Modifier){

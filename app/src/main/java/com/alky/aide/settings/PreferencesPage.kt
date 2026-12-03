@@ -33,27 +33,27 @@ import androidx.compose.ui.unit.dp
     keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text){
     AideInput(value,change,modifier,label=title,keyboardType=keyboardType)
 }
-@Composable fun PrefsPage(settings:SharedPreferences,page:String,go:(String)->Unit,modelContent:@Composable ()->Unit,
+private val settingsParents=mapOf(pythonGroup to "开发环境","GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
+
+@Composable fun PrefsPage(settings:SharedPreferences,project:String,page:String,pages:androidx.compose.runtime.saveable.SaveableStateHolder,go:(String)->Unit,modelContent:@Composable ()->Unit,
     storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit) {
-    val parents=mapOf("GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
-    val parent=parents[page].orEmpty()
+    val parent=settingsParents[page].orEmpty()
     var gestureDestination by remember {mutableStateOf<String?>(null)}
     val back={go(parent)}
-    fun depth(route:String)=if(route.isEmpty())0 else if(route in parents)2 else 1
+    fun depth(route:String)=if(route.isEmpty())0 else if(route in settingsParents)2 else 1
     val progress=rememberBackPreview(page.isNotEmpty(),onGestureCommit={gestureDestination=parent;back()}){gestureDestination=null;back()}
     val previewing by remember {derivedStateOf {progress.floatValue!=0f}}
-    val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     CompositionLocalProvider(LocalSettingsUi provides true) {
         Box(Modifier.fillMaxSize()){
             if(previewing)Box(Modifier.fillMaxSize().clearAndSetSemantics {}){
-                SettingsContent(settings,parent,{}, {},{}, {},{}, {},{},{})
+                SettingsContent(settings,project,parent,{}, {},{}, {},{}, {},{},{})
             }
             Box(Modifier.fillMaxSize().graphicsLayer {translationX=size.width*progress.floatValue}){
-                PanelSwap(page,Modifier.fillMaxSize(),direction={from,to->depth(to).compareTo(depth(from))},
+                PanelSwap(page,Modifier.fillMaxSize(),fixedSize=true,direction={from,to->depth(to).compareTo(depth(from))},
                     immediate=page==gestureDestination){shown->
                     pages.SaveableStateProvider(shown){
-                        SettingsContent(settings,shown,{next->gestureDestination=null;go(next)},
-                            {gestureDestination=null;go(parents[shown].orEmpty())},modelContent,storage,gitHub,termux,permissions,cleanup)
+                        SettingsContent(settings,project,shown,{next->gestureDestination=null;go(next)},
+                            {gestureDestination=null;go(settingsParents[shown].orEmpty())},modelContent,storage,gitHub,termux,permissions,cleanup)
                     }
                 }
             }
@@ -61,44 +61,20 @@ import androidx.compose.ui.unit.dp
     }
 }
 
-@Composable private fun SettingsContent(settings:SharedPreferences,page:String,go:(String)->Unit,back:()->Unit,
+@Composable private fun SettingsContent(settings:SharedPreferences,project:String,page:String,go:(String)->Unit,back:()->Unit,
     modelContent:@Composable ()->Unit,storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,
     termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit){
     val ctx=LocalContext.current
     fun link(url:String){ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}
     val home=page.isEmpty() || page=="助手"
-    SettingsPageLayout(if(home)"设置" else if(page=="外观")"个性化" else page,if(home)null else back){
+    if(home || page=="开发环境"){
+        SettingsIndex(home,if(home)null else back,go)
+        return
+    }
+    SettingsPageLayout(if(page=="外观")"个性化" else page,back){
         when(page){
-            "", "助手" -> {
-                SettingsCard{SettingsLink("tiles","开发环境","工具链、构建与安装"){go("开发环境")}}
-                SettingsSection("工作区"){
-                    SettingsLink("code","编辑器"){go("编辑器")}
-                    SettingsLink("files","工作区目录"){go("工作区目录")}
-                }
-                SettingsSection("助手"){
-                    SettingsLink("model","模型服务"){go("模型服务")}
-                    SettingsLink("settings","助手权限"){go("助手权限")}
-                    SettingsLink("chat","对话偏好"){go("对话偏好")}
-                }
-                SettingsSection("应用"){
-                    SettingsLink("sun","个性化"){go("个性化")}
-                    SettingsLink("info","关于"){go("关于")}
-                }
-            }
+            pythonGroup -> PythonSettings(settings,project)
             "助手权限" -> permissions()
-            "开发环境" -> {
-                SettingsCard{SettingsLink("settings","设置引导","检查权限和手机构建环境"){go("设置引导")}}
-                SettingsSection("构建与分析"){
-                    SettingsLink("term","Termux"){go("Termux")}
-                    SettingsLink("release","工具链下载"){go("工具链下载")}
-                    SettingsLink("files","环境空间清理"){go("环境空间清理")}
-                }
-                SettingsSection("连接仓库"){
-                    SettingsLink("graph","GitHub"){go("GitHub")}
-                    SettingsLink("file","Git 身份"){go("Git 身份")}
-                }
-                SettingsSection("安装与调试"){SettingsLink("play","设备增强"){go("设备增强")}}
-            }
             "工作区目录" ->storage()
             "设备增强" ->DeviceSettings(settings)
             "模型服务" -> modelContent()
@@ -126,7 +102,10 @@ import androidx.compose.ui.unit.dp
                 var author by pref(settings,"author","AIDE");var email by pref(settings,"email","studio@localhost")
                 SettingsSection("提交身份"){SettingsForm {Field(author,{author=it},"提交者姓名");Field(email,{email=it},"提交者邮箱",keyboardType=androidx.compose.ui.text.input.KeyboardType.Email)}}
             }
-            "环境空间清理" ->cleanup()
+            "环境空间清理" -> {
+                cleanup()
+                SettingsSection("助手环境"){SettingsLink("code",pythonGroup,"查看虚拟文件占用与清理范围"){go(pythonGroup)}}
+            }
             "工具链下载" ->{
                 SettingsCard{MenuRow("files","环境空间清理"){go("环境空间清理")}}
                 ToolMaintenance {go("Termux")}
@@ -139,6 +118,9 @@ import androidx.compose.ui.unit.dp
             "开源组件" ->SettingsSection("组件与许可") {listOf(
                 Triple("Miuix","Apache 2.0","https://github.com/compose-miuix-ui/miuix/blob/main/LICENSE"),
                 Triple("Jetpack Compose","Apache 2.0","https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt"),
+                Triple("Markwon","Apache 2.0","https://github.com/noties/Markwon"),
+                Triple("MicroPython","MIT","https://github.com/micropython/micropython"),
+                Triple("ulab","MIT","https://github.com/v923z/micropython-ulab"),
                 Triple("JGit","EDL 1.0","https://github.com/eclipse-jgit/jgit/blob/master/LICENSE"),
                 Triple("JADX","Apache 2.0","https://github.com/skylot/jadx/blob/master/LICENSE"),
                 Triple("Apktool","Apache 2.0","https://apktool.org"),

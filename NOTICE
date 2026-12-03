@@ -8,6 +8,10 @@ Miuix Compose UI and Preference
 https://github.com/compose-miuix-ui/miuix
 License text: app/src/main/assets/licenses/miuix.txt
 
+Markwon Markdown renderer
+https://github.com/noties/Markwon
+Apache License, Version 2.0.
+
 Shizuku API and provider
 https://github.com/RikkaApps/Shizuku-API
 Copyright (c) 2021 RikkaW. MIT License.
@@ -19,3 +23,8 @@ https://github.com/gradle/gradle/blob/master/LICENSE
 Additional libraries resolved by Gradle are declared in app/build.gradle.kts.
 Tools obtained on demand, including Termux, JADX and Apktool, retain their
 upstream licenses. Repository links are also available in the app settings.
+
+MicroPython WebAssembly (PyScript build 1.29.0-6), with ulab.
+https://www.npmjs.com/package/@micropython/micropython-webassembly-pyscript/v/1.29.0-6
+License texts under app/src/main/assets/licenses: micropython.txt, ulab.txt and emscripten.txt.
+The JavaScript loader is adapted for script evaluation and receives a locally compiled Wasm module.

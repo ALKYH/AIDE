@@ -11,6 +11,23 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.zip.*
 
+internal data class OpenProject(val workspace:Workspace,val path:String,val source:String)
+
+// Called on the IO dispatcher. Prefer the stored file and root Gradle scripts before searching a nested checkout.
+internal fun openProject(context:Context,id:String):OpenProject {
+    val ws=Workspace(context,id)
+    ChatTimeline(ws.preferences).interruptOrphans()
+    val saved=ws.preferences.getString("lastFile",null)?.takeIf {
+        it.isEmpty() || runCatching {ws.file(it).isFile}.getOrDefault(false)
+    }
+    val path=saved ?: if(ws.isRepository){
+        val scripts=listOf("settings.gradle.kts","settings.gradle")
+        scripts.firstOrNull {ws.file(it).isFile} ?: ws.entries()
+            .firstOrNull {it.name in scripts && it.isFile}?.relativeTo(ws.root)?.invariantSeparatorsPath ?: "README.md"
+    }else "index.html"
+    return OpenProject(ws,path,if(path.isEmpty())"" else runCatching {ws.readSource(path)}.getOrDefault(""))
+}
+
 class Workspace(val context: Context, val projectId:String = "default") {
     internal val projectDir = privateProjectDir(context,projectId).apply { mkdirs() }
     val preferences = context.getSharedPreferences(projectPrefs(projectId), Context.MODE_PRIVATE)

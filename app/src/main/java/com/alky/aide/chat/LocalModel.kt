@@ -82,6 +82,11 @@ fun localStep(history: JSONArray, editorPath:String?=null, kotlinTemplate: () ->
             results[name] = result
         }
     }
+    val pythonPrefix=listOf("/python ", "/python\n", "运行 Python：", "运行Python：", "运行 Python:", "运行Python:").firstOrNull { prompt.startsWith(it,ignoreCase=true) }
+    if(pythonPrefix!=null){
+        val code=prompt.drop(pythonPrefix.length).trim().removePrefix("```python\n").removeSuffix("\n```")
+        return results[pythonTool]?.let(::reply) ?: call(pythonTool,JSONObject().put("code",code))
+    }
     if (isKotlinRunCommand(prompt)) return results["create_run_kotlin"]?.let(::reply) ?: call("create_run_kotlin")
     val verifyTap=Regex("""^(?:在)?沙箱点击[「“"](.+?)[」”"]并验证$""").matchEntire(prompt)
     if(verifyTap!=null){

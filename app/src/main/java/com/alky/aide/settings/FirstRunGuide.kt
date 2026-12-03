@@ -168,7 +168,7 @@ import java.util.Locale
             }
             Column(Modifier.widthIn(max=480.dp).fillMaxWidth().padding(vertical=8.dp)){
                 WorkbenchButton({if(step==2)leave() else go(step+1)},Modifier.fillMaxWidth().heightIn(min=48.dp),emphasis=WorkbenchEmphasis.Primary){
-                    Text(if(step==2)if(guide.getBoolean("complete",false))"完成设置" else "进入工作区" else "下一步")
+                    Text(if(step==2)if(guide.getBoolean("complete",false))"完成设置" else "开始使用" else "下一步")
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     if(step>0)WorkbenchButton({go(step-1)}){Text("上一步")} else Spacer(Modifier.width(1.dp))
