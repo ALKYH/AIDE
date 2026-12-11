@@ -105,6 +105,17 @@ class ProjectGit(private val ws:Workspace) {
         ws.invalidateBuild()
         check(result.mergeStatus.isSuccessful){"合并状态 "+result.mergeStatus+"，请在编辑器处理冲突后提交。"}
     }
+    fun reviewPatch(commit:String?):String {
+        val patch=if(commit!=null){
+            require(useRepo {it.repository.resolve("$commit^{commit}")}!=null){"找不到所选提交"}
+            diff(null,commit).takeUnless {it=="无文本差异"}.orEmpty()
+        }else listOf("暂存区","工作区").mapNotNull {layer->
+            diff(null,null,layer).takeUnless {it=="无文本差异"}?.let {"$layer\n$it"}
+        }.joinToString("\n")
+        check(patch.isNotBlank()){"所选范围没有变更"}
+        return patch
+    }
+
     fun diff(path:String?,commit:String?,layer:String="全部",oldPath:String?=null):String=useRepo {git ->
         val repo=git.repository
         repo.newObjectReader().use {reader ->

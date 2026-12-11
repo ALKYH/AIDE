@@ -27,7 +27,11 @@ class TurnSnapshotsTest {
             store().write("first",id,"Main.kt","unsaved on branch","one"){source.writeText("one")}
             store().write("first",id,"Main.kt","one","two"){source.writeText("two")}
             store().write("first",id,"new.txt",null,"new"){extra.writeText("new")}
+            assertEquals(listOf("Main.kt","new.txt"),store().changes("first",id))
+            val patch=store().diff("first",id,"Main.kt")
+            assertTrue(patch.contains("-unsaved on branch"));assertTrue(patch.contains("+two"))
             extra.writeText("manual")
+            assertFalse(store().diff("first",id,"new.txt").contains("manual"))
             assertThrows(IllegalStateException::class.java){store().undo("first",id)}
             assertEquals("two",source.readText())
             extra.writeText("new")

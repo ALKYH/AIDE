@@ -1,0 +1,25 @@
+diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
+index ff3214c55d..0b04756e92 100644
+--- a/codex-rs/core/src/tools/spec_plan.rs
++++ b/codex-rs/core/src/tools/spec_plan.rs
+@@ -129,6 +129,20 @@ pub(crate) fn build_tool_router(
+     tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
+     dynamic_tools: &[DynamicToolSpec],
+ ) -> CodexResult<ToolRouter> {
++    // Android delegates all device and workspace access to the AIDE host.
++    // Register only the host's per-turn tools, including for dispatch by name.
++    if cfg!(target_os = "android") {
++        let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
++        append_dynamic_tool_runtimes(dynamic_tools, &mut registry);
++        return finalize_tool_router(
++            turn_context,
++            model_info,
++            registry,
++            Vec::new(),
++            &session.services.tool_search_handler_cache,
++        );
++    }
++
+     let default_agent_type_description =
+         crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
+     let wait_for_environment_tool_config = session

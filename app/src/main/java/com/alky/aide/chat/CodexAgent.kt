@@ -1,0 +1,369 @@
+package com.alky.aide
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal enum class ModelEngine(val title: String) { Native("AIDE Native"), Codex("Codex Rust") }
+
+internal fun codexBaseUrl(value: String): String {
+    val uri = URI(chatEndpoint(value))
+    require(uri.rawQuery == null) { "Codex 需要不带查询参数的 Responses 服务地址" }
+    return "https://" + uri.rawAuthority + uri.rawPath.removeSuffix("/chat/completions").removeSuffix("/responses")
+}
+
+private fun obj(vararg fields: Pair<String, Any>) = JSONObject().apply {
+    fields.forEach { (key, value) -> put(key, value) }
+}
+
+internal class CodexAgent(
+    context: Context, private val endpoint: String, private val model: String, private val key: String
+) : TurnEngine {
+    private val app = context.applicationContext
+    private val socket = ParcelFileDescriptor.createSocketPair()
+    private val reader = FileInputStream(socket[0].fileDescriptor).bufferedReader()
+    private val writer = FileOutputStream(socket[0].fileDescriptor).bufferedWriter()
+    private val binder = CompletableDeferred<IBinder>()
+    private val closed = AtomicBoolean()
+    private var bound = false
+    private val rpc = CodexRpc(reader, writer, codexWorkDir(app).absolutePath, model)
+    val threadId get() = rpc.threadId
+    val turnId get() = rpc.turnId
+    fun configure(session: CodexSession) {
+        rpc.session = session
+        rpc.cwd = codexWorkDir(app,session.projectKey).absolutePath
+    }
+    suspend fun steer(text: String) = rpc.control("turn/steer", text)
+    suspend fun interrupt() = rpc.control("turn/interrupt", null)
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) { binder.complete(service) }
+        override fun onServiceDisconnected(name: ComponentName) { disconnected() }
+        override fun onBindingDied(name: ComponentName) { disconnected() }
+        override fun onNullBinding(name: ComponentName) { disconnected() }
+        private fun disconnected() {
+            binder.completeExceptionally(IllegalStateException("Codex 引擎已断开"))
+            shutdownSocket()
+        }
+    }
+
+    private fun shutdownSocket() {
+        runCatching { Os.shutdown(socket[0].fileDescriptor, OsConstants.SHUT_RDWR) }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        rpc.endControls()
+        shutdownSocket()
+        socket.forEach { runCatching { it.close() } }
+        if (bound) app.unbindService(connection)
+    }
+
+    private suspend fun connect() {
+        CodexRuntime.prepare(app).await()
+        bound = app.bindService(Intent(app, CodexService::class.java), connection, Context.BIND_AUTO_CREATE)
+        check(bound) { "无法启动 Codex 引擎" }
+        val remote = withTimeout(15000) { binder.await() }
+        Messenger(remote).send(Message.obtain(null, 1).apply {
+            data = Bundle().apply {
+                putParcelable("socket", socket[1]); putString("key", key); putString("baseUrl", codexBaseUrl(endpoint))
+                putString("projectKey",rpc.session.projectKey)
+            }
+        })
+        socket[1].close()
+    }
+
+    override suspend fun next(history: JSONArray, allowed: Set<String>, onText: ((String) -> Unit)?): JSONObject {
+        if (!bound) connect()
+        return withTimeout(130000) {
+            coroutineScope {
+                val scope = this
+                suspendCancellableCoroutine { wait ->
+                    wait.invokeOnCancellation { shutdownSocket() }
+                    scope.launch(Dispatchers.IO) {
+                        wait.resumeWith(runCatching { rpc.step(history, allowed, onText ?: {}) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal class CodexRpc(
+    private val reader: java.io.BufferedReader, private val writer: java.io.BufferedWriter,
+    var cwd: String, private val model: String
+) {
+    private var seq = 0
+    @Volatile private var thread = ""
+    @Volatile private var turn = ""
+    val threadId get() = thread
+    val turnId get() = turn
+    var session = CodexSession()
+    private val controlIds = java.util.concurrent.atomic.AtomicInteger()
+    private val controls = java.util.concurrent.ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
+
+    suspend fun control(method: String, text: String?) {
+        val active = turn
+        check(active.isNotEmpty()) { "本轮尚未开始或已结束" }
+        val id = controlIds.decrementAndGet()
+        val reply = CompletableDeferred<Unit>()
+        controls[id] = reply
+        try {
+            val args = obj("threadId" to thread)
+            if (text != null) {
+                args.put("expectedTurnId", active)
+                args.put("input", JSONArray().put(obj("type" to "text", "text" to text)))
+            } else args.put("turnId", active)
+            kotlinx.coroutines.withContext(Dispatchers.IO) { send(obj("id" to id, "method" to method, "params" to args)) }
+            withTimeout(5000) { reply.await() }
+        } finally { controls.remove(id) }
+    }
+
+    fun endControls() {
+        controls.values.forEach { it.completeExceptionally(IllegalStateException("本轮连接已结束")) }
+    }
+    private var pendingTool: Pair<Any, String>? = null
+    private val queued = ArrayDeque<JSONObject>()
+    @Synchronized private fun send(message: JSONObject) {
+        writer.write(message.toString())
+        writer.newLine()
+        writer.flush()
+    }
+
+    private fun read(): JSONObject {
+        while (true) {
+            val m = JSONObject(reader.readLine() ?: error("Codex 引擎已退出"))
+            if (m.optString("method") == "aide/startFailed") error(m.getJSONObject("params").getString("reason"))
+            val id = m.optInt("id", 0)
+            if (m.has("method") || id >= 0) return m
+            val reply = controls.remove(id) ?: continue
+            val error = m.optJSONObject("error")
+            if (error != null) reply.completeExceptionally(IllegalStateException(error.optString("message")))
+            else reply.complete(Unit)
+        }
+    }
+
+    private fun request(method: String, params: JSONObject): JSONObject {
+        val id = ++seq
+        send(obj("id" to id, "method" to method, "params" to params))
+        while (true) {
+            val message = read()
+            if (!message.has("method") && message.optInt("id", -1) == id) {
+                message.optJSONObject("error")?.let { error(it.optString("message", method)) }
+                return message.getJSONObject("result")
+            }
+            if(message.has("id") && message.has("method") && message.optString("method")!="item/tool/call"){
+                send(obj("id" to message.get("id"),"error" to obj("code" to -32601,"message" to "Unavailable in AIDE")))
+            }else queued.addLast(message)
+        }
+    }
+
+    private fun start(history: JSONArray, allowed: Set<String>) {
+        request("initialize", obj("clientInfo" to obj("name" to "aide", "version" to "1"),
+            "capabilities" to obj("experimentalApi" to true)))
+        send(obj("method" to "initialized"))
+        val tools = agentToolDefinitions(allowed)
+        val dynamic = JSONArray()
+        for (i in 0 until tools.length()) {
+            val f = tools.getJSONObject(i).getJSONObject("function")
+            dynamic.put(obj("type" to "function", "name" to f.getString("name"),
+                "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
+        }
+        if(session.persistent && session.operation==CodexOperation.Chat){
+            val step=obj("type" to "object","properties" to obj("step" to obj("type" to "string"),
+                "status" to obj("type" to "string","enum" to JSONArray(listOf("pending","inProgress","completed")))),
+                "required" to JSONArray(listOf("step","status")))
+            dynamic.put(obj("type" to "function","name" to "aide_update_plan","description" to
+                "Share a short progress checklist for multi-step work.","inputSchema" to obj("type" to "object",
+                "properties" to obj("plan" to obj("type" to "array","items" to step)),"required" to JSONArray(listOf("plan")))))
+        }
+        val instructions = mutableListOf<String>()
+        val input = JSONArray()
+        for (i in 0 until history.length()) {
+            val m = history.getJSONObject(i)
+            val text = m.getString("content")
+            if (m.getString("role") == "system") instructions.add(text)
+            else input.put(obj("type" to "text", "text" to text))
+        }
+        val options = obj("model" to model, "modelProvider" to "aide", "cwd" to cwd,
+            "sandbox" to "read-only", "approvalPolicy" to "never", "developerInstructions" to instructions.joinToString("\n"))
+        val method = when {
+            session.operation == CodexOperation.Fork -> {
+                options.put("threadId", session.previous).put("lastTurnId", session.argument).put("excludeTurns", true)
+                "thread/fork"
+            }
+            session.operation != CodexOperation.Review && session.previous.isNotEmpty() -> {
+                options.put("threadId", session.previous).put("excludeTurns", true)
+                "thread/resume"
+            }
+            else -> {
+                options.put("ephemeral", !session.persistent).put("environments", JSONArray()).put("dynamicTools", dynamic)
+                "thread/start"
+            }
+        }
+        thread = request(method, options).getJSONObject("thread").getString("id")
+        when (session.operation) {
+            CodexOperation.Fork -> return
+            CodexOperation.Compact -> { request("thread/compact/start", obj("threadId" to thread)); return }
+            CodexOperation.Review -> {
+                turn = request("review/start", obj("threadId" to thread, "target" to
+                    obj("type" to "custom", "instructions" to session.argument))).getJSONObject("turn").getString("id")
+            }
+            CodexOperation.Chat -> {
+                val params=obj("threadId" to thread, "input" to input)
+                session.effort?.let {params.put("effort",it)}
+                turn = request("turn/start", params).getJSONObject("turn").getString("id")
+            }
+        }
+        session.onStatus("执行中")
+    }
+
+    private fun resolveTool(history: JSONArray) {
+        val (id, callId) = pendingTool ?: return
+        val items = JSONArray()
+        val index=(history.length()-1 downTo 0).firstOrNull {i ->
+            val m=history.getJSONObject(i)
+            m.optString("role")=="tool" && m.optString("tool_call_id")==callId
+        } ?: error("缺少当前工具的执行回执")
+        val receipt=history.getJSONObject(index)
+        val success=receipt.getBoolean("aideToolSucceeded")
+        items.put(obj("type" to "inputText","text" to receipt.getString("content")))
+        if(success)for(i in index+1 until history.length()){
+            val m=history.getJSONObject(i)
+            if(m.optString("role")!="user")break
+            val content=m.optJSONArray("content") ?: break
+            for(j in 0 until content.length())content.optJSONObject(j)?.optJSONObject("image_url")?.let {
+                items.put(obj("type" to "inputImage","imageUrl" to it.getString("url")))
+            }
+        }
+        send(obj("id" to id, "result" to obj("contentItems" to items, "success" to success)))
+        pendingTool = null
+    }
+
+    private fun publishPlan(plan: JSONArray) {
+        session.onPlan((0 until minOf(plan.length(),32)).mapNotNull { i ->
+            val step=plan.optJSONObject(i) ?: return@mapNotNull null
+            val mark=when(step.optString("status")) { "completed"->"✓"; "inProgress"->"进行中"; else->"待处理" }
+            "$mark · "+step.optString("step").take(300)
+        })
+    }
+
+    fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit): JSONObject {
+        if (thread.isEmpty()) start(history, allowed) else resolveTool(history)
+        if (session.operation == CodexOperation.Fork) return msg("assistant", "")
+        val text = StringBuilder()
+        var publishedAt = 0L
+        var lastPublished = ""
+        fun publish(force: Boolean = false) {
+            val now = System.nanoTime()
+            if (!force && publishedAt != 0L && now - publishedAt < 120_000_000L) return
+            val next = text.toString()
+            if (next != lastPublished) { onText(next); lastPublished = next; publishedAt = now }
+        }
+        var compacted=false
+        var reviewResult:String?=null
+        var currentItem = ""
+        var itemStart = 0
+        fun selectItem(id: String) {
+            if (id == currentItem) return
+            if (text.isNotEmpty()) text.append("\n\n")
+            itemStart = text.length
+            currentItem = id
+        }
+        while (true) {
+            val m = queued.removeFirstOrNull() ?: read()
+            val p = m.optJSONObject("params")
+            if(p==null){
+                if(m.has("id") && m.has("method"))send(obj("id" to m.get("id"),"error" to obj("code" to -32602,"message" to "Invalid params")))
+                continue
+            }
+            if (p.optString("threadId") == thread && session.operation == CodexOperation.Compact &&
+                turn.isEmpty() && m.optString("method") == "turn/started") {
+                turn = p.getJSONObject("turn").getString("id")
+            }
+            val ours = p.optString("threadId") == thread && p.optString("turnId", turn) == turn
+            when {
+                m.has("id") -> {
+                    val name = p.optString("tool")
+                    if(ours && m.optString("method")=="item/tool/call" && name=="aide_update_plan" &&
+                        session.persistent && session.operation==CodexOperation.Chat){
+                        val steps=p.optJSONObject("arguments")?.optJSONArray("plan")
+                        if(steps!=null)publishPlan(steps)
+                        send(obj("id" to m.get("id"),"result" to obj("success" to (steps!=null),"contentItems" to JSONArray())))
+                        continue
+                    }
+                    if (ours && m.optString("method") == "item/tool/call" && name in allowed) {
+                        val call = p.getString("callId")
+                        publish(true)
+                        pendingTool = m.get("id") to call
+                        return msg("assistant", text.toString()).put("tool_calls", JSONArray().put(
+                            obj("id" to call, "type" to "function", "function" to
+                                obj("name" to name, "arguments" to p.getJSONObject("arguments").toString()))))
+                    }
+                    send(obj("id" to m.get("id"), "error" to obj("code" to -32601, "message" to "Unavailable in AIDE")))
+                }
+                !ours -> continue
+                m.optString("method") == "thread/compacted" -> compacted=true
+                m.optString("method") == "turn/plan/updated" -> {
+                    val plan = p.optJSONArray("plan") ?: continue
+                    publishPlan(plan)
+                }
+                m.optString("method") == "thread/tokenUsage/updated" -> {
+                    val usage = p.optJSONObject("tokenUsage") ?: continue
+                    val tokens = usage.optJSONObject("last")?.optLong("totalTokens", -1) ?: -1
+                    val limit = usage.optLong("modelContextWindow", -1)
+                    if (tokens >= 0) session.onUsage(if (limit > 0) "$tokens / $limit tokens" else "$tokens tokens")
+                }
+                m.optString("method") == "item/agentMessage/delta" -> {
+                    if(reviewResult!=null)continue
+                    selectItem(p.getString("itemId"))
+                    text.append(p.getString("delta"))
+                    publish()
+                }
+                m.optString("method") == "item/completed" -> {
+                    val item = p.getJSONObject("item")
+                    if (item.optString("type")=="contextCompaction")compacted=true
+                    if (item.optString("type") == "agentMessage") {
+                        if(reviewResult!=null)continue
+                        selectItem(item.getString("id"))
+                        text.replace(itemStart, text.length, item.getString("text"))
+                        publish(true)
+                    } else if (item.optString("type") == "exitedReviewMode") {
+                        reviewResult=item.optString("review").takeIf {it.isNotBlank()}
+                        reviewResult?.let {text.clear();text.append(it);publish(true)}
+                    }
+                }
+                m.optString("method") == "turn/completed" -> {
+                    val result = p.getJSONObject("turn")
+                    if (result.getString("id") != turn) continue
+                    check(result.getString("status") == "completed") {
+                        result.optJSONObject("error")?.optString("message") ?: "Codex 回合已中止"
+                    }
+                    publish(true)
+                    if(session.operation==CodexOperation.Compact)check(compacted){"引擎未确认上下文压缩"}
+                    return msg("assistant", if (session.operation == CodexOperation.Compact) "上下文已压缩" else text.toString())
+                }
+            }
+        }
+    }
+
+}

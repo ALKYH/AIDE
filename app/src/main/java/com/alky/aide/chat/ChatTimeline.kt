@@ -19,6 +19,14 @@ internal fun chatLines(transcript:String):List<ChatLine>{
 }
 internal class ChatTimeline(val prefs:SharedPreferences){
     val rows=ConversationRows()
+    private val undoneThisSession=androidx.compose.runtime.mutableStateMapOf<String,Unit>()
+
+    fun isUndone(id:String)=id in undoneThisSession || prefs.getBoolean("undone.$id",false)
+
+    fun markUndone(id:String){
+        prefs.edit {putBoolean("undone.$id",true)}
+        undoneThisSession[id]=Unit
+    }
     val thread:String get()=prefs.getString("chatThread","first") ?: "first"
     fun turnKey(offset:Int)="turn.$thread.$offset"
     fun openTurn(offset:Int,id:String){prefs.edit(commit=true){putString(turnKey(offset),id)}}
@@ -58,6 +66,16 @@ internal class ChatTimeline(val prefs:SharedPreferences){
     fun trackJob(job:String,id:String){
         prefs.edit(commit=true){putString("gradleCard.$job",id);putString("pendingTurn."+tool(id).optString("turn"),job)}
     }
+    fun forkTranscript(prefix:String):String {
+        var withdrawn=false
+        return chatLines(prefix).mapNotNull {(offset,line)->
+            if(line.startsWith("你 · ")){
+                val id=prefs.getString(turnKey(offset),null)
+                withdrawn=id!=null && prefs.getBoolean("undone.$id",false)
+            }
+            if(withdrawn)null else encodeChatLine(line)
+        }.joinToString("\n\n")
+    }
     fun history(transcript:String):String {
         var withdrawn=false
         return buildString {
@@ -76,5 +94,7 @@ internal class ChatTimeline(val prefs:SharedPreferences){
     }
 }
 internal data class TimelineActions(val data:ChatTimeline,val busy:Boolean,val undo:(String)->Unit,
-    val pendingCall:String?,val proposal:String,val decide:(Boolean)->Unit)
+    val pendingCall:String?,val proposal:String,val decide:(Boolean)->Unit,
+    val changes:suspend (String)->List<String>,val viewChange:(String,String)->Unit,val fork:((String)->Unit)?,
+    val locate:(ReviewLocation)->Unit)
 internal val LocalTimeline=compositionLocalOf<TimelineActions?> {null}

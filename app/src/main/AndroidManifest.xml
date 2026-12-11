@@ -20,5 +20,7 @@
  <receiver android:name=".GradleResult" android:exported="false"/>
  <activity android:name=".Studio" android:theme="@style/AideLaunch" android:launchMode="singleTop" android:exported="true" android:windowSoftInputMode="adjustResize"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
  <intent-filter android:label="在 AIDE 浏览 GitHub"><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
+ <intent-filter android:label="在 AIDE 预览工具链方案"><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="aide" android:host="toolchain" android:path="/import"/></intent-filter>
  </activity>
+ <service android:name=".CodexService" android:process=":codex" android:exported="false"/>
  </application></manifest>

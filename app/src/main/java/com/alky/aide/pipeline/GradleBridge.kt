@@ -21,6 +21,12 @@ class GradleResult : BroadcastReceiver() {
         }
         val project = intent.data?.pathSegments?.takeIf { it.size==2 }?.first() ?: "default"
         val prefs = context.getSharedPreferences(projectPrefs(project),Context.MODE_PRIVATE)
+        if(intent.data?.host=="toolchain"){
+            val pending=goAsync()
+            val result=intent.getBundleExtra("result")
+            Thread {try {Workspace(context,project).finishScheme(id,result)} finally {pending.finish()}}.start()
+            return
+        }
         if(intent.data?.host=="terminal"){
             finishTerminalCommand(prefs,id,intent.getBundleExtra("result"))
             return
@@ -202,7 +208,7 @@ internal fun Workspace.dispatchTermux(id:String, script:String, interactive:Bool
                 export GRADLE_USER_HOME="${'$'}HOME/.local/share/aide-gradle"
             fi
         """.trimIndent()+"\n(\n"+script+"\n) 9>&-\nstatus=$?\nexit \"${'$'}status\""
-        val track=callbackHost !in setOf("setup-guide","environment-storage","terminal")
+        val track=callbackHost !in setOf("setup-guide","environment-storage","terminal","toolchain")
         val run = Intent("com.termux.RUN_COMMAND").setClassName("com.termux","com.termux.app.RunCommandService")
             .putExtra("com.termux.RUN_COMMAND_PATH","/data/data/com.termux/files/usr/bin/bash")
             .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c",guarded))

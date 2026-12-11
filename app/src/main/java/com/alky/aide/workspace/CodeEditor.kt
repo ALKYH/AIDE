@@ -38,7 +38,8 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
 }
 
 @Composable internal fun ColumnScope.SourceEditor(path:String,source:String,change:(String)->Unit,font:Int,showLines:Boolean,indent:Int,
-    jump:SourceIssue?=null,actions:@Composable RowScope.()->Unit={},onJumped:()->Unit={}) {
+    jump:SourceIssue?=null,actions:@Composable RowScope.()->Unit={},ask:((Int,Int)->Unit)?=null,
+    selected:(IntRange?)->Unit={},onJumped:()->Unit={}) {
     var field by remember(path){mutableStateOf(TextFieldValue(source))}
     val current=if(field.text==source) field else TextFieldValue(source,field.selection.coerceIn(0,source.length))
     val dark=MaterialTheme.colorScheme.surface.luminance()<0.4f
@@ -107,7 +108,10 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
                     }
                 }
             }
-            BasicTextField(current,{field=it;change(it.text)},Modifier.weight(1f).heightIn(min=220.dp).drawBehind {
+            BasicTextField(current,{
+                field=it;change(it.text)
+                selected(if(it.selection.collapsed)null else it.selection.min until it.selection.max)
+            },Modifier.weight(1f).heightIn(min=220.dp).drawBehind {
                 val metrics=layout
                 if(pulse.value>0f && metrics!=null){
                     val row=metrics.getLineForOffset(pulseOffset.coerceIn(0,metrics.layoutInput.text.length))
@@ -123,6 +127,7 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
         val match=lineStarts.binarySearch(cursor)
         val line=if(match>=0)match else -match-2
         Text("Ln "+(line+1)+"   Col "+(cursor-lineStarts[line]+1),Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+        if(!current.selection.collapsed && ask!=null)ActionIcon("chat","问助手"){ask(current.selection.min,current.selection.max)}
         actions()
         ActionIcon("indent","增加缩进"){val from=current.selection.min;val to=current.selection.max;val next=source.replaceRange(from,to," ".repeat(indent))
             field=TextFieldValue(next,TextRange(from+indent));change(next)}

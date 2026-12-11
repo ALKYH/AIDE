@@ -50,6 +50,11 @@ private val glyphs=mapOf(
     "code" to "M8 6 L2 12 L8 18 M16 6 L22 12 L16 18 M14 3 L10 21",
     "up" to "M6 15 L12 9 L18 15", "down" to "M6 9 L12 15 L18 9", "right" to "M9 6 L15 12 L9 18", "back" to "M15 5 L8 12 L15 19",
     "plus" to "M12 4 V20 M4 12 H20", "send" to "M12 20 V4 M5 11 L12 4 L19 11",
+    "stop" to "M7 5 H17 Q19 5 19 7 V17 Q19 19 17 19 H7 Q5 19 5 17 V7 Q5 5 7 5 Z",
+    "steer" to "M4 17 H11 Q14 17 14 14 V7 M9 11 L14 6 L19 11",
+    "expand" to "M14 4 H20 V10 M20 4 L13 11 M10 20 H4 V14 M4 20 L11 13",
+    "compact" to "M4 3 L9 8 M4 8 H9 V3 M20 21 L15 16 M20 16 H15 V21 M6 13 H18",
+    "diff" to "M4 5 H14 M9 2 V8 M10 16 H20 M4 21 L20 5",
     "history" to "M3 10 Q4 3 12 3 Q21 3 21 12 Q21 21 12 21 Q7 21 4 17 M2 5 V11 H8 M12 7 V12 L16 15",
     "skill" to "M12 2 L14.8 9.2 L22 12 L14.8 14.8 L12 22 L9.2 14.8 L2 12 L9.2 9.2 Z",
     "file" to "M5 2 H14 L19 7 V22 H5 Z M14 2 V8 H19 M8 13 H16 M8 17 H14",
@@ -69,7 +74,7 @@ private val glyphStroke=Stroke(1.7f,cap=StrokeCap.Round,join=StrokeJoin.Round)
     val path=remember(name){glyphPaths.getOrPut(name){PathParser().parsePathString(glyphs.getValue(name)).toPath()}}
     Canvas(Modifier.size(size.dp).then(if(description==null) Modifier else Modifier.semantics {contentDescription=description})) {
         scale(this.size.width/24f,this.size.height/24f,androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(path,tint,style=glyphStroke)
+            drawPath(path,tint,style=if(name=="stop")Fill else glyphStroke)
         }
     }
 }

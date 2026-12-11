@@ -2,56 +2,74 @@
 
 # AIDE
 
-在 Android 手机上编辑 Kotlin、管理 Git 仓库，用 Gradle 构建并安装自己的应用。
+**Android 手机上的多工具链 IDE，带可选的编程助手。**
 
-![Android API 29+](https://img.shields.io/badge/Android-API%2029%2B-226949?style=flat-square&logo=android&logoColor=white)
-![Kotlin Compose Plugin 2.3.21](https://img.shields.io/badge/Kotlin%20Compose-2.3.21-6945AF?style=flat-square&logo=kotlin&logoColor=white)
-![Miuix 0.9.4](https://img.shields.io/badge/Miuix-0.9.4-275987?style=flat-square)
-[![Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-465362?style=flat-square)](LICENSE)
+在同一个工作区里读代码、看 Git 差异、运行项目，把构建产物交给系统安装器。需要助手时，可以把正在编辑的几行代码连同文件名和行号带进对话。
 
-[下载正式版 APK](https://github.com/ALKYH/AIDE/releases/latest) · [手机上手](#手机上手) · [从源码构建](#从源码构建) · [GitHub 工程实操](docs/github-gradle.md) · [设备增强](docs/device-capabilities.md)
+[![下载 AIDE 2.0.0](https://img.shields.io/badge/下载_APK-2.0.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.0.0/AIDE-v2.0.0-release.apk)
+![Android 10+](https://img.shields.io/badge/Android-10%2B-365d46?style=flat-square)
+![Kotlin](https://img.shields.io/badge/Kotlin-Compose-6549a5?style=flat-square&logo=kotlin&logoColor=white)
+![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
+[![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
+
+[2.0.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.0.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 </div>
 
-## 工作区一览
+## 从一个项目开始
+
+1. 在 Android 10 或更高版本安装 AIDE。首次引导中选择工作区目录；运行和安装应用时，再按提示启用所需权限。
+2. 点顶栏的项目名，新建项目、打开最近项目，或输入 GitHub 仓库地址。进入「工作区」，从文件树打开源码。切至 Git 面板即可查看工作区变更，点文件在编辑器中对照红绿 diff。
+3. 打开「发布」，在顶部选择项目使用的工具链。Android 工程可运行 Gradle 任务、查看日志和 APK，再签名、导出或请求安装。Node.js、Rust 等项目则按方案中列出的命令运行并取回声明的产物。
+
+编辑器、Git 面板和构建页都可以手动使用。第一次在手机上编译 Android 工程时，按开发环境引导配置 Termux、JDK 和 Android SDK，预留下载 Gradle Wrapper 与项目依赖的时间。[手机构建指南](docs/github-gradle.md)
+
+## 2.0 的两个新入口
 
 <table>
 <tr>
-<td align="center" width="50%"><img src="docs/images/workspace.png" width="275" alt="窄屏工作区，顶部是文件夹、当前项目和终端，底部是编辑工具与导航"></td>
-<td align="center" width="50%"><img src="docs/images/history.png" width="275" alt="对话页从顶栏展开的半屏历史列表，勾号标出当前会话"></td>
+<td width="50%" align="center"><img src="docs/images/chat-actions-v2.png" width="270" alt="AIDE 2.0 对话中的上下文与操作菜单，列出当前文件、项目测试和 Kotlin 构建"></td>
+<td width="50%" align="center"><img src="docs/images/toolchain-v2.png" width="270" alt="AIDE 2.0 发布页中的 Rust 和 Cargo 工具链，依次展示测试和构建命令"></td>
 </tr>
-<tr><td align="center">工作区 · 项目名居中，终端随手可开</td><td align="center">对话历史 · 按项目切换会话</td></tr>
+<tr><td align="center"><b>对话 → ＋</b><br>选择要引用的源码，或运行项目操作</td><td align="center"><b>发布 → 工具链</b><br>选择方案，检查实际执行的命令</td></tr>
 </table>
 
-| 想做的事 | 从哪里开始 |
+### 把编辑器里的问题带进对话
+
+选中代码后点「问助手」，在工作区半屏浮窗直接提问。文件和行号显示为可移除的附件。打开完整对话时，草稿、附件和执行状态会一同保留。输入 `/` 可以搜索同一组操作。
+
+| 场景 | 在 AIDE 中怎么做 |
 | --- | --- |
-| 改一行 Kotlin，再看改动 | 在工作区顶栏打开目录，选文件编辑。切到 Git 查看变更，点文件即可在编辑器里阅读红绿 diff。 |
-| 在手机上维护仓库 | Git 面板提供提交图、工作区变更、分支、远程与 stash。点提交看详情，长按或打开条目菜单执行操作。 |
-| 从源码得到可安装的 APK | 在发布页选 Debug、Release 或自定义 Gradle 任务。构建结束后查看应用 ID 和签名状态，选择签名、安装或导出。 |
-| 追查构建失败 | 在发布页查看 Gradle 输出，点可识别的报错位置跳到源码。顶栏的 Bash 按钮可展开 Termux 浮窗。 |
-| 修改自己的 APK | 从项目入口导入文件或已安装应用，在工作区编辑资源与 Smali，再回编译、签名和安装。 |
-| 让助手执行开发步骤 | 从工作区浮窗带入当前上下文，或进入对话页。工具调用会显示执行结果，每轮的撤销使用独立快照，项目 Git 历史可单独维护。 |
+| 创建并运行 Kotlin 示例 | 输入「创建并运行一个 Kotlin 应用」。工具链就绪后，按回执跟踪创建工程、构建、查找 APK、签名和请求安装。 |
+| 查看助手改了什么 | 点消息下方的「已修改」查看本轮文件差异。撤销依据 AIDE 的项目私有快照，项目自己的 Git 提交历史单独管理。 |
+| 跟踪长任务 | 工具卡显示命令和日志，输出达到上限后在卡片内滚动，完成后收起为摘要。Codex 运行中可以补充要求或停止当前轮次。 |
+| 审查和续接工作 | 在支持的 Codex 会话中，可以审查工作区或指定提交、从某轮对话分支、压缩上下文。在历史面板返回最近对话。 |
 
-## 手机上手
+**选择助手。** 本地助手可运行内置工作流。在「设置 → 模型服务」配置远程服务后，可选择内置的 **AIDE Native**（Chat Completions），或 **Codex Rust**（Responses）。模型密钥、推理能力与服务地址在应用内配置。[对话入口验收记录](docs/codex-chat-acceptance.md)
 
-1. 在 Android 10（API 29）或更高版本的设备上安装 AIDE。下节给出了构建和安装调试包的命令。
-2. 按首次启动引导选择工作区并配置 Termux。编译 Kotlin 工程时，允许 AIDE 向 Termux 发送命令，按提示安装 JDK、Android SDK 并接受 SDK 许可。首次构建需要联网获取项目使用的 Wrapper 与依赖。
-3. 点顶栏项目名新建项目，或在 GitHub 入口粘贴仓库地址。打开后从左侧文件夹选择源码，编辑、保存，在发布页选择构建任务。标准模式会拉起 Android 安装确认页。
-4. 也可以打开对话，输入 **「创建并运行一个 Kotlin 应用」**。在工具链就绪后，AIDE 可以连贯完成项目创建、Gradle 构建、查找 APK、签名和请求安装。模型服务可在设置中配置，本地助手也能执行内置工作流。
+**按需安装 Codex。** 当前发行的 Rust 引擎支持 ARM64。选择它或首次使用已保存的 Codex 配置时，AIDE 优先从 GitHub 下载，失败后尝试镜像。下载约 87.5 MiB，安装后约占 214.2 MiB。应用按内置清单校验文件，再在独立服务进程中加载，后续对话复用本地副本。[引擎发行包](https://github.com/ALKYH/AIDE/releases/tag/codex-engine-ae78265f-r1) · [兼容清单](app/src/main/assets/codex-engines.json)
 
-**设备权限按场景选择。** 编辑、Git 和标准安装流程可在普通设备上使用。授权 Shizuku 或 Root 后，可启用快速安装、启动应用以及读取项目运行日志。工作区路径、工具下载与清理、模型配置都在设置中管理。[设备能力与回退行为](docs/device-capabilities.md)
+### 为项目定义构建方式
 
-## 助手的 Python 环境
+| 内置入口 | 执行方式 |
+| --- | --- |
+| Android | Gradle 构建配置、任务、诊断、APK 签名与安装。 |
+| Python 脚本 | 在应用内 MicroPython 沙箱运行项目脚本。设置中可管理虚拟文件、环境变量、内存与超时。 |
+| Node.js | 在已安装 Node.js、npm 和 unzip 的 Termux 中依次运行 `npm ci`、`npm run build`。 |
+| Rust / Cargo | 在已安装 Rust、Cargo 和 unzip 的 Termux 中依次运行 `cargo test`、`cargo build --release`。 |
 
-在「设置 → 开发环境 → Python 沙箱」运行自检，然后在本地助手中输入 `/python print(sum(range(10)))`。配置模型后，助手可以在执行模式调用 `run_python` 计算、整理 JSON、处理二进制数据，或使用 `ulab.numpy` 做数值分析。
+每个项目保存自己的工具链选择，编辑器的构建按钮也使用该方案。自定义方案用 Scheme v1 声明引擎、命令参数和产物相对路径，可导入、导出并随仓库分享。在「AI 生成方案」中描述需求，例如「测试这个 Go 项目，把命令行程序编译为 cli」，即可预览并编辑草案。保存后点「运行方案」开始执行。[格式、示例与运行条件](docs/toolchain-scheme.md) · [JSON Schema](app/src/main/assets/toolchains/v1.schema.json)
 
-每次调用都在 Android System WebView 提供的隔离进程中启动 MicroPython。当前目录为 `/work`。启用文件保留后，可以把可复用的纯 Python 模块写入 `/work/lib`，在后续调用中直接导入。`/tmp` 和解释器变量会随运行结束释放。项目环境变量可用 `os.getenv("MODE")` 读取。
+## 工作区里的其他工具
 
-设置中可以导入或导出指定文件、调整 Python 堆和超时、查看占用，以及清理当前或全部项目的数据。虚拟文件和环境变量统一存放在应用私有目录，所有项目的已保存数据合计上限为 4 MiB。脚本访问的路径均属于虚拟文件系统。需要 CPython 原生扩展、pip 或完整 Gradle 工具链的工作流仍通过独立的 Termux 入口运行。
+- **版本管理**。查看提交图、跟踪状态和重命名；点击提交查看详情，从菜单管理分支、远程与 stash。
+- **终端与设备**。点顶栏 Bash 图标打开可拖动的半透明 Termux 浮窗。标准安装走 Android 系统确认；授权 Shizuku 或 Root 后可使用快速安装及项目日志等设备能力。[设备支持说明](docs/device-capabilities.md)
+- **APK 工程**。从 APK 文件或已安装应用导入项目，编辑资源与 Smali，再回编译、签名、安装和运行。JADX、Apktool 等下载组件在设置中维护。
+- **个性化**。界面采用 Miuix 组件，提供液态玻璃、MD3 和经典 MD 风格，以及动态取色、强调色、触感与图标说明等开关。[界面性能实测](docs/ui-performance-audit.md)
 
 ## 从源码构建
 
-使用仓库自带的 Gradle Wrapper。此版本配置了 Gradle 9.7.1、Android Gradle Plugin 9.5.3、编译平台 API 37.2 和目标 API 37。本地验证环境使用 JDK 25 与 Android SDK Build Tools 37.0.0。用 Android Studio 打开仓库根目录，或设置好 `JAVA_HOME`、`ANDROID_HOME` 后运行以下命令。
+默认构建生成按需下载 Codex 的轻量 APK。项目使用 Gradle Wrapper 9.7.1、AGP 9.5.3、Android SDK 37.2 和 Build Tools 37.0.0，已在 JDK 25 下验证。设置 `ANDROID_HOME`，或在本地 `local.properties` 中指定 `sdk.dir`。
 
 ```sh
 git clone https://github.com/ALKYH/AIDE.git
@@ -60,27 +78,24 @@ cd AIDE
 adb install -r app/build/outputs/apk/debug/AIDE-debug.apk
 ```
 
-Windows PowerShell 使用 `.\gradlew.bat` 代替 `./gradlew`。安装 SDK 后也可在本地 `local.properties` 指定 `sdk.dir`。Gradle 会从 `:preview` 的源码生成用于打包作品的运行时，再将其装入 AIDE。
+Windows 使用 `.\gradlew.bat`。手机上的项目构建与这里编译 AIDE 本身使用各自的环境。
 
-## 界面与手势
+<details>
+<summary>构建内置 Codex 的离线分发包</summary>
 
-顶栏项目入口在工作区、对话、发布和设置之间保持居中。窄屏下，构建快捷操作收进菜单。液态玻璃模式的底栏支持轻点或横向拖动，透镜会跟随手指拉伸，让经过边缘的文字和图标发生折射，抬手后吸附到对应页面。设置中的「个性化」可切换材质、配色、标签与触感。
+准备 NDK 28.2.13676358、Rust 1.99.1、Python 3.11 或以上版本，以及 CMake、Git、Perl 和 Make。Windows 还需 Visual C++ 构建工具，并将 `AIDE_MSYS2` 指向已安装 Make 和 Perl 的 MSYS2 根目录。
 
-<p align="center"><img src="docs/images/dock-drag.png" width="560" alt="底栏拖拽连续三帧，透镜从工作区滑过发布与对话，最后停在设置"></p>
+```sh
+rustup target add --toolchain 1.99.1 aarch64-linux-android
+./gradlew :app:assembleDebug -PwithCodex=true -PcodexAbis=arm64-v8a
+```
 
-## 源码导航
+Rust 构建脚本使用锁定的上游版本。已有 Codex 仓库可通过 `-PcodexSource=/path/to/codex` 复用。维护者可用 `native/package_codex.py` 生成分架构 ZIP 和 APK 信任的清单。[原生引擎源码与构建脚本](native)
 
-| 目录 | 内容 |
-| --- | --- |
-| [app](app) | AIDE 主应用、系统入口、资源和单元测试。 |
-| [workspace](app/src/main/java/com/alky/aide/workspace) · [git](app/src/main/java/com/alky/aide/git) | 文件树、编辑器、项目选择与仓库操作。 |
-| [pipeline](app/src/main/java/com/alky/aide/pipeline) · [device](app/src/main/java/com/alky/aide/device) · [apk](app/src/main/java/com/alky/aide/apk) | 项目构建与产物、Termux 与设备服务、APK 工程。 |
-| [chat](app/src/main/java/com/alky/aide/chat) · [design](app/src/main/java/com/alky/aide/design) · [settings](app/src/main/java/com/alky/aide/settings) | 对话与助手、共享组件和动效、首次引导与设置。 |
-| [preview](preview) · [assets](app/src/main/assets) | 可从源码构建的预览应用、项目模板、设备端脚本与工具清单。 |
-| [docs](docs) | 手机工作流、验证记录与界面实拍。 |
+</details>
 
-## 参与开发与许可
+## 贡献与许可
 
-修改界面前可先阅读 [界面开发约定](AGENTS.md)。提交修复时，请附最短复现步骤、Android 版本和相关构建任务。日志与截图中请移除账号、令牌、仓库凭据及本机路径。
+界面改动遵循项目的 Miuix [开发约定](AGENTS.md)。反馈问题时请附 Android 版本、项目类型和复现步骤，并从日志中移除密钥与私有仓库凭据。
 
-AIDE 原创代码使用 **Apache License 2.0**。第三方依赖和工具遵循各自的许可证。[许可证全文](LICENSE) · [署名与第三方说明](NOTICE)
+AIDE 原创代码采用 **Apache License 2.0**，附带署名和第三方组件说明。[LICENSE](LICENSE) · [NOTICE](NOTICE)

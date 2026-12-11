@@ -1,0 +1,42 @@
+diff --git a/codex-rs/app-server/src/lib.rs b/codex-rs/app-server/src/lib.rs
+index fa4234fe17..fcc2a170a4 100644
+--- a/codex-rs/app-server/src/lib.rs
++++ b/codex-rs/app-server/src/lib.rs
+@@ -64,6 +64,7 @@ use codex_core::ExecPolicyError;
+ use codex_core::check_execpolicy_for_warnings;
+ use codex_core::config::find_codex_home;
+ use codex_exec_server::EnvironmentManager;
++#[cfg(not(target_os = "android"))]
+ use codex_exec_server::ExecServerRuntimeOptions;
+ use codex_features::Feature;
+ use codex_feedback::CodexFeedback;
+@@ -562,6 +563,7 @@ pub async fn run_main_with_transport_options(
+     })?;
+     let codex_home = find_codex_home()?;
+     let startup_cwd = std::env::current_dir().ok();
++    #[cfg(not(target_os = "android"))]
+     let local_runtime_paths = ExecServerRuntimeOptions::from_optional_paths(
+         arg0_paths.codex_self_exe.clone(),
+         arg0_paths.codex_linux_sandbox_exe.clone(),
+@@ -643,13 +645,19 @@ pub async fn run_main_with_transport_options(
+     let environment_http_client_factory = config
+         .http_client_factory()
+         .with_network_policy(config.application_network_policy.clone());
++    // Embedded Android sessions dispatch device operations via dynamic tools.
++    // There is no Codex executable to re-exec in the application process.
++    #[cfg(target_os = "android")]
++    let local_runtime_paths = None;
++    #[cfg(not(target_os = "android"))]
++    let local_runtime_paths = Some(local_runtime_paths);
+     let environment_manager = if ignore_user_config {
+-        EnvironmentManager::from_env(Some(local_runtime_paths), environment_http_client_factory)
++        EnvironmentManager::from_env(local_runtime_paths, environment_http_client_factory)
+             .await
+     } else {
+         EnvironmentManager::from_codex_home(
+             codex_home.clone(),
+-            Some(local_runtime_paths),
++            local_runtime_paths,
+             environment_http_client_factory,
+         )
+         .await

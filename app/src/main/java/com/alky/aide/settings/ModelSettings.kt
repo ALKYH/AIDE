@@ -46,7 +46,8 @@ internal class ModelSession : ViewModel() {
 
 @Composable
 internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives: String, selected: String,
-    session: ModelSession, onLocal: () -> Unit, onClear: () -> Unit, onSave: (String, String, String) -> Unit) {
+    savedEngine: ModelEngine, session: ModelSession, onLocal: () -> Unit, onClear: () -> Unit,
+    onSave: (String, String, String, ModelEngine) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var remote by remember { mutableStateOf(selected != offlineModel) }
     var address by remember { mutableStateOf(endpoint) }
@@ -59,20 +60,33 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     var discovered by remember { mutableStateOf<List<String>?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val bundled = remember(context) { codexPackaged(context) }
+    val pack = remember(context) { CodexRuntime.pack(context) }
+    val hasCodex = bundled || pack != null
+    val download by CodexRuntime.status.collectAsState()
+    var engine by remember(savedEngine, endpoint) {
+        mutableStateOf(if (endpoint.isBlank() && bundled) ModelEngine.Codex else savedEngine)
+    }
+
+    fun serviceUrl() = if(engine == ModelEngine.Codex) codexBaseUrl(address) else chatEndpoint(address)
 
     fun online(list: Boolean) {
-        val url = runCatching { chatEndpoint(address) }.getOrElse { feedback = it.message.orEmpty(); return }
-        val client = Agent(url, model.trim(), token.trim())
+        val url = runCatching { serviceUrl() }.getOrElse { feedback = it.message.orEmpty(); return }
+        val client = Agent(if(engine==ModelEngine.Codex) "$url/chat/completions" else url, model.trim(), token.trim())
         busy = true
         feedback = ""
         scope.launch {
             try {
                 if (list) {
-                    val ids = withContext(Dispatchers.IO) { client.listModels() }
+                    val ids = withContext(Dispatchers.IO) { client.listModels { capabilities ->
+                        context.getSharedPreferences("studio",android.content.Context.MODE_PRIVATE).edit()
+                            .putString("modelCapabilities."+chatDigest(url),capabilities.toString()).apply()
+                    } }
                     if (ids.isEmpty()) feedback = "服务返回了空列表，可手动填写模型 ID" else discovered = ids
                 } else {
-                    withContext(Dispatchers.IO) {
-                        client.step(JSONArray().put(msg("user", "Reply OK.")), emptySet())
+                    val probe:TurnEngine = if(engine == ModelEngine.Codex) CodexAgent(context,url,model.trim(),token.trim()) else client
+                    probe.use {
+                        it.next(JSONArray().put(msg("user", "Reply OK.")), emptySet())
                     }
                     feedback = "连接成功 · " + client.model
                 }
@@ -89,12 +103,41 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
             enabled=!busy,onClick={remote=true;feedback=""})
     }
     PanelExpansion(remote){Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+        SettingsSection("对话引擎"){
+            ModelEngine.entries.forEach { option ->
+                top.yukonga.miuix.kmp.preference.RadioButtonPreference(
+                    title=option.title,selected=engine==option,enabled=!busy && (option!=ModelEngine.Codex || hasCodex),
+                    summary=when(option) {
+                        ModelEngine.Native -> "Chat Completions · AIDE 内置引擎"
+                        ModelEngine.Codex -> when {
+                            bundled -> "Responses · 内置 Rust 引擎"
+                            pack == null -> "尚无适配当前架构的引擎包"
+                            else -> "Responses · 按需下载 ${pack.archive.size / (1024 * 1024)} MiB"
+                        }
+                    },onClick={
+                        engine=option;feedback=""
+                        if(option==ModelEngine.Codex && !bundled) CodexRuntime.prepare(context)
+                    })
+            }
+            if(engine==ModelEngine.Codex && !bundled && pack!=null) {
+                val ready = remember(download?.busy, pack) { CodexRuntime.installed(context, pack) }
+                val current = download
+                val detail = when {
+                    current?.busy==true && current.total>0 ->
+                        "${current.label} · ${current.received / 1048576} / ${current.total / 1048576} MiB"
+                    ready -> "已安装 · ${pack.tag}"
+                    else -> current?.label ?: "首次使用时自动下载"
+                }
+                SettingsInfo("引擎状态", detail)
+                if(!ready && current?.busy!=true) SettingsAction("下载引擎"){CodexRuntime.prepare(context)}
+            }
+        }
         SettingsSection("服务连接"){
             SettingsForm {
                 AideInput(address,{
                     if(it!=address){token="";address=it;feedback=""}
                 },enabled=!busy,label="HTTPS 服务地址")
-                Text("支持 /v1 或完整的 Chat Completions 地址",style=MaterialTheme.typography.bodySmall)
+                Text(if(engine==ModelEngine.Codex) "支持 /v1 或完整的 Responses 地址" else "支持 /v1 或完整的 Chat Completions 地址",style=MaterialTheme.typography.bodySmall)
                 top.yukonga.miuix.kmp.basic.TextField(token,{token=it;feedback=""},Modifier.fillMaxWidth(),
                     enabled=!busy,singleLine=true,label="API 密钥（可选）",visualTransformation=PasswordVisualTransformation(),
                     keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
@@ -115,13 +158,14 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     WorkbenchButton({
         try {
             if (remote) {
-                val url = chatEndpoint(address)
+                val url = serviceUrl()
                 val id = model.trim()
                 require(id.isNotEmpty() && id != offlineModel) { "请输入远程模型 ID" }
                 val choices = otherModels.lines().map(String::trim).filter { it.isNotEmpty() && it != offlineModel }
                     .distinct().joinToString("\n")
                 session.update(context, url, token.trim(), persist)
-                onSave(url, id, choices)
+                onSave(url, id, choices, engine)
+                if(engine==ModelEngine.Codex && !bundled) CodexRuntime.prepare(context)
                 address = url
             } else onLocal()
             feedback = if (remote) "已保存，当前使用 " + model.trim() else "已使用本地助手"

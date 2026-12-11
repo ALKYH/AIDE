@@ -38,7 +38,10 @@ val studioSkills=listOf(
     mode:AgentMode,chooseMode:(AgentMode)->Unit,goal:String,continueGoal:()->Unit,finishGoal:()->Unit,stop:(()->Unit)?) {
     var sheet by rememberSaveable {mutableStateOf("技能")}
     var sheetOpen by rememberSaveable {mutableStateOf(false)}
+    val c=LocalChatControls.current
     val skill=studioSkills.firstOrNull {it.command==input.trim()}
+    var actionsOpen by rememberSaveable {mutableStateOf(false)}
+    if (c!=null) ChatProgress(c)
     if(mode==AgentMode.GOAL && goal.isNotEmpty()){
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(goal,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.bodyMedium)
@@ -55,14 +58,16 @@ val studioSkills=listOf(
     if(building || busy)LinearProgressIndicator(Modifier.fillMaxWidth())
     AidePanel(Modifier.fillMaxWidth()){
         Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
-            if(contextPath.isNotEmpty())InputChip(true,clearContext,{Text(contextPath.substringAfterLast('/'),maxLines=1)},
-                leadingIcon={Glyph("file",14)},trailingIcon={Text("×")},modifier=Modifier.semantics {contentDescription="移除文件上下文 "+contextPath})
-            if(skill!=null)InputChip(true,{edit("")},{Text(skill.name+"  ×")},leadingIcon={Glyph("skill",14)})
+            if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)
+            if(c!=null)ChatAttachments(c)
+            if(!busy && c!=null)ChatActionSuggestions(c,input,edit,168.dp)
+            if(skill!=null)ChatChip(skill.icon,skill.name,"移除"+skill.name){edit("")}
             BasicTextField(input,edit,Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=10.dp).semantics {contentDescription="消息"},
                 maxLines=5,textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
                 cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox={inner->Box{if(input.isEmpty())Text("发送消息",color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                if(!busy && c!=null)ActionIcon("plus","添加上下文与操作"){actionsOpen=true}
                 Box(Modifier.weight(1f)){
                     var modelMenu by remember {mutableStateOf(false)}
                     WorkbenchButton({modelMenu=true},enabled=!busy){
@@ -71,7 +76,8 @@ val studioSkills=listOf(
                     }
                     WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
                         WorkbenchChoice(name,selected=name==model){chooseModel(name)}
-                    }+WorkbenchChoice("管理模型"){sheet="模型服务";sheetOpen=true})
+                    }+(if(c?.codex==true && c.levels.isNotEmpty())listOf(WorkbenchChoice("推理强度 · "+(c.effort ?: "默认")){sheet="推理强度";sheetOpen=true})else emptyList())+
+                        WorkbenchChoice("管理模型"){sheet="模型服务";sheetOpen=true})
                 }
                 Box{
                     var modeMenu by remember {mutableStateOf(false)}
@@ -80,19 +86,23 @@ val studioSkills=listOf(
                         WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
                     })
                 }
-                WorkbenchIcon("skill","技能",!busy){sheet="技能";sheetOpen=true}
-                if(stop!=null)WorkbenchButton(stop){Text("停止")}
-                else WorkbenchIcon("send","发送",input.isNotBlank() && !busy,prominent=true,click=send)
+
+                ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
             }
         }
     }
+    if(c!=null)ChatActionSheet(actionsOpen,c,edit){actionsOpen=false}
     top.yukonga.miuix.kmp.window.WindowBottomSheet(show=sheetOpen,title=sheet,
         onDismissRequest={sheetOpen=false},insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+        Column(Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             if(sheet=="模型服务")MiuixPanelStyle {modelForm()}
-            else studioSkills.forEach {item->MenuRow(item.icon,item.name,item.command){edit(item.command);sheetOpen=false}}
+            else if(sheet=="推理强度" && c!=null)(listOf("")+c.levels).forEach {level->
+                MenuRow(if(level==c.effort.orEmpty())"check" else "model",level.ifEmpty {"默认"}){c.chooseEffort(level);sheetOpen=false}
+            }
+
         }
     }
 }

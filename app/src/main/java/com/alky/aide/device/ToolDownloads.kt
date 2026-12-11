@@ -171,7 +171,7 @@ internal object ToolDownloads {
     fun clear(context:Context,tool:OptionalTool)=launch(context,tool){clearStored(it,tool)}
     private fun legacyInstaller(context:Context)=File(context.cacheDir,"installers/Termux-0.118.3.apk")
 
-    private fun download(url:String,hash:String,expected:Long,out:OutputStream,progress:(Long,Long)->Unit){
+    internal fun download(url:String,hash:String,expected:Long,out:OutputStream,progress:(Long,Long)->Unit){
         request(url){input,reported->
             require(reported<=maxDownload && (expected==0L || reported<0 || reported==expected)){"服务器返回的文件大小与清单不同"}
             val md=MessageDigest.getInstance("SHA-256")

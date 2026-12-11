@@ -52,8 +52,45 @@ internal fun chatEndpoint(value: String): String {
     return "https://" + uri.rawAuthority + fullPath + (uri.rawQuery?.let { "?" + it } ?: "")
 }
 
+internal fun agentToolDefinitions(allowed: Set<String>): JSONArray {
+    val tools=JSONArray().put(tool(pythonTool,"Run MicroPython offline in an isolated process for computation, JSON processing and ulab.numpy. print results. Fresh interpreter each call. /work and /work/lib can persist per project on success; /tmp is temporary. No host files, shell, network or pip. Use existing approved file tools to exchange project data.","code")).put(tool("list_files","List project files")).put(tool("read_file","Read project source","path"))
+        .put(tool("read_lines","Read a numbered range, start is 1-based, count is 1-200","path","start","count"))
+        .put(tool("git_status","Inspect the current branch and changed files"))
+        .put(tool("git_diff","Inspect the working tree diff for one project file","path"))
+        .put(tool("list_artifacts","List available project APKs and their sizes"))
+        .put(tool("checkpoint_goal","Save verified progress and the next concrete action for this project's current goal.","progress","next"))
+        .put(tool("sandbox_inspect","Read visible controls in the current debug sandbox. Bounds use a 480x800 display."))
+        .put(tool("sandbox_frame","Observe the current sandbox image, 480x800."))
+        .put(tool("sandbox_tap","Tap one point inside the current sandbox, in 480x800 pixels","x","y"))
+        .put(tool("sandbox_type","Enter text in the focused sandbox input","text"))
+        .put(tool("sandbox_swipe","Swipe between two sandbox points in 480x800 pixels","x","y","endX","endY"))
+        .put(tool("sandbox_back","Go back in the active sandbox Activity"))
+        .put(tool("sandbox_open","Open the current project's on-device debugging session with user approval"))
+        .put(tool("sandbox_build","Build the project's separate, permission-restricted debug APK with user approval"))
+        .put(tool("sandbox_close","Close the current debugging session and revoke its grants"))
+        .put(tool("search_source","Find literal text in the project, returning file, 1-based line and column","query"))
+        .put(tool("replace_at","Review and replace exact text at a single 1-based source location","path","line","column","before","after"))
+        .put(tool("install_apk","Install the current lightweight APK using the user's device settings"))
+        .put(tool("gradle_build","Submit a Kotlin/Gradle build to Termux using selected release settings; inspect_release for results"))
+        .put(tool("inspect_release","Inspect selected release profile and latest Gradle job result"))
+        .put(tool("run_project_tests","Run the current Gradle repository's unit tests on the phone and return actual JUnit results"))
+        .put(tool("read_test_results","Read the current project's most recent test results"))
+        .put(tool("write_file","Propose creating or replacing a project file","path","content")).put(tool("build_apk","Request a local signed APK build"))
+    val enabled=JSONArray()
+    for(i in 0 until tools.length()) {
+        val item=tools.getJSONObject(i)
+        if(item.getJSONObject("function").getString("name") in allowed) enabled.put(item)
+    }
+    return enabled
+}
+
+interface TurnEngine : java.io.Closeable {
+    suspend fun next(history: JSONArray, allowed: Set<String>, onText: ((String) -> Unit)? = null): JSONObject
+    override fun close() {}
+}
+
 class Agent(val endpoint:String,val model:String,val token:String,
-    private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) {
+    private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) : TurnEngine {
     private fun open(address: String): HttpsURLConnection =
         connect(URL(address)).apply {
             instanceFollowRedirects=false
@@ -63,7 +100,7 @@ class Agent(val endpoint:String,val model:String,val token:String,
             if(token.isNotBlank()) setRequestProperty("Authorization","Bearer "+token)
         }
 
-    fun listModels(): List<String> {
+    fun listModels(onCapabilities: (JSONObject)->Unit = {}): List<String> {
         val uri = URI(chatEndpoint(endpoint))
         require(uri.rawPath.endsWith("/chat/completions")) { "此自定义地址请手动填写模型 ID" }
         val address = uri.resolve("../models").toString() + (uri.rawQuery?.let { "?" + it } ?: "")
@@ -71,12 +108,23 @@ class Agent(val endpoint:String,val model:String,val token:String,
         try {
             require(conn.responseCode in 200..299) { "模型列表 HTTP "+conn.responseCode+"，可手动填写模型 ID" }
             val models = conn.readModelJson().getJSONArray("data")
+            val caps=JSONObject()
+            for(i in 0 until models.length()){
+                val entry=models.optJSONObject(i) ?: continue
+                val levels=entry.optJSONArray("supported_reasoning_efforts") ?: entry.optJSONArray("supportedReasoningEfforts") ?: continue
+                val supported=(0 until levels.length()).map {index->
+                    levels.optJSONObject(index)?.optString("reasoningEffort") ?: levels.optString(index)
+                }.filter {it.matches(Regex("[a-z][a-z0-9_-]{0,31}"))}
+                val id=entry.optString("id")
+                if(id.isNotBlank() && supported.isNotEmpty())caps.put(id,JSONArray(supported.distinct()))
+            }
+            onCapabilities(caps)
             return (0 until models.length()).mapNotNull { models.optJSONObject(it)?.optString("id") }
                 .filter { it.isNotBlank() }.distinct().sorted()
         } finally { conn.disconnect() }
     }
 
-    suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?=null) = withTimeout(130_000L) {
+    override suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?) = withTimeout(130_000L) {
         suspendCancellableCoroutine { wait ->
             val connection=AtomicReference<HttpsURLConnection?>()
             val task=Runnable {
@@ -104,34 +152,7 @@ class Agent(val endpoint:String,val model:String,val token:String,
             opened(conn)
             conn.requestMethod="POST"; conn.doOutput=true
             conn.setRequestProperty("Content-Type","application/json")
-            val tools=JSONArray().put(tool(pythonTool,"Run MicroPython offline in an isolated process for computation, JSON processing and ulab.numpy. print results. Fresh interpreter each call. /work and /work/lib can persist per project on success; /tmp is temporary. No host files, shell, network or pip. Use existing approved file tools to exchange project data.","code")).put(tool("list_files","List project files")).put(tool("read_file","Read project source","path"))
-                .put(tool("read_lines","Read a numbered range, start is 1-based, count is 1-200","path","start","count"))
-                .put(tool("git_status","Inspect the current branch and changed files"))
-                .put(tool("git_diff","Inspect the working tree diff for one project file","path"))
-                .put(tool("list_artifacts","List available project APKs and their sizes"))
-                .put(tool("checkpoint_goal","Save verified progress and the next concrete action for this project's current goal.","progress","next"))
-                .put(tool("sandbox_inspect","Read visible controls in the current debug sandbox. Bounds use a 480x800 display."))
-                .put(tool("sandbox_frame","Observe the current sandbox image, 480x800."))
-                .put(tool("sandbox_tap","Tap one point inside the current sandbox, in 480x800 pixels","x","y"))
-                .put(tool("sandbox_type","Enter text in the focused sandbox input","text"))
-                .put(tool("sandbox_swipe","Swipe between two sandbox points in 480x800 pixels","x","y","endX","endY"))
-                .put(tool("sandbox_back","Go back in the active sandbox Activity"))
-                .put(tool("sandbox_open","Open the current project's on-device debugging session with user approval"))
-                .put(tool("sandbox_build","Build the project's separate, permission-restricted debug APK with user approval"))
-                .put(tool("sandbox_close","Close the current debugging session and revoke its grants"))
-                .put(tool("search_source","Find literal text in the project, returning file, 1-based line and column","query"))
-                .put(tool("replace_at","Review and replace exact text at a single 1-based source location","path","line","column","before","after"))
-                .put(tool("install_apk","Install the current lightweight APK using the user's device settings"))
-                .put(tool("gradle_build","Submit a Kotlin/Gradle build to Termux using selected release settings; inspect_release for results"))
-                .put(tool("inspect_release","Inspect selected release profile and latest Gradle job result"))
-                .put(tool("run_project_tests","Run the current Gradle repository's unit tests on the phone and return actual JUnit results"))
-                .put(tool("read_test_results","Read the current project's most recent test results"))
-                .put(tool("write_file","Propose creating or replacing a project file","path","content")).put(tool("build_apk","Request a local signed APK build"))
-            val enabled=JSONArray()
-            for(i in 0 until tools.length()) {
-                val item=tools.getJSONObject(i)
-                if(item.getJSONObject("function").getString("name") in allowed) enabled.put(item)
-            }
+            val enabled=agentToolDefinitions(allowed)
             val payload=JSONObject().put("model",model).put("messages",history)
             if(enabled.length()>0) payload.put("tools",enabled)
             if(onText!=null){

@@ -1,7 +1,7 @@
 package com.alky.aide
 
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateContentSize
@@ -69,7 +69,23 @@ internal class ConversationRows {
         val ordered=rows.asReversed()
         if(stream==null || !hasDraft)ordered else ordered+ConversationRow(stream.offset,"助手","",null)
     }
-    val list=rememberLazyListState(initialFirstVisibleItemIndex=visibleRows.lastIndex.coerceAtLeast(0))
+    // A short reply can occupy the space released by the preceding tool's collapse.
+    val tailIndex = visibleRows.lastIndex.let { last ->
+        if (visibleRows.lastOrNull()?.role == "助手") last - 1 else last
+    }
+    val tailTool = visibleRows.getOrNull(tailIndex)?.takeIf {
+        it.role == "工具" && it.body.startsWith("@") && actions != null &&
+            (showTools || actions.pendingCall == it.body.drop(1))
+    }
+    val reserveTail = remember(actions?.data, thread, tailTool?.body) {
+        val raw = tailTool?.let { actions?.data?.prefs?.getString("call." + it.body.drop(1), null) }
+        val record = raw?.let(::JSONObject)
+        record != null && (record.optString("state") == "running" ||
+            System.currentTimeMillis() - record.optLong("end") in 0..750)
+    }
+    val historyCount = if (reserveTail) tailIndex else visibleRows.size
+    val lastItem = if (reserveTail) historyCount else visibleRows.lastIndex
+    val list=rememberLazyListState(initialFirstVisibleItemIndex=lastItem.coerceAtLeast(0))
     val renderer=rememberChatMarkdown()
     var follow by rememberSaveable(thread){mutableStateOf(true)}
     LaunchedEffect(list,thread){
@@ -97,9 +113,12 @@ internal class ConversationRows {
             }
         }
     }
-    Box(modifier){
-    LazyColumn(Modifier.fillMaxSize(),state=list){
-        items(visibleRows,key={it.offset},contentType={it.role}){row->
+    BoxWithConstraints(modifier){
+        val logLimit = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .23f)
+            .coerceIn(96f, 196f).dp
+        val footerHeight = 48.dp
+        val cardLimit = minOf(logLimit + 66.dp, (maxHeight - footerHeight).coerceAtLeast(136.dp))
+        val message: @Composable (ConversationRow) -> Unit = { row ->
             val (offset,role,body,undoOffset)=row
             Column {
                 when(role) {
@@ -109,7 +128,10 @@ internal class ConversationRows {
                         }
                     }
                     "工具" -> if(body.startsWith("@") && actions!=null) {
-                        if(showTools || actions.pendingCall==body.drop(1))key(body){ToolActivityCard(body.drop(1),actions)}
+                        if(showTools || actions.pendingCall==body.drop(1))key(body){
+                            ToolActivityCard(body.drop(1),actions,cardLimit,logLimit,
+                                hasFollowingMessage=offset!=visibleRows.last().offset)
+                        }
                     } else if(showTools) {
                         var expanded by rememberSaveable(body){mutableStateOf(false)}
                         Column(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);expanded=!expanded}.padding(vertical=6.dp)){
@@ -125,15 +147,52 @@ internal class ConversationRows {
                 }
                 val id=if(actions!=null && undoOffset!=null)actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null
                 if(actions!=null && id!=null){
-                    val undone=actions.data.prefs.getBoolean("undone.$id",false)
+                    if(actions.data.prefs.getBoolean("review.$id",false))
+                        remember(body){reviewLocations(body)}.forEach {loc->
+                            MenuRow("file",loc.path+" · "+loc.line){actions.locate(loc)}
+                        }
+                    val undone=actions.data.isUndone(id)
                     val pendingJob by pref(actions.data.prefs,"pendingTurn.$id","")
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                        TextButton({actions.undo(id)},enabled=!undone && !actions.busy && pendingJob.isBlank()){Text(if(undone)"本轮已撤销" else "撤销本轮")}
+                    val changed by produceState<List<String>>(emptyList(),id,actions.busy,undone){
+                        if(!actions.busy)value=actions.changes(id)
                     }
+                    var expanded by rememberSaveable(id){mutableStateOf(false)}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Box(Modifier.weight(1f)){
+                            if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
+                                Glyph("diff",16);Spacer(Modifier.width(6.dp))
+                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false))
+                                Glyph(if(expanded)"up" else "down",14)
+                            }
+                        }
+                        if(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id"))Box{
+                            var menu by remember {mutableStateOf(false)}
+                            ActionIcon("more","本轮更多操作"){menu=true}
+                            WorkbenchMenu(menu,{menu=false},listOf(WorkbenchChoice("从此轮分支"){actions.fork.invoke(id)}),alignEnd=true)
+                        }
+                        if(undone)Text("本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                            color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
+                    }
+                    if(expanded)changed.forEach { name->ChatActionRow("file",name,opensPage=true){actions.viewChange(id,name)} }
                 }
             }
         }
-    }
+        LazyColumn(Modifier.fillMaxSize(), state=list) {
+            items(historyCount, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
+                message(visibleRows[i])
+            }
+            if (reserveTail) item(key=visibleRows[tailIndex].offset, contentType="工具") {
+                // Allocate once, outside the animated surface. Log growth, approval and the
+                // completion flash all fit here; streamed Markdown can then grow past it.
+                val turn = visibleRows.last().undoOffset
+                val hasFooter = actions != null && turn != null && actions.data.prefs.contains(actions.data.turnKey(turn))
+                val footer = if (hasFooter) footerHeight else 0.dp
+                Column(Modifier.fillMaxWidth().heightIn(min=cardLimit + footer)) {
+                    for (i in tailIndex..visibleRows.lastIndex) key(visibleRows[i].offset) { message(visibleRows[i]) }
+                }
+            }
+        }
     if(!follow)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
         WorkbenchButton({follow=true},emphasis=WorkbenchEmphasis.Secondary){
             Glyph("down",15);Text("回到最新")
@@ -142,7 +201,8 @@ internal class ConversationRows {
     }
 }
 
-@Composable private fun ToolActivityCard(id:String,actions:TimelineActions){
+@Composable private fun ToolActivityCard(id:String,actions:TimelineActions,cardLimit:Dp,logLimit:Dp,
+    hasFollowingMessage:Boolean){
     val touch=LocalTouch.current
     val raw by pref(actions.data.prefs,"call.$id","{}")
     val record=remember(raw){JSONObject(raw)}
@@ -179,7 +239,11 @@ internal class ConversationRows {
     val label=when(state){"running"->if(pending)"待确认" else "执行中";"ok"->"完成";"failed"->"失败";else->"已停止"}
     val colors=MaterialTheme.colorScheme
     val accent=when(state){"ok"->Color(0xff429b69);"failed"->colors.error;else->colors.outline}
-    Surface(Modifier.fillMaxWidth().padding(vertical=4.dp),shape=RoundedCornerShape(16.dp),
+    // A delegated job can keep producing output after the next message arrives.
+    // Hold its slot behind that message through completion while it is being viewed.
+    val holdSlot = remember(id,hasFollowingMessage) { hasFollowingMessage && running }
+    val slot = if (holdSlot) Modifier.height(cardLimit).wrapContentHeight(Alignment.Top) else Modifier
+    Surface(Modifier.fillMaxWidth().then(slot).heightIn(max=cardLimit).padding(vertical=4.dp),shape=RoundedCornerShape(16.dp),
         color=lerp(colors.surfaceContainerLow,accent,flash.value)) {
         Column(Modifier.animateContentSize(panelSpring()).padding(horizontal=12.dp,vertical=6.dp)){
             Row(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);expanded=!expanded}.heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically){
@@ -189,8 +253,7 @@ internal class ConversationRows {
             if(expanded || pending){
                 if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
                 val output=if(pending)actions.proposal else listOf(detail,if(running)progress else record.optString("tail").ifEmpty {progress}).filter {it.isNotBlank()}.distinct().joinToString("\n")
-                val maxHeight=(androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp*.23f).coerceIn(96f,196f).dp
-                key(pending){FollowingLog(output,Modifier.fillMaxWidth().heightIn(max=maxHeight),followInitially=running && !pending)}
+                key(pending){FollowingLog(output,Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=logLimit),followInitially=running && !pending)}
                 if(pending)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                     WorkbenchButton({actions.decide(false)},emphasis=WorkbenchEmphasis.Secondary){Text("拒绝")};WorkbenchButton({actions.decide(true)},emphasis=WorkbenchEmphasis.Primary){Text("确认")}
                 }

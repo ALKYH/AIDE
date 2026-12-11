@@ -24,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@Composable internal fun RepositoryPanel(ws:Workspace,run:(Boolean)->Unit,
+@Composable internal fun RepositoryPanel(ws:Workspace,picker:@Composable ()->Unit,run:(Boolean)->Unit,
     jump:(SourceIssue)->Unit,install:(File)->Unit,logMode:DeviceMode?) {
     val prefs=ws.preferences
     val scope=rememberCoroutineScope()
@@ -109,6 +109,7 @@ import java.io.File
         else ws.repoLog(job.toString())
     }
     SettingsPageLayout("构建与发布",null,terminal=source){
+        picker()
         if(discovered==null)return@SettingsPageLayout
         if(roots.isEmpty()){
             SettingsCard {SettingsInfo("未找到 Gradle 工程","可在工作区编辑文件和查看 Git 记录。")}

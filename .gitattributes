@@ -2,6 +2,7 @@
 *.kt text eol=lf
 *.kts text eol=lf
 *.sh text eol=lf
+native/patches/*.patch text eol=lf whitespace=-blank-at-eol
 gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary

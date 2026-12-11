@@ -9,14 +9,42 @@ android {
         applicationId = "com.alky.aide"
         minSdk = 29
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "2.0.0"
     }
     buildFeatures { compose = true; aidl = true }
+    if (providers.gradleProperty("withCodex").orNull == "true") {
+        sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/codex-jni").get().asFile)
+    }
     packaging.resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
 }
 androidComponents.onVariants { variant ->
     variant.outputs.forEach { output -> output.outputFileName.set("AIDE-${variant.name}.apk") }
+}
+
+// Explicit opt-in for an offline APK with the Rust backend bundled.
+if (providers.gradleProperty("withCodex").orNull == "true") {
+    val nativeRoot = rootProject.file("native")
+    val sdkDirectory = androidComponents.sdkComponents.sdkDirectory
+    val selectedAbis = providers.gradleProperty("codexAbis").orElse("arm64-v8a,x86_64").get().split(",")
+    val source = providers.gradleProperty("codexSource").orNull
+    val embeddedCodex = tasks.register<Exec>("buildEmbeddedCodex") {
+        inputs.file(nativeRoot.resolve("build_codex.py"))
+        inputs.file(nativeRoot.resolve("build_openssl.sh"))
+        inputs.file(nativeRoot.resolve("android_env.c"))
+        inputs.dir(nativeRoot.resolve("codex"))
+        inputs.dir(nativeRoot.resolve("patches"))
+        inputs.property("abis", selectedAbis)
+        selectedAbis.forEach { abi ->
+            listOf("libaide_codex.so", "libaide_codex_android.so").forEach {
+                outputs.file(layout.buildDirectory.file("generated/codex-jni/$abi/$it"))
+            }
+        }
+        commandLine(listOf("python", nativeRoot.resolve("build_codex.py").absolutePath, "--ndk",
+            sdkDirectory.get().dir("ndk/28.2.13676358").asFile.absolutePath, "--abi") +
+            selectedAbis + (source?.let { listOf("--source", it) } ?: emptyList()))
+    }
+    tasks.named("preBuild") { dependsOn(embeddedCodex) }
 }
 
 dependencies {

@@ -1,0 +1,46 @@
+package com.alky.aide
+
+import android.content.SharedPreferences
+import org.json.JSONObject
+import java.security.MessageDigest
+
+internal fun chatDigest(value: String): String {
+    val bytes=MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+    val hex="0123456789abcdef"
+    return buildString(bytes.size*2) {
+        for(byte in bytes){val n=byte.toInt() and 255;append(hex[n ushr 4]);append(hex[n and 15])}
+    }
+}
+
+internal enum class CodexOperation { Chat, Compact, Fork, Review }
+
+internal data class CodexSession(
+    val previous: String = "",
+    val persistent: Boolean = false,
+    val operation: CodexOperation = CodexOperation.Chat,
+    val argument: String = "",
+    val onStatus: (String) -> Unit = {},
+    val onPlan: (List<String>) -> Unit = {},
+    val onUsage: (String) -> Unit = {},
+    val effort: String? = null,
+    val projectKey: String? = null
+)
+
+// Scope saved history to the account, workspace preferences, model and current grants.
+// A local undo or a turn made with another engine invalidates continuation.
+internal class ChatBinding(private val prefs: SharedPreferences, private val local: String) {
+    private val key = "codex.binding.$local"
+
+    fun load(scope: String, history: String): String {
+        val record = prefs.getString(key, null)?.let {runCatching {JSONObject(it)}.getOrNull()} ?: return ""
+        return if (record.optString("scope") == scope && record.optString("history") == chatDigest(history))
+            record.optString("thread") else ""
+    }
+
+    fun save(scope: String, history: String, remote: String) {
+        prefs.edit().putString(key, JSONObject().put("scope", scope).put("history", chatDigest(history))
+            .put("thread", remote).toString()).apply()
+    }
+
+
+}

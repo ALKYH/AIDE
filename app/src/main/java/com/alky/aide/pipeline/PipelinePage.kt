@@ -15,10 +15,11 @@ internal enum class BuildTemplate(val title:String){
 }
 
 @Composable internal fun PipelinePage(selected:BuildTemplate,canLight:Boolean,enabled:Boolean,
-    select:(BuildTemplate)->Unit,terminal:TerminalSource,
+    select:(BuildTemplate)->Unit,terminal:TerminalSource,picker:@Composable ()->Unit,
     identity:@Composable ColumnScope.(BuildTemplate)->Unit,configure:@Composable ColumnScope.()->Unit,build:@Composable ColumnScope.(BuildTemplate)->Unit,
     sign:@Composable ColumnScope.(BuildTemplate)->Unit,distribute:@Composable ColumnScope.(BuildTemplate)->Unit){
     SettingsPageLayout("构建与发布",null,terminal=terminal){
+        picker()
         SettingsCard {
             val templates=if(canLight)listOf(BuildTemplate.Debug,BuildTemplate.Release,BuildTemplate.Light)
                 else listOf(BuildTemplate.Debug,BuildTemplate.Release)

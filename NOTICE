@@ -4,6 +4,12 @@ Copyright 2026 ALKYH and AIDE contributors.
 Original AIDE source code is licensed under the Apache License, Version 2.0.
 The following notices and upstream licenses apply to their respective components.
 
+OpenAI Codex (on-demand and bundled engine builds)
+Copyright 2025 OpenAI. Apache License, Version 2.0.
+https://github.com/openai/codex
+License and notices: app/src/main/assets/licenses/codex-license.txt and codex-notice.txt.
+The AIDE Android port selects host-provided tools in the upstream tool registry.
+
 Miuix Compose UI and Preference
 https://github.com/compose-miuix-ui/miuix
 License text: app/src/main/assets/licenses/miuix.txt

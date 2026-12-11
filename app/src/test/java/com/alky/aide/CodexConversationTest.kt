@@ -1,0 +1,107 @@
+package com.alky.aide
+
+import java.io.StringWriter
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class CodexConversationTest {
+    private val history=JSONArray().put(msg("user","hello"))
+    private val ready=listOf("""{"id":1,"result":{}}""","""{"id":2,"result":{"thread":{"id":"t"}}}""")
+    private val opened="""{"id":3,"result":{"turn":{"id":"r"}}}"""
+    private val done="""{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}"""
+    private fun run(lines:List<String>,session:CodexSession):Pair<String,List<JSONObject>> {
+        val writer=StringWriter()
+        val rpc=CodexRpc(lines.joinToString("\n").reader().buffered(),writer.buffered(),"/work","m")
+        rpc.session=session
+        val result=rpc.step(history,emptySet()){}
+        return result.getString("content") to writer.toString().lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
+    }
+    @Test fun resumeAndTurnOptions() {
+        val (_,sent)=run(ready+opened+done,CodexSession("stored",true,effort="low"))
+        assertEquals("thread/resume",sent[2].getString("method"))
+        assertEquals("stored",sent[2].getJSONObject("params").getString("threadId"))
+        assertEquals("low",sent.last().getJSONObject("params").getString("effort"))
+    }
+    @Test fun forkDoesNotStartAModelTurn(){
+        val (_,sent)=run(ready,CodexSession("stored",true,CodexOperation.Fork,"boundary"))
+        assertEquals("thread/fork",sent.last().getString("method"))
+        assertEquals("boundary",sent.last().getJSONObject("params").getString("lastTurnId"))
+    }
+    @Test fun compressionWaitsForItsOwnCompletion(){
+        val accepted="""{"id":3,"result":{}}"""
+        val started="""{"method":"turn/started","params":{"threadId":"t","turn":{"id":"r"}}}"""
+        val compacted="""{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"contextCompaction"}}}"""
+        val (text,_)=run(ready+listOf(accepted,started,done.replace("\"r\"","\"other\""),compacted,done),CodexSession("t",true,CodexOperation.Compact))
+        assertEquals("上下文已压缩",text)
+        assertThrows(IllegalStateException::class.java){run(ready+accepted,CodexSession("t",true,CodexOperation.Compact))}
+    }
+    @Test fun reviewRendersStructuredFinalItem(){
+        val review="""{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"exitedReviewMode","id":"i","review":"line 42"}}}"""
+        val echoed="""{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","id":"echo","text":"line 42"}}}"""
+        val (text,sent)=run(ready+opened+review+echoed+done,CodexSession(previous="chat",operation=CodexOperation.Review,argument="diff --git"))
+        assertEquals("thread/start",sent[2].getString("method"))
+        assertTrue(sent[2].getJSONObject("params").getBoolean("ephemeral"))
+        assertEquals("line 42",text)
+        assertEquals("diff --git",sent.last().getJSONObject("params").getJSONObject("target").getString("instructions"))
+    }
+    @Test fun progressAndUsageStayOnTheActiveTurn(){
+        val plan="""{"method":"turn/plan/updated","params":{"threadId":"t","turnId":"r","plan":[{"step":"检查","status":"inProgress"}]}}"""
+        val usage="""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r","tokenUsage":{"last":{"totalTokens":42},"modelContextWindow":1000}}}"""
+        val plans=mutableListOf<List<String>>();val counts=mutableListOf<String>()
+        run(ready+opened+listOf(plan.replace("\"r\"","\"stale\""),plan,usage,done),
+            CodexSession(persistent=true,onPlan=plans::add,onUsage=counts::add))
+        assertEquals(listOf(listOf("进行中 · 检查")),plans)
+        assertEquals(listOf("42 / 1000 tokens"),counts)
+    }
+    @Test fun rejectedSteeringKeepsTurnAlive() = kotlinx.coroutines.runBlocking {
+        val replies=java.io.PipedWriter()
+        val input=java.io.PipedReader(replies).buffered()
+        val outgoing=java.io.PipedWriter()
+        val requests=java.io.PipedReader(outgoing).buffered()
+        val rpc=CodexRpc(input,outgoing.buffered(),"/work","m")
+        val running=kotlinx.coroutines.CompletableDeferred<Unit>()
+        rpc.session=CodexSession(onStatus={running.complete(Unit)})
+        fun reply(line:String){replies.write(line+"\n");replies.flush()}
+        val server=launch(kotlinx.coroutines.Dispatchers.IO){
+            assertEquals("initialize",JSONObject(requests.readLine()).getString("method"));reply(ready[0])
+            assertEquals("initialized",JSONObject(requests.readLine()).getString("method"))
+            assertEquals("thread/start",JSONObject(requests.readLine()).getString("method"));reply(ready[1])
+            assertEquals("turn/start",JSONObject(requests.readLine()).getString("method"));reply(opened)
+            val steer=JSONObject(requests.readLine())
+            assertEquals("r",steer.getJSONObject("params").getString("expectedTurnId"))
+            reply(JSONObject().put("id",steer.getInt("id")).put("error",JSONObject().put("message","turn changed")).toString())
+            val stop=JSONObject(requests.readLine())
+            assertEquals("turn/interrupt",stop.getString("method"))
+            reply(JSONObject().put("id",stop.getInt("id")).put("result",JSONObject()).toString());reply(done)
+        }
+        val step=async(kotlinx.coroutines.Dispatchers.IO){rpc.step(history,emptySet()){}}
+        try{
+            kotlinx.coroutines.withTimeout(5000){
+                running.await()
+                assertEquals("turn changed",runCatching {rpc.control("turn/steer","more")}.exceptionOrNull()?.message)
+                rpc.control("turn/interrupt",null)
+                step.await();server.join()
+            }
+        }finally{replies.close();outgoing.close();input.close();requests.close()}
+    }
+
+    @Test fun reviewLinksAreRelativeAndDeduplicated(){
+        assertEquals(listOf(ReviewLocation("src/a.kt",2)),
+            reviewLocations("src/a.kt:2 and src/a.kt#L2 and /other/b.kt:4 and ../c.kt:5"))
+    }
+
+    @Test fun selectionChecksVersionEvenForSameLengthEdits(){
+        val file="one\nsecond line\nthree"
+        val item=ChatAttachment.capture("src/a.kt",file,4,15)
+        assertEquals("src/a.kt · 2–2",item.label)
+        assertEquals("a.kt · 2–2",item.displayLabel)
+        assertEquals("a.kt · 1–3",ChatAttachment.capture("src/a.kt",file,selection=true).displayLabel)
+        assertEquals("a.kt",ChatAttachment.capture("src/a.kt",file).displayLabel)
+        assertEquals("second line",item.excerpt(file))
+        assertThrows(IllegalStateException::class.java){item.excerpt(file.replace("one","two"))}
+    }
+}

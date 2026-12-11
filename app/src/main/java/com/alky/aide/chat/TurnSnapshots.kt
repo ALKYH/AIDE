@@ -69,6 +69,25 @@ internal class TurnSnapshots(private val directory:File,private val resolve:(Str
         }
         save()
     }
+    @Synchronized fun changes(thread:String,id:String):List<String> = repository { repo ->
+        val files=entries(repo,repo.resolve(ref(thread,id)))
+        files.keys.filter {it.startsWith("after/")}.map {it.removePrefix("after/")}
+            .filter {files["before/$it"]!=files["after/$it"]}.sorted()
+    }
+
+    @Synchronized fun diff(thread:String,id:String,path:String):String = repository { repo ->
+        val files=entries(repo,repo.resolve(ref(thread,id)))
+        fun text(key:String) = org.eclipse.jgit.diff.RawText(files[key]?.let {repo.open(it).bytes} ?: byteArrayOf())
+        require("after/$path" in files) { "本轮没有修改该文件" }
+        val before=text("before/$path")
+        val after=text("after/$path")
+        val edits=org.eclipse.jgit.diff.HistogramDiff().diff(org.eclipse.jgit.diff.RawTextComparator.DEFAULT,before,after)
+        val out=java.io.ByteArrayOutputStream()
+        org.eclipse.jgit.diff.DiffFormatter(out).use { it.format(edits,before,after) }
+        val original=if("before/$path" in files)"a/$path" else "/dev/null"
+        "--- $original\n+++ b/$path\n"+out.toString("UTF-8")
+    }
+
     @Synchronized fun undo(thread:String,id:String):Int=repository { repo->
         val files=entries(repo,requireNotNull(repo.resolve(ref(thread,id))){"未找到本轮快照"})
         val paths=files.keys.filter {it.startsWith("after/")}.map {it.removePrefix("after/")}

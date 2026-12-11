@@ -1,0 +1,20 @@
+{
+  "tag": "codex-engine-ae78265f-r1",
+  "packs": {
+    "arm64-v8a": {
+      "asset": "aide-codex-arm64-v8a.zip",
+      "size": 91784226,
+      "sha256": "ccad8cd19f0ed6694703aa592b5a9ffc907e1da82a735cb0f9231976be8dec0d",
+      "libraries": {
+        "libaide_codex_android.so": {
+          "size": 6072,
+          "sha256": "850ce8ddf047f5df3cd5f29ad398a815d04363cd191390a90fb7ac330df85194"
+        },
+        "libaide_codex.so": {
+          "size": 224626688,
+          "sha256": "59b4c8f342e14278ab8264459fc3f4b9116dbf3e782fa0890a16195cecabe058"
+        }
+      }
+    }
+  }
+}

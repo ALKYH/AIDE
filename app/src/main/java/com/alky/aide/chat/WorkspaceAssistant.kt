@@ -85,6 +85,9 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     val scope=rememberCoroutineScope()
     var rebound by remember {mutableStateOf<Job?>(null)}
     var showFullAfterClose by remember {mutableStateOf(false)}
+    var actionsOpen by rememberSaveable {mutableStateOf(false)}
+    val context=LocalChatControls.current
+    val conversationState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val ime=with(density){WindowInsets.ime.getBottom(this).toDp()}
     val nav=with(density){WindowInsets.navigationBars.getBottom(this).toDp()}
     val hasIme=ime>nav
@@ -95,7 +98,8 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
         if(typing && !hasIme && sawKeyboard)finishInput()
     }
     LaunchedEffect(open){if(!open && typing)finishInput()}
-    fun close(){touch?.play(TouchCue.Close);finishInput();open=false}
+    fun close(){touch?.play(TouchCue.Close);finishInput();actionsOpen=false;open=false}
+    if(context!=null)ChatActionSheet(actionsOpen && open,context,edit){actionsOpen=false}
     val backProgress=rememberBackPreview(open){if(typing)finishInput() else close()}
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
         val bottom=if(hasIme)(ime-nav).coerceAtLeast(0.dp) else dockInset()
@@ -142,18 +146,24 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                         })){if(typing)finishInput() else close()}
                     WorkspacePanelHeader("工作区助手",
                         view.path.ifBlank {project+" · "+view.section}.takeUnless {compact}){
-                        ActionIcon("chat","查看完整对话"){showFullAfterClose=true;close()}
+                        ActionIcon("expand","查看完整对话"){showFullAfterClose=true;close()}
                         ActionIcon("close","收起工作区助手"){close()}
                     }
                     if(!open && !exiting && transcript.isNotBlank())Spacer(Modifier.weight(1f))
                     else if(transcript.isBlank())Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
                         WorkbenchButton({edit("查看工作区状态");send()},emphasis=WorkbenchEmphasis.Secondary){Text("查看工作区状态")}
-                    }else Conversation(transcript,showTools,recent=true,modifier=Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp))
+                    }else conversationState.SaveableStateProvider(LocalTimeline.current?.data?.thread ?: "recent"){
+                        Conversation(transcript,showTools,recent=true,modifier=Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp))
+                    }
+                    if(context!=null)ChatAttachments(context)
+                    if(context!=null && busy) ChatProgress(context)
+                    if(context!=null && open && !busy)ChatActionSuggestions(context,input,edit,minOf(128.dp,height*.32f))
                     if(busy && (open || exiting))top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
                     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=if(compact)4.dp else 8.dp),
                         horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom){
+                        if(!busy && context!=null)ActionIcon("plus","添加上下文与操作"){finishInput();actionsOpen=true}
                         AideInput(input,edit,Modifier.weight(1f).onFocusChanged {typing=it.isFocused},hint="询问当前工作区",maxLines=if(compact)1 else 3)
-                        WorkbenchIcon("send","发送工作区消息",input.isNotBlank() && !busy,prominent=true){finishInput();send()}
+                        ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息"){finishInput();send()}
                     }
                 }
             }
