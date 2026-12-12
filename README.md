@@ -6,13 +6,13 @@
 
 在同一个工作区里读代码、看 Git 差异、运行项目，把构建产物交给系统安装器。需要助手时，可以把正在编辑的几行代码连同文件名和行号带进对话。
 
-[![下载 AIDE 2.0.0](https://img.shields.io/badge/下载_APK-2.0.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.0.0/AIDE-v2.0.0-release.apk)
+[![下载 AIDE 2.0.1](https://img.shields.io/badge/下载_APK-2.0.1-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.0.1/AIDE-v2.0.1-release.apk)
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-365d46?style=flat-square)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Compose-6549a5?style=flat-square&logo=kotlin&logoColor=white)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-[2.0.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.0.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
+[2.0.1 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.0.1) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 </div>
 

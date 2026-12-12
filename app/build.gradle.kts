@@ -9,8 +9,9 @@ android {
         applicationId = "com.alky.aide"
         minSdk = 29
         targetSdk = 37
-        versionCode = 4
-        versionName = "2.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 5
+        versionName = "2.0.1"
     }
     buildFeatures { compose = true; aidl = true }
     if (providers.gradleProperty("withCodex").orNull == "true") {
@@ -51,9 +52,12 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.2.0")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
-    implementation("org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r")
+    // Android 10–12 lack InputStream.readNBytes(int), used by the Java 11 JGit line.
+    implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.5.202508271544-r")
     implementation("org.codehaus.janino:janino:3.1.12")
     implementation("com.jakewharton.android.repackaged:dalvik-dx:16.0.1")
 

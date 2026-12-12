@@ -236,7 +236,8 @@ internal class ConversationRows {
             flash.animateTo(.20f,tween(150));flash.animateTo(0f,tween(340));expanded=false
         }
     }
-    val label=when(state){"running"->if(pending)"待确认" else "执行中";"ok"->"完成";"failed"->"失败";else->"已停止"}
+    val asking = record.optString("name") == askUserTool
+    val label=when(state){"running"->if(asking)"等你回答" else if(pending)"待确认" else "执行中";"ok"->"完成";"failed"->"失败";else->"已停止"}
     val colors=MaterialTheme.colorScheme
     val accent=when(state){"ok"->Color(0xff429b69);"failed"->colors.error;else->colors.outline}
     // A delegated job can keep producing output after the next message arrives.
@@ -247,7 +248,7 @@ internal class ConversationRows {
         color=lerp(colors.surfaceContainerLow,accent,flash.value)) {
         Column(Modifier.animateContentSize(panelSpring()).padding(horizontal=12.dp,vertical=6.dp)){
             Row(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);expanded=!expanded}.heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically){
-                Glyph("term",17);Text(record.optString("name"),Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelLarge)
+                Glyph(if(asking)"chat" else "term",17);Text(if(asking)"向你提问" else record.optString("name"),Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelLarge)
                 Text(label,style=MaterialTheme.typography.labelSmall);Glyph(if(expanded)"down" else "right",16)
             }
             if(expanded || pending){

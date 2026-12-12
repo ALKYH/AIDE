@@ -99,7 +99,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     }
     LaunchedEffect(open){if(!open && typing)finishInput()}
     fun close(){touch?.play(TouchCue.Close);finishInput();actionsOpen=false;open=false}
-    if(context!=null)ChatActionSheet(actionsOpen && open,context,edit){actionsOpen=false}
+    if(context!=null)ChatActionSheet(actionsOpen && open,context,input,edit){actionsOpen=false}
     val backProgress=rememberBackPreview(open){if(typing)finishInput() else close()}
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
         val bottom=if(hasIme)(ime-nav).coerceAtLeast(0.dp) else dockInset()
@@ -155,6 +155,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     }else conversationState.SaveableStateProvider(LocalTimeline.current?.data?.thread ?: "recent"){
                         Conversation(transcript,showTools,recent=true,modifier=Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp))
                     }
+                    if(context!=null && !compact && open && !busy)EffortPicker(context,true)
                     if(context!=null)ChatAttachments(context)
                     if(context!=null && busy) ChatProgress(context)
                     if(context!=null && open && !busy)ChatActionSuggestions(context,input,edit,minOf(128.dp,height*.32f))

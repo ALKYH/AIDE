@@ -36,7 +36,6 @@ val studioSkills=listOf(
     model:String,models:List<String>,chooseModel:(String)->Unit,modelForm:@Composable ()->Unit,
     showTools:Boolean,installer:(()->Unit)?,contextPath:String="",clearContext:()->Unit={},
     mode:AgentMode,chooseMode:(AgentMode)->Unit,goal:String,continueGoal:()->Unit,finishGoal:()->Unit,stop:(()->Unit)?) {
-    var sheet by rememberSaveable {mutableStateOf("技能")}
     var sheetOpen by rememberSaveable {mutableStateOf(false)}
     val c=LocalChatControls.current
     val skill=studioSkills.firstOrNull {it.command==input.trim()}
@@ -62,47 +61,46 @@ val studioSkills=listOf(
             if(c!=null)ChatAttachments(c)
             if(!busy && c!=null)ChatActionSuggestions(c,input,edit,168.dp)
             if(skill!=null)ChatChip(skill.icon,skill.name,"移除"+skill.name){edit("")}
+            if(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review")
+                Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             BasicTextField(input,edit,Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=10.dp).semantics {contentDescription="消息"},
                 maxLines=5,textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
                 cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox={inner->Box{if(input.isEmpty())Text("发送消息",color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
+                decorationBox={inner->Box{if(input.isEmpty())Text(if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 if(!busy && c!=null)ActionIcon("plus","添加上下文与操作"){actionsOpen=true}
-                Box(Modifier.weight(1f)){
-                    var modelMenu by remember {mutableStateOf(false)}
-                    WorkbenchButton({modelMenu=true},enabled=!busy){
-                        Text(model,Modifier.weight(1f,fill=false),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        Glyph("down",14)
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
+                    Box{
+                        var modelMenu by remember {mutableStateOf(false)}
+                        WorkbenchButton({modelMenu=true},enabled=!busy){
+                            Text(model,Modifier.widthIn(max=144.dp),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Glyph("down",14)
+                        }
+                        WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
+                            WorkbenchChoice(name,selected=name==model){chooseModel(name)}
+                        }+ WorkbenchChoice("管理模型"){sheetOpen=true})
                     }
-                    WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
-                        WorkbenchChoice(name,selected=name==model){chooseModel(name)}
-                    }+(if(c?.codex==true && c.levels.isNotEmpty())listOf(WorkbenchChoice("推理强度 · "+(c.effort ?: "默认")){sheet="推理强度";sheetOpen=true})else emptyList())+
-                        WorkbenchChoice("管理模型"){sheet="模型服务";sheetOpen=true})
+                    if(c!=null)EffortPicker(c,!busy)
+                    Box{
+                        var modeMenu by remember {mutableStateOf(false)}
+                        WorkbenchButton({modeMenu=true},enabled=!busy){Text(mode.title);Glyph("down",14)}
+                        WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
+                            WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
+                        })
+                    }
                 }
-                Box{
-                    var modeMenu by remember {mutableStateOf(false)}
-                    WorkbenchButton({modeMenu=true},enabled=!busy){Text(mode.title);Glyph("down",14)}
-                    WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
-                        WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
-                    })
-                }
-
                 ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
             }
         }
     }
-    if(c!=null)ChatActionSheet(actionsOpen,c,edit){actionsOpen=false}
-    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=sheetOpen,title=sheet,
+    if(c!=null)ChatActionSheet(actionsOpen,c,input,edit){actionsOpen=false}
+    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=sheetOpen,title="模型服务",
         onDismissRequest={sheetOpen=false},insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
         Column(Modifier.fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-            if(sheet=="模型服务")MiuixPanelStyle {modelForm()}
-            else if(sheet=="推理强度" && c!=null)(listOf("")+c.levels).forEach {level->
-                MenuRow(if(level==c.effort.orEmpty())"check" else "model",level.ifEmpty {"默认"}){c.chooseEffort(level);sheetOpen=false}
-            }
-
+            MiuixPanelStyle {modelForm()}
         }
     }
 }

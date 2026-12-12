@@ -57,6 +57,35 @@ class CodexConversationTest {
         assertEquals(listOf(listOf("进行中 · 检查")),plans)
         assertEquals(listOf("42 / 1000 tokens"),counts)
     }
+    @Test fun clarificationReturnsUserChoiceToTheRequestThatAsked() {
+        val event = """{"id":71,"method":"item/tool/call","params":{"threadId":"t","turnId":"r","tool":"aide_ask_user","callId":"q1","arguments":{"question":"选哪项？","options":["甲","乙","甲"]}}}"""
+        val writer = StringWriter()
+        val rpc = CodexRpc((ready + opened + event + done).joinToString("\n").reader().buffered(),
+            writer.buffered(), "/work", "m")
+        rpc.session = CodexSession(persistent=true)
+        val messages = JSONArray(history.toString())
+        val call = rpc.step(messages, emptySet()){}.getJSONArray("tool_calls").getJSONObject(0)
+        val prompt = AgentQuestion.from(JSONObject(call.getJSONObject("function").getString("arguments")))
+        assertEquals(listOf("甲","乙"),prompt.choices)
+        assertTrue(prompt.answer.complete("其他答案"))
+        assertFalse(prompt.answer.complete("重复选择"))
+        messages.put(msg("tool","其他答案").put("tool_call_id",call.getString("id")).put("aideToolSucceeded",true))
+        rpc.step(messages, emptySet()){}
+        val requests = writer.toString().lines().filter(String::isNotBlank).map(::JSONObject)
+        assertTrue(requests[2].getJSONObject("params").getJSONArray("dynamicTools").toString().contains(askUserTool))
+        val receipt = requests.last()
+        assertEquals(71,receipt.getInt("id"))
+        assertEquals("其他答案",receipt.getJSONObject("result").getJSONArray("contentItems").getJSONObject(0).getString("text"))
+    }
+
+    @Test fun reviewScopesPreserveFocusAndExistingCommitCommands() {
+        assertEquals(ReviewScope(null,"暂存区","检查并发"),ReviewScope.parse("/review --staged\n检查并发"))
+        assertEquals("工作区",ReviewScope.parse("/review --unstaged").layer)
+        assertEquals("e092c24",ReviewScope.parse("/review e092c24").commit)
+        assertNull(ReviewScope.parse("/review").layer)
+        assertThrows(IllegalArgumentException::class.java){ReviewScope.parse("/review --unknown")}
+    }
+
     @Test fun rejectedSteeringKeepsTurnAlive() = kotlinx.coroutines.runBlocking {
         val replies=java.io.PipedWriter()
         val input=java.io.PipedReader(replies).buffered()

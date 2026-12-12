@@ -98,7 +98,6 @@ internal fun cloneRemoteProject(context:Context,address:String,branch:String,tok
             }
             override fun endTask(){}
             override fun isCancelled()=false
-            override fun showDuration(enabled:Boolean){}
         })
         if(branch.isNotBlank())clone.setBranch("refs/heads/"+branch)
         if(github && token.isNotBlank())clone.setCredentialsProvider(githubCredentials(token))

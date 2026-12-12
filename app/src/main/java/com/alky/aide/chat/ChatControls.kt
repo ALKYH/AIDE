@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -30,7 +31,7 @@ internal class ChatControls(
     val codex: Boolean, val resumable: Boolean, val reviewable: Boolean,
     val phase: String, val plan: List<String>, val usage: String,
     val steer: (() -> Unit)?, val stop: (() -> Unit)?, val command:(String)->Unit,
-    val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit
+    val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?
 )
 internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
@@ -69,11 +70,14 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 }
 
 @Composable internal fun ChatProgress(c:ChatControls) {
-    var expanded by remember(c.plan){mutableStateOf(false)}
+    var expanded by rememberSaveable{mutableStateOf(false)}
     if(c.phase.isNotBlank() || c.usage.isNotBlank()){
-        Text(listOf(c.phase,c.usage).filter(String::isNotBlank).joinToString(" · "),
+        Text(listOf(if(c.openQuestion==null)c.phase else "等待回答",c.usage).filter(String::isNotBlank).joinToString(" · "),
             Modifier.padding(horizontal=12.dp,vertical=4.dp),style=MiuixTheme.textStyles.footnote1,
             color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    }
+    c.openQuestion?.let { open ->
+        WorkbenchButton(open,emphasis=WorkbenchEmphasis.Secondary){Text("回答 Codex 的问题")}
     }
     if(c.plan.isNotEmpty()){
         WorkbenchButton({expanded=!expanded},Modifier.semantics {stateDescription=if(expanded)"已展开" else "已收起"}){
@@ -89,19 +93,23 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
 @Composable internal fun ChatActionSuggestions(c:ChatControls,input:String,edit:(String)->Unit,maxHeight:Dp) {
     if(!input.startsWith("/") || input.any(Char::isWhitespace) ||
-        studioSkills.any {it.command==input} || input in listOf("/compact","/review"))return
+        studioSkills.any {it.command==input} || input in listOf("/compact","/review","/clarify"))return
     Column(Modifier.heightIn(max=maxHeight).verticalScroll(rememberScrollState())){
         ChatActionList(c,input.drop(1),edit,close={},consumeTrigger={edit("")})
     }
 }
 
-@Composable internal fun ChatActionSheet(show:Boolean,c:ChatControls,edit:(String)->Unit,close:()->Unit) {
+@Composable internal fun ChatActionSheet(show:Boolean,c:ChatControls,draft:String,edit:(String)->Unit,close:()->Unit) {
     top.yukonga.miuix.kmp.window.WindowBottomSheet(show=show,title="上下文与操作",
         onDismissRequest=close,insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
         val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
         Column(Modifier.fillMaxWidth().heightIn(max=height*.5f).verticalScroll(rememberScrollState())
             .navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-            ChatActionList(c,"",edit,close,grouped=true)
+            ChatActionList(c,"",{ command ->
+                val keepText=draft.isNotBlank() && !draft.trimStart().startsWith("/") &&
+                    (command=="/clarify" || command.startsWith("/review"))
+                edit(if(keepText) command+"\n"+draft else command)
+            },close,grouped=true)
         }
     }
 }
@@ -195,10 +203,13 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                     ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}
             }
             ChatActionGroup(grouped,"对话与审查"){
+                if(c.codex && matches("澄清需求","/clarify"))ChatActionRow("chat","澄清需求","让 Codex 提问，确认本轮范围"){pick("/clarify")}
                 if(matches("对话状态","/status"))ChatActionRow("info","对话状态","/status"){consumeTrigger();close();c.command("/status")}
                 if(matches("只读计划","/plan"))ChatActionRow("book","只读计划","/plan"){consumeTrigger();close();c.command("/plan")}
                 if(c.codex && c.resumable && matches("压缩上下文","/compact"))ChatActionRow("compact","压缩上下文","/compact"){pick("/compact")}
                 if(c.reviewable && matches("审查未提交修改","/review"))ChatActionRow("diff","审查未提交修改","/review"){pick("/review")}
+                if(c.reviewable && matches("仅审查暂存区","/review --staged"))ChatActionRow("diff","仅审查暂存区","/review --staged"){pick("/review --staged")}
+                if(c.reviewable && matches("仅审查未暂存修改","/review --unstaged"))ChatActionRow("diff","仅审查未暂存修改","/review --unstaged"){pick("/review --unstaged")}
                 if(c.reviewable && matches("审查指定提交","/review"))ChatActionRow("graph","审查指定提交",opensPage=true){page="审查指定提交"}
             }
             ChatActionGroup(grouped,"其他项目工具"){
@@ -207,5 +218,41 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                 }
             }
         }
+    }
+}
+
+@Composable internal fun AgentQuestionSheet(open:Boolean,prompt:AgentQuestion,close:()->Unit) {
+    var response by remember(prompt) { mutableStateOf("") }
+    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title="Codex 需要你决定",onDismissRequest=close) {
+        Column(Modifier.fillMaxWidth().heightIn(max=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp*.65f)
+            .imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
+            .padding(horizontal=WorkbenchGutter),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)) {
+            Text(prompt.title,style=MiuixTheme.textStyles.body1)
+            prompt.choices.forEach { choice ->
+                ChatActionRow(if(response==choice)"check" else "chat",choice){response=choice}
+            }
+            AideInput(response,{response=it.take(2000)},label="你的回答",maxLines=3)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                WorkbenchButton({prompt.answer.complete(null)}) {Text("跳过")}
+                WorkbenchButton({prompt.answer.complete(response.trim())},enabled=response.isNotBlank(),
+                    emphasis=WorkbenchEmphasis.Secondary) {Text("提交回答")}
+            }
+        }
+    }
+}
+
+@Composable internal fun EffortPicker(c:ChatControls,enabled:Boolean) {
+    if(!c.codex || c.levels.isEmpty())return
+    var show by remember { mutableStateOf(false) }
+    Box {
+        WorkbenchButton({show=true},enabled=enabled,modifier=Modifier.semantics {
+            contentDescription="推理强度，当前"+effortLabel(c.effort)
+        }) {
+            Text("推理 · "+effortLabel(c.effort),maxLines=1)
+            Glyph("down",14)
+        }
+        WorkbenchMenu(show,{show=false},(listOf("")+c.levels).distinct().map { level ->
+            WorkbenchChoice(effortLabel(level),selected=level==c.effort.orEmpty()){c.chooseEffort(level)}
+        })
     }
 }

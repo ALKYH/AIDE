@@ -189,6 +189,13 @@ internal class CodexRpc(
                 "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
         }
         if(session.persistent && session.operation==CodexOperation.Chat){
+            val questionSchema = obj("type" to "object", "properties" to obj(
+                "question" to obj("type" to "string", "maxLength" to 500),
+                "options" to obj("type" to "array", "items" to obj("type" to "string", "maxLength" to 120), "maxItems" to 4)
+            ), "required" to JSONArray(listOf("question", "options")), "additionalProperties" to false)
+            dynamic.put(obj("type" to "function", "name" to askUserTool,
+                "description" to "Ask the user one decision needed to proceed. Offer up to four alternatives. The user can write a different answer or skip. An answer is not tool authorization.",
+                "inputSchema" to questionSchema))
             val step=obj("type" to "object","properties" to obj("step" to obj("type" to "string"),
                 "status" to obj("type" to "string","enum" to JSONArray(listOf("pending","inProgress","completed")))),
                 "required" to JSONArray(listOf("step","status")))
@@ -311,7 +318,8 @@ internal class CodexRpc(
                         send(obj("id" to m.get("id"),"result" to obj("success" to (steps!=null),"contentItems" to JSONArray())))
                         continue
                     }
-                    if (ours && m.optString("method") == "item/tool/call" && name in allowed) {
+                    val clarification = name == askUserTool && session.persistent && session.operation == CodexOperation.Chat
+                    if (ours && m.optString("method") == "item/tool/call" && (name in allowed || clarification)) {
                         val call = p.getString("callId")
                         publish(true)
                         pendingTool = m.get("id") to call
