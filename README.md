@@ -14,6 +14,14 @@
 
 [2.0.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.0.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
+<a href="https://raw.githubusercontent.com/ALKYH/AIDE/main/docs/media/aide-intro.mp4">
+  <img src="docs/images/aide-intro.jpg" width="800" alt="观看 AIDE 产品介绍，从打开 GitHub 仓库到在手机上构建和安装 APK">
+</a>
+
+[▶ 观看产品介绍](https://raw.githubusercontent.com/ALKYH/AIDE/main/docs/media/aide-intro.mp4) · 64 秒 · 1080p 60 帧 · [下载 MP4（20.6 MB）](https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1)
+
+<sub>视频包含开发中的功能，已发布版本的功能以更新说明为准。</sub>
+
 </div>
 
 ## 从一个项目开始
