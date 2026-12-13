@@ -14,13 +14,13 @@
 
 [2.0.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.0.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
-<a href="https://raw.githubusercontent.com/ALKYH/AIDE/main/docs/media/aide-intro.mp4">
-  <img src="docs/images/aide-intro.jpg" width="800" alt="观看 AIDE 产品介绍，从打开 GitHub 仓库到在手机上构建和安装 APK">
+<a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">
+  <img src="docs/images/aide-intro.jpg" width="800" alt="下载 AIDE 产品介绍视频，从打开 GitHub 仓库到在手机上构建和安装 APK">
 </a>
 
-[▶ 观看产品介绍](https://raw.githubusercontent.com/ALKYH/AIDE/main/docs/media/aide-intro.mp4) · 64 秒 · 1080p 60 帧 · [下载 MP4（20.6 MB）](https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1)
+[下载产品介绍视频（MP4，20.6 MiB）](https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1) · 64 秒 · 1080p · 60 fps
 
-<sub>视频包含开发中的功能，已发布版本的功能以更新说明为准。</sub>
+<sub>从 Git 差异、代码选区到助手对话和 APK 构建，片中部分功能仍在开发中。</sub>
 
 </div>
 
