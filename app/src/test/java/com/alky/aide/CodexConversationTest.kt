@@ -20,6 +20,18 @@ class CodexConversationTest {
         val result=rpc.step(history,emptySet()){}
         return result.getString("content") to writer.toString().lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
     }
+    @Test fun filePartsBecomeTypedTurnInputs() {
+        val frames=StringWriter()
+        val rpc=CodexRpc((ready+opened+done).joinToString("\n").reader().buffered(),frames.buffered(),"/work","m")
+        val parts=JSONArray("""[{"type":"text","text":"文件中的标记"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]""")
+        rpc.step(JSONArray().put(JSONObject().put("role","user").put("content",parts)).put(msg("user","看看附件")),emptySet()){}
+        val inputs=frames.toString().trim().lines().map(::JSONObject).last().getJSONObject("params").getJSONArray("input")
+        assertEquals("文件中的标记",inputs.getJSONObject(0).getString("text"))
+        assertEquals("image",inputs.getJSONObject(1).getString("type"))
+        assertEquals("data:image/png;base64,AA==",inputs.getJSONObject(1).getString("url"))
+        assertEquals("看看附件",inputs.getJSONObject(2).getString("text"))
+    }
+
     @Test fun resumeAndTurnOptions() {
         val (_,sent)=run(ready+opened+done,CodexSession("stored",true,effort="low"))
         assertEquals("thread/resume",sent[2].getString("method"))

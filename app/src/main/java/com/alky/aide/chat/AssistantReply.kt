@@ -9,6 +9,8 @@ import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.ClickableSpan
+import io.noties.markwon.core.spans.CodeBlockSpan
 import android.text.style.CharacterStyle
 import android.util.TypedValue
 import android.view.accessibility.AccessibilityManager
@@ -48,13 +50,14 @@ internal val LocalReplyReveal=compositionLocalOf<ReplyReveal?> {null}
 @Composable internal fun rememberChatMarkdown():Markwon {
     val context=LocalContext.current
     val colors=MaterialTheme.colorScheme
+    val locate by rememberUpdatedState(LocalTimeline.current?.locate)
     return remember(context,colors){
         Markwon.builder(context)
             .usePlugin(HtmlPlugin.create())
             .usePlugin(TablePlugin.create(context))
             .usePlugin(TaskListPlugin.create(context))
             .usePlugin(StrikethroughPlugin.create())
-            .usePlugin(LinkifyPlugin.create(android.text.util.Linkify.WEB_URLS))
+            .usePlugin(LinkifyPlugin.create(android.text.util.Linkify.WEB_URLS or android.text.util.Linkify.EMAIL_ADDRESSES))
             .usePlugin(ImagesPlugin.create {it.addSchemeHandler(NetworkSchemeHandler.create())})
             .usePlugin(MovementMethodPlugin.create(TableAwareMovementMethod.create()))
             .usePlugin(object:AbstractMarkwonPlugin(){
@@ -65,13 +68,51 @@ internal val LocalReplyReveal=compositionLocalOf<ReplyReveal?> {null}
                 }
                 override fun configureConfiguration(builder:MarkwonConfiguration.Builder){
                     builder.linkResolver {view,address->
-                        val uri=Uri.parse(address)
-                        if(uri.scheme?.lowercase() in setOf("https","http","mailto"))
-                            runCatching {view.context.startActivity(Intent(Intent.ACTION_VIEW,uri))}
+                        val uri=Uri.parse(if(address.startsWith("www.",true)) "https://"+address else address)
+                        val target=chatFileLocation(Uri.decode(address))
+                        when {
+                            target!=null -> locate?.invoke(target)
+                            uri.scheme?.lowercase() in setOf("http","https") && !uri.host.isNullOrBlank() ||
+                                uri.scheme.equals("mailto",true) -> {
+                                val intent=Intent(if(uri.scheme.equals("mailto",true))Intent.ACTION_SENDTO else Intent.ACTION_VIEW,uri)
+                                runCatching {view.context.startActivity(intent)}.onFailure {
+                                    android.widget.Toast.makeText(view.context,"没有可打开此链接的应用",android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
                 }
             }).build()
     }
+}
+
+// Explicit line references are common in assistant replies, including inline code.
+private val plainFileRef=Regex("""(?<![\w:/.-])(?:[\p{L}\p{N}_.-]+/)*[\p{L}\p{N}_.-]+\.[\w]+(?::\d+|#L\d+)(?![\w])""")
+internal fun chatFileLocation(address:String):ReviewLocation? {
+    val match=Regex("""^([^?#:]+?)(?:(?::|#L)([1-9]\d*))?$""").matchEntire(address) ?: return null
+    val path=match.groupValues[1].removePrefix("./")
+    if(path.startsWith('/') || '\\' in path || path.any(Char::isISOControl) ||
+        path.split('/').any {it.isBlank() || it==".." || it=="."})return null
+    val line=match.groupValues[2]
+    return ReviewLocation(path,if(line.isEmpty())1 else line.toIntOrNull() ?: return null)
+}
+
+internal fun linkProjectReferences(content:Spanned,open:(ReviewLocation)->Unit):Spanned {
+    val hits=plainFileRef.findAll(content).iterator()
+    if(!hits.hasNext())return content
+    val result=SpannableStringBuilder(content)
+    hits.forEach { hit ->
+        val start=hit.range.first
+        val end=hit.range.last+1
+        val target=chatFileLocation(hit.value) ?: return@forEach
+        if(result.getSpans(start,end,ClickableSpan::class.java).isEmpty() &&
+            result.getSpans(start,end,CodeBlockSpan::class.java).isEmpty()){
+            result.setSpan(object:ClickableSpan(){
+                override fun onClick(widget:android.view.View){open(target)}
+            },start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+    return result
 }
 
 private class InkFade(private val opacity:Float):CharacterStyle(){
@@ -86,11 +127,12 @@ private class InkFade(private val opacity:Float):CharacterStyle(){
         marker!=null && !marker.claimed && (marker.live || SystemClock.uptimeMillis()-marker.created<1400) &&
             ValueAnimator.areAnimatorsEnabled() && !access.isTouchExplorationEnabled
     }
+    val locate by rememberUpdatedState(LocalTimeline.current?.locate)
     val latestBody by rememberUpdatedState(body)
     val document by produceState<Spanned?>(null,renderer){
         // Parse the complete available document once per network batch. Frames reuse its spans.
         snapshotFlow {latestBody}.conflate().collect {source->
-            value=withContext(Dispatchers.Default){synchronized(renderer){renderer.toMarkdown(source)}}
+            value=withContext(Dispatchers.Default){synchronized(renderer){linkProjectReferences(renderer.toMarkdown(source)){locate?.invoke(it)}}}
         }
     }
     val styled=document ?: return

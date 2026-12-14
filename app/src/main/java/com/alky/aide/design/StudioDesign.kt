@@ -29,6 +29,10 @@ val studioDark = darkColorScheme(primary=Color(0xff8bd7b5), primaryContainer=Col
     surfaceContainerLow=Color(0xff19221c), surfaceContainer=Color(0xff202b24), surfaceContainerHigh=Color(0xff29342d))
 
 private val glyphs=mapOf(
+    "refresh" to "M20 10 A8 8 0 1 0 20 15 M20 4 V10 H14",
+    "collapse" to "M4 10 H10 V4 M20 14 H14 V20 M10 10 L4 4 M14 14 L20 20",
+    "dockClose" to "M6 5 L12 11 L18 5 M5 16 H19 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 5 16 Z",
+    "dockOpen" to "M6 10 L12 4 L18 10 M5 16 H19 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 5 16 Z",
     "lock" to "M5 10 H19 V21 H5 Z M8 10 V7 A4 4 0 0 1 16 7 V10 M12 14 V17",
     "auto" to "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M12 3 V21 M15 5 V19 M18 8 V16",
     "sun" to "M16 12 A4 4 0 1 1 8 12 A4 4 0 1 1 16 12 Z M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M5 5 L7 7 M17 17 L19 19 M5 19 L7 17 M17 7 L19 5",

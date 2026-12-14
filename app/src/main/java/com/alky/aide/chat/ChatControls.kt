@@ -31,12 +31,15 @@ internal class ChatControls(
     val codex: Boolean, val resumable: Boolean, val reviewable: Boolean,
     val phase: String, val plan: List<String>, val usage: String,
     val steer: (() -> Unit)?, val stop: (() -> Unit)?, val command:(String)->Unit,
-    val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?
+    val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?,
+    val deviceFiles:List<DeviceChatFile>, val removeDevice:(DeviceChatFile)->Unit,val pickDevice:()->Unit,val preparingFiles:Boolean
 )
 internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
 @Composable internal fun ChatAttachments(c:ChatControls) {
-    if(c.attachments.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    if(c.preparingFiles)Text("正在读取附件…",style=MiuixTheme.textStyles.footnote1)
+    if(c.attachments.isNotEmpty() || c.deviceFiles.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        c.deviceFiles.forEach { file->ChatChip("file",file.name,"移除设备附件 "+file.name){c.removeDevice(file)} }
         c.attachments.forEach {attachment->
             ChatChip(if(attachment.label==attachment.path)"file" else "code",attachment.displayLabel,
                 "移除附件 "+attachment.label){c.remove(attachment)}
@@ -64,7 +67,8 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
         }
         ActionIcon("stop","停止",onClick=stop)
     }else{
-        val enabled=input.isNotBlank() && !busy
+        val c=LocalChatControls.current
+        val enabled=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && !busy && c?.preparingFiles!=true
         IconHint(sendLabel,enabled){WorkbenchIcon("send",sendLabel,enabled,prominent=true,click=send)}
     }
 }
@@ -180,6 +184,9 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
         }
         else -> {
             ChatActionGroup(grouped,null){
+                if(matches("设备文件","上传"))ChatActionRow("file","从设备选择文件","最多 4 个，共 8 MiB，发送时上传"){
+                    consumeTrigger();close();c.pickDevice()
+                }
                 if(c.currentPath.isNotEmpty() && matches("当前文件","@"))ChatActionRow("file","当前文件",c.currentPath.substringAfterLast('/')){
                     c.attach(c.currentPath);consumeTrigger();close()
                 }

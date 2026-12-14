@@ -126,7 +126,7 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
         val cursor=current.selection.start
         val match=lineStarts.binarySearch(cursor)
         val line=if(match>=0)match else -match-2
-        Text("Ln "+(line+1)+"   Col "+(cursor-lineStarts[line]+1),Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+        Text("Ln "+(line+1)+"   Col "+(cursor-lineStarts[line]+1),Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.labelSmall)
         if(!current.selection.collapsed && ask!=null)ActionIcon("chat","问助手"){ask(current.selection.min,current.selection.max)}
         actions()
         ActionIcon("indent","增加缩进"){val from=current.selection.min;val to=current.selection.max;val next=source.replaceRange(from,to," ".repeat(indent))

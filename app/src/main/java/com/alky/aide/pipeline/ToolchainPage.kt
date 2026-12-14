@@ -170,7 +170,7 @@ internal suspend fun generateScheme(model:TurnEngine,schema:String,prompt:String
     if(forget)WorkspaceDialog({forget=false},"结束等待？",{Text("Termux 中已启动的进程可能继续运行。本次任务的迟到回执会被忽略。")},
         {WorkbenchButton({forget=false;val waiting=job;scope.launch(Dispatchers.IO){ws.endSchemeJob(waiting,"已结束等待")}}){Text("结束等待")}},
         {WorkbenchButton({forget=false}){Text("返回")}})
-    SettingsPageLayout("构建与发布",null,terminal=TerminalSource(current.name,log,running=pending && active==current.id)){
+    SettingsPageLayout("构建",null,terminal=TerminalSource(current.name,log,running=pending && active==current.id)){
         picker()
         SettingsSection("执行步骤"){
             current.steps.forEachIndexed {i,step->SettingsInfo("${i+1}. "+step.title,step.command())}

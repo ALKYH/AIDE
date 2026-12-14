@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.sp
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 private val dockGap = 8.dp
 private data class Destination(val tab: Int, val label: String, val icon: String)
-private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"发布","release"),
+private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"产出","release"),
     Destination(0,"对话","chat"), Destination(3,"设置","settings"))
 
 @Composable private fun dockHeight():androidx.compose.ui.unit.Dp {
@@ -59,7 +59,7 @@ private val destinations = listOf(Destination(1,"工作区","code"), Destination
     if(LocalDisplay.current.style==VisualStyle.GLASS) height+dockGap*2 else height
 
 @Composable
-internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: Modifier = Modifier,showRelease:Boolean=true,contentUnderDock:Boolean,
+internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: Modifier = Modifier,showOutput:Boolean=true,contentUnderDock:Boolean,hideDock:Boolean=false,
                                   page: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -71,7 +71,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     }
     val display=LocalDisplay.current
     val glass=display.style==VisualStyle.GLASS
-    val items=remember(showRelease){destinations.filter {showRelease || it.tab!=2}}
+    val items=remember(showOutput){destinations.filter {showOutput || it.tab!=2}}
     val height=dockHeight()
     val inset=dockInset(height)
     val shared=LocalGlassScene.current
@@ -81,7 +81,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     LaunchedEffect(tab){
         if(settledTab!=tab){kotlinx.coroutines.delay(200);settledTab=tab}
     }
-    val liveDock=contentUnderDock && !keyboard && settledTab==tab
+    val liveDock=contentUnderDock && !hideDock && !keyboard && settledTab==tab
     val accelerated=glass && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     // The workspace can open either panel. Keep its display list attached so a
     // sheet settling or dismissing doesn't replace the editor's draw modifier.
@@ -104,9 +104,9 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
         }
         Box(Modifier.fillMaxSize().onGloballyPositioned {shared?.origin=it.positionOnScreen()}.then(capture)) {
             CompositionLocalProvider(LocalContentColor provides scheme.onSurface,
-                LocalDockInset provides if (keyboard) 0.dp else inset) { page() }
+                LocalDockInset provides if (keyboard || hideDock) 0.dp else inset) { page() }
         }
-        if (!keyboard && !glass) {
+        if (!hideDock && !keyboard && !glass) {
             val bar=Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
             if(display.style==VisualStyle.MATERIAL3){
                 NavigationBar(modifier=bar,windowInsets=WindowInsets(0,0,0,0)){
@@ -131,7 +131,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                     }
                 }
             }
-        } else if (!keyboard) {
+        } else if (!hideDock && !keyboard) {
             Box(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp, vertical=dockGap)
                 .widthIn(max=520.dp).fillMaxWidth().height(height)
                 .shadow(5.dp, CircleShape).clip(CircleShape)) {

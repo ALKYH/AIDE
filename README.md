@@ -12,6 +12,8 @@
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
+**2.0.1 签名已更换。** 从 2.0.0 迁移时，请先将项目、未提交的修改、所需配置和对话另存到应用目录以外，并核对备份。原签名版本无法直接覆盖安装。卸载旧版会删除应用数据及应用专属目录，设备密钥库中的签名密钥也可能丢失。仍依赖旧密钥的用户请暂时保留旧版。
+
 [2.0.1 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.0.1) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 </div>
@@ -20,7 +22,14 @@
 
 1. 在 Android 10 或更高版本安装 AIDE。首次引导中选择工作区目录；运行和安装应用时，再按提示启用所需权限。
 2. 点顶栏的项目名，新建项目、打开最近项目，或输入 GitHub 仓库地址。进入「工作区」，从文件树打开源码。切至 Git 面板即可查看工作区变更，点文件在编辑器中对照红绿 diff。
-3. 打开「发布」，在顶部选择项目使用的工具链。Android 工程可运行 Gradle 任务、查看日志和 APK，再签名、导出或请求安装。Node.js、Rust 等项目则按方案中列出的命令运行并取回声明的产物。
+3. 打开「产出」，从左上角切换到「构建」，选择项目使用的工具链。Android 工程可运行 Gradle 任务、查看日志和 APK，再签名、导出或请求安装。Node.js、Rust 等项目则按方案中列出的命令运行并取回声明的产物。
+
+要先看界面，在「产出」左上角选择「预览」，按文件名或路径搜索 HTML 或 Android 布局 XML。也可以在编辑器的「工作区操作」中点「预览当前文件」。预览工具栏可刷新内容、收起底栏或进入全屏。按返回键退出全屏，从「预览操作」可以回到工作区编辑。
+
+在「工作区操作 → 分屏预览」或「产出 → 预览 → 预览操作 → 分屏编辑」中可以边写边看。拖动分隔条调整两边大小，暂停输入约 320 毫秒后刷新预览。分屏预览直接使用编辑缓冲区，保存仍按编辑器原有规则执行。XML 暂时不完整时保留上一帧并显示提示。
+
+- HTML 离线加载项目内的样式、图片和脚本。修改 HTML 会重新载入页面，脚本状态会重置。
+- XML 使用原生控件预览常见布局，可切换深浅色。支持 ConstraintLayout、include、样式继承、部分主题属性、values-night、图片、简单 shape 和 vector。自定义控件会尝试从同一源码集内的同名 Kotlin 或 Java 文件推断父类及引用的布局，也可用 `tools:layout` 提供布局。未识别的控件保留占位或子视图。预览不会执行项目代码，自绘控件、动态主题与运行时逻辑请构建后验证。
 
 编辑器、Git 面板和构建页都可以手动使用。第一次在手机上编译 Android 工程时，按开发环境引导配置 Termux、JDK 和 Android SDK，预留下载 Gradle Wrapper 与项目依赖的时间。[手机构建指南](docs/github-gradle.md)
 
@@ -31,7 +40,7 @@
 <td width="50%" align="center"><img src="docs/images/chat-actions-v2.png" width="270" alt="AIDE 2.0 对话中的上下文与操作菜单，列出当前文件、项目测试和 Kotlin 构建"></td>
 <td width="50%" align="center"><img src="docs/images/toolchain-v2.png" width="270" alt="AIDE 2.0 发布页中的 Rust 和 Cargo 工具链，依次展示测试和构建命令"></td>
 </tr>
-<tr><td align="center"><b>对话 → ＋</b><br>选择要引用的源码，或运行项目操作</td><td align="center"><b>发布 → 工具链</b><br>选择方案，检查实际执行的命令</td></tr>
+<tr><td align="center"><b>对话 → ＋</b><br>选择要引用的源码，或运行项目操作</td><td align="center"><b>产出 → 构建 → 工具链</b><br>选择方案，检查实际执行的命令</td></tr>
 </table>
 
 ### 把编辑器里的问题带进对话

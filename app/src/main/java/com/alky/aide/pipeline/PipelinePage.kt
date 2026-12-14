@@ -18,7 +18,7 @@ internal enum class BuildTemplate(val title:String){
     select:(BuildTemplate)->Unit,terminal:TerminalSource,picker:@Composable ()->Unit,
     identity:@Composable ColumnScope.(BuildTemplate)->Unit,configure:@Composable ColumnScope.()->Unit,build:@Composable ColumnScope.(BuildTemplate)->Unit,
     sign:@Composable ColumnScope.(BuildTemplate)->Unit,distribute:@Composable ColumnScope.(BuildTemplate)->Unit){
-    SettingsPageLayout("构建与发布",null,terminal=terminal){
+    SettingsPageLayout("构建",null,terminal=terminal){
         picker()
         SettingsCard {
             val templates=if(canLight)listOf(BuildTemplate.Debug,BuildTemplate.Release,BuildTemplate.Light)

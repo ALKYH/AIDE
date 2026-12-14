@@ -108,7 +108,7 @@ import java.io.File
         if(job==null)null else if(running)ws.context.externalMediaDirs.firstOrNull()?.let {File(it,"repo-jobs/$job/log.txt")}
         else ws.repoLog(job.toString())
     }
-    SettingsPageLayout("构建与发布",null,terminal=source){
+    SettingsPageLayout("构建",null,terminal=source){
         picker()
         if(discovered==null)return@SettingsPageLayout
         if(roots.isEmpty()){

@@ -37,7 +37,7 @@ internal enum class HeaderPanel { Projects, History }
     leading:@Composable RowScope.(Boolean)->Unit,trailing:@Composable RowScope.()->Unit,terminal:@Composable ()->Unit){
     BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(horizontal=4.dp)){
         val spacious=maxWidth>=372.dp && !overlay
-        val side=if(tab==0 || tab==1)96.dp else 48.dp
+        val side=when(tab){0,1->96.dp;2->80.dp;else->48.dp}
         val budget=(maxWidth/2-24.dp).coerceAtLeast(0.dp)
         val clearance by animateDpAsState(minOf(side,budget),panelSpring(),label="顶栏避让")
         Row(Modifier.align(Alignment.CenterStart).width(clearance).clipToBounds(),verticalAlignment=Alignment.CenterVertically){

@@ -72,6 +72,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuixVersion")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.2.1")
     implementation("androidx.compose.material3:material3:1.5.0")
     implementation("com.materialkolor:material-kolor:3.0.1")
     implementation("com.android.tools.build:apksig:9.5.3")

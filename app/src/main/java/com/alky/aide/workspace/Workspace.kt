@@ -77,7 +77,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
     }
 
     @Synchronized fun build(): File {
-        check(!requiresGradle()) { "工程含 Kotlin 或多文件 Java 源码，请在发布面板选择 Gradle 构建。" }
+        check(!requiresGradle()) { "工程含 Kotlin 或多文件 Java 源码，请在产出页选择 Gradle 构建。" }
         val native = file("Preview.java").takeIf { it.exists() }?.let { nativeDex(it,buildCache) }
         val raw=File(buildCache,"unsigned.apk")
         ZipOutputStream(raw.outputStream().buffered()).use { out ->
@@ -133,7 +133,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
             }
             val pkg = context.packageManager.getPackageArchiveInfo(input.path,0)
                 ?: error("无法读取 APK 清单")
-            require(pkg.packageName==expectedId) { "安装包 ID 为 "+pkg.packageName+"，与发布面板的 "+expectedId+" 不同" }
+            require(pkg.packageName==expectedId) { "安装包 ID 为 "+pkg.packageName+"，与产出页的 "+expectedId+" 不同" }
             val app = requireNotNull(pkg.applicationInfo)
             require((app.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)==debug) { "APK 与所选构建类型不符" }
             require(app.minSdkVersion >= 24) { "该签名流程需要最低 API 24" }

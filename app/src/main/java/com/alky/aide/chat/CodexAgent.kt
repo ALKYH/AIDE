@@ -207,9 +207,19 @@ internal class CodexRpc(
         val input = JSONArray()
         for (i in 0 until history.length()) {
             val m = history.getJSONObject(i)
-            val text = m.getString("content")
-            if (m.getString("role") == "system") instructions.add(text)
-            else input.put(obj("type" to "text", "text" to text))
+            val parts=m.optJSONArray("content")
+            if (parts==null) {
+                val text=m.getString("content")
+                if(m.getString("role")=="system")instructions.add(text)
+                else input.put(obj("type" to "text","text" to text))
+            } else for(j in 0 until parts.length()){
+                val part=parts.getJSONObject(j)
+                when(part.getString("type")){
+                    "text" -> input.put(obj("type" to "text","text" to part.getString("text")))
+                    "image_url" -> input.put(obj("type" to "image","url" to part.getJSONObject("image_url").getString("url")))
+                    else -> error("Codex 不支持此附件类型")
+                }
+            }
         }
         val options = obj("model" to model, "modelProvider" to "aide", "cwd" to cwd,
             "sandbox" to "read-only", "approvalPolicy" to "never", "developerInstructions" to instructions.joinToString("\n"))
