@@ -97,7 +97,7 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
 @Composable internal fun ChatActionSuggestions(c:ChatControls,input:String,edit:(String)->Unit,maxHeight:Dp) {
     if(!input.startsWith("/") || input.any(Char::isWhitespace) ||
-        studioSkills.any {it.command==input} || input in listOf("/compact","/review","/clarify"))return
+        studioSkills.any {it.command==input} || input in listOf("/compact","/review","/clarify","/device"))return
     Column(Modifier.heightIn(max=maxHeight).verticalScroll(rememberScrollState())){
         ChatActionList(c,input.drop(1),edit,close={},consumeTrigger={edit("")})
     }
@@ -111,7 +111,7 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
             .navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             ChatActionList(c,"",{ command ->
                 val keepText=draft.isNotBlank() && !draft.trimStart().startsWith("/") &&
-                    (command=="/clarify" || command.startsWith("/review"))
+                    (command=="/clarify" || command=="/skydive" || command=="/device" || command.startsWith("/review"))
                 edit(if(keepText) command+"\n"+draft else command)
             },close,grouped=true)
         }
@@ -184,6 +184,10 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
         }
         else -> {
             ChatActionGroup(grouped,null){
+                if(matches("手机操作","/device"))ChatActionRow("device","操作手机应用","选择应用、测试 API 并逐步操作",opensPage=true){
+                    close()
+                    c.command("/device")
+                }
                 if(matches("设备文件","上传"))ChatActionRow("file","从设备选择文件","最多 4 个，共 8 MiB，发送时上传"){
                     consumeTrigger();close();c.pickDevice()
                 }
@@ -210,6 +214,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                     ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}
             }
             ChatActionGroup(grouped,"对话与审查"){
+                if(c.codex && matches("Android 调试","/skydive"))ChatActionRow("device","Skydive 调试","观察或操作已连接的调试应用"){pick("/skydive")}
                 if(c.codex && matches("澄清需求","/clarify"))ChatActionRow("chat","澄清需求","让 Codex 提问，确认本轮范围"){pick("/clarify")}
                 if(matches("对话状态","/status"))ChatActionRow("info","对话状态","/status"){consumeTrigger();close();c.command("/status")}
                 if(matches("只读计划","/plan"))ChatActionRow("book","只读计划","/plan"){consumeTrigger();close();c.command("/plan")}

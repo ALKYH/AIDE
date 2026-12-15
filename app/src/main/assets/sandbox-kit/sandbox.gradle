@@ -1,4 +1,5 @@
-// Applied only to the throwaway checkout used for a sandbox build.
+// Default: isolated AIDE sandbox. External projects must explicitly name their debug module.
+def attachModule = System.getProperty("aide.skydive.module")
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
@@ -6,12 +7,13 @@ import javax.xml.transform.stream.StreamResult
 
 def kit = new File(System.getProperty("aide.sandbox.kit"))
 def suffix = System.getProperty("aide.sandbox.suffix")
-if (!(suffix ==~ /\.aidesbx[0-9a-f]{12}/)) throw new GradleException("Invalid sandbox id")
+if (!attachModule && !(suffix ==~ /\.aidesbx[0-9a-f]{12}/)) throw new GradleException("Invalid sandbox id")
 gradle.beforeProject { project ->
     project.pluginManager.withPlugin("com.android.application") {
+        if (attachModule && project.path != attachModule) return
         project.androidComponents.finalizeDsl { android ->
             def debug = android.buildTypes.getByName("debug")
-            debug.applicationIdSuffix = (debug.applicationIdSuffix ?: "") + suffix
+            if (!attachModule) debug.applicationIdSuffix = (debug.applicationIdSuffix ?: "") + suffix
             def sources = android.sourceSets.getByName("debug")
             sources.java.srcDir(new File(kit, "java"))
             def factory = DocumentBuilderFactory.newInstance()
@@ -25,7 +27,7 @@ gradle.beforeProject { project ->
             root.setAttributeNS("http://www.w3.org/2000/xmlns/","xmlns:android",ns)
             def toolsNs = "http://schemas.android.com/tools"
             root.setAttributeNS("http://www.w3.org/2000/xmlns/","xmlns:tools",toolsNs)
-            ["uses-permission","uses-permission-sdk-23"].each { tag ->
+            if (!attachModule) ["uses-permission","uses-permission-sdk-23"].each { tag ->
                 def entries = root.getElementsByTagName(tag)
                 while(entries.length>0) root.removeChild(entries.item(0))
                 def marker = doc.createElement(tag)
@@ -55,6 +57,12 @@ gradle.beforeProject { project ->
             service.setAttributeNS(ns,"android:name","dev.aide.sandbox.DebugGuest")
             service.setAttributeNS(ns,"android:exported","true")
             service.setAttributeNS(ns,"android:permission","com.alky.aide.permission.DEBUG_PROJECT")
+            if (attachModule) {
+                def optIn = doc.createElement("meta-data")
+                optIn.setAttributeNS(ns,"android:name","dev.aide.skydive.VERSION")
+                optIn.setAttributeNS(ns,"android:value","1")
+                service.appendChild(optIn)
+            }
             app.appendChild(service)
             def manifest = new File(project.layout.buildDirectory.get().asFile,"aideSandbox/AndroidManifest.xml")
             manifest.parentFile.mkdirs()

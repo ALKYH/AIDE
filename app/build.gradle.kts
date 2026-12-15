@@ -10,8 +10,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 5
-        versionName = "2.0.1"
+        versionCode = 6
+        versionName = "2.1.0"
     }
     buildFeatures { compose = true; aidl = true }
     if (providers.gradleProperty("withCodex").orNull == "true") {

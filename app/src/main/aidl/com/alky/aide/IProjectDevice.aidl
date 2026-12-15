@@ -6,4 +6,8 @@ interface IProjectDevice {
     String install(in ParcelFileDescriptor apk, long bytes, int userId) = 1;
     String logs(int uid) = 2;
     int identity() = 3;
+    String skyWindow(String target, int uid) = 4;
+    String skyObserve(String target, int uid, String window) = 5;
+    void skyAct(String ticket, int op, int x, int y, int endX, int endY, String text) = 6;
+    void skyCancel() = 7;
 }

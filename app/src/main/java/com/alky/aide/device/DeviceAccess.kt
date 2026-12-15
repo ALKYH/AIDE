@@ -31,10 +31,10 @@ internal object DeviceAccess {
     }.getOrDefault("连接已断开")
 
     private fun rootBroker()=runCatching {brokerReady() && Shizuku.getUid()==0}.getOrDefault(false)
-    private suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:(IProjectDevice)->T):T=serviceLock.withLock {
+    internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
         check(brokerReady()){brokerStatus()}
         val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))
-            .processNameSuffix("project_device").daemon(false).version(2)
+            .processNameSuffix("project_device").daemon(false).version(3)
         var connection:ServiceConnection?=null
         try {
             val binder=withContext(Dispatchers.Main.immediate) {

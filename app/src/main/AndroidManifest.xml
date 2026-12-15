@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.VIBRATE"/>
+ <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
  <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
@@ -22,5 +25,6 @@
  <intent-filter android:label="在 AIDE 浏览 GitHub"><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
  <intent-filter android:label="在 AIDE 预览工具链方案"><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="aide" android:host="toolchain" android:path="/import"/></intent-filter>
  </activity>
+ <service android:name=".SkyDeviceService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="mediaProjection"/>
  <service android:name=".CodexService" android:process=":codex" android:exported="false"/>
  </application></manifest>

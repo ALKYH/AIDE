@@ -78,6 +78,12 @@ internal class CodexAgent(
         if (bound) app.unbindService(connection)
     }
 
+    private fun providerUrl():String {
+        // The debug-only companion runs on the developer's own machine via adb reverse.
+        if(endpoint==skyLocalEndpoint && rpc.session.skydive && key.isEmpty() &&
+            app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0)return endpoint
+        return codexBaseUrl(endpoint)
+    }
     private suspend fun connect() {
         CodexRuntime.prepare(app).await()
         bound = app.bindService(Intent(app, CodexService::class.java), connection, Context.BIND_AUTO_CREATE)
@@ -85,7 +91,7 @@ internal class CodexAgent(
         val remote = withTimeout(15000) { binder.await() }
         Messenger(remote).send(Message.obtain(null, 1).apply {
             data = Bundle().apply {
-                putParcelable("socket", socket[1]); putString("key", key); putString("baseUrl", codexBaseUrl(endpoint))
+                putParcelable("socket", socket[1]); putString("key", key); putString("baseUrl", providerUrl())
                 putString("projectKey",rpc.session.projectKey)
             }
         })
@@ -181,6 +187,9 @@ internal class CodexRpc(
         request("initialize", obj("clientInfo" to obj("name" to "aide", "version" to "1"),
             "capabilities" to obj("experimentalApi" to true)))
         send(obj("method" to "initialized"))
+        if(session.skydive)require(!session.persistent && session.previous.isEmpty() &&
+            session.operation==CodexOperation.Chat && SkyTool.Observe.wire in allowed &&
+            allowed.all {name->SkyTool.entries.any {it.wire==name}}){"Skydive 需要独立的临时回合"}
         val tools = agentToolDefinitions(allowed)
         val dynamic = JSONArray()
         for (i in 0 until tools.length()) {
@@ -188,6 +197,7 @@ internal class CodexRpc(
             dynamic.put(obj("type" to "function", "name" to f.getString("name"),
                 "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
         }
+        if(session.skydive)SkyTool.entries.filter {it.wire in allowed}.forEach {dynamic.put(it.definition())}
         if(session.persistent && session.operation==CodexOperation.Chat){
             val questionSchema = obj("type" to "object", "properties" to obj(
                 "question" to obj("type" to "string", "maxLength" to 500),
@@ -264,7 +274,10 @@ internal class CodexRpc(
         val receipt=history.getJSONObject(index)
         val success=receipt.getBoolean("aideToolSucceeded")
         items.put(obj("type" to "inputText","text" to receipt.getString("content")))
-        if(success)for(i in index+1 until history.length()){
+        if(session.skydive){
+            val jpeg=receipt.remove("aideSkyJpeg") as? String
+            if(success && jpeg!=null)items.put(obj("type" to "inputImage","imageUrl" to "data:image/jpeg;base64,$jpeg"))
+        }else if(success)for(i in index+1 until history.length()){
             val m=history.getJSONObject(i)
             if(m.optString("role")!="user")break
             val content=m.optJSONArray("content") ?: break
@@ -317,7 +330,9 @@ internal class CodexRpc(
                 turn.isEmpty() && m.optString("method") == "turn/started") {
                 turn = p.getJSONObject("turn").getString("id")
             }
-            val ours = p.optString("threadId") == thread && p.optString("turnId", turn) == turn
+            val ours = p.optString("threadId") == thread && p.optString("turnId", turn) == turn &&
+                (!session.skydive || !m.has("id") || (p.optString("turnId")==turn &&
+                    p.optString("callId").isNotBlank() && p.optJSONObject("arguments")!=null))
             when {
                 m.has("id") -> {
                     val name = p.optString("tool")

@@ -226,7 +226,12 @@ internal class LayoutRenderer(private val context:Context,private val images:Map
             a["textSize"]?.let {view.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(it,view.textSize.toInt()).coerceIn(1,512).toFloat())}
             color(a["textColor"])?.let(view::setTextColor)
             a["textStyle"]?.let {
-                view.setTypeface(view.typeface,(if("bold" in it)Typeface.BOLD else 0) or (if("italic" in it)Typeface.ITALIC else 0))
+                view.setTypeface(view.typeface,when {
+                    "bold" in it && "italic" in it -> Typeface.BOLD_ITALIC
+                    "bold" in it -> Typeface.BOLD
+                    "italic" in it -> Typeface.ITALIC
+                    else -> Typeface.NORMAL
+                })
             }
             a["gravity"]?.let {view.gravity=gravity(it)}
             a["maxLines"]?.toIntOrNull()?.let {view.maxLines=it.coerceIn(1,500)}

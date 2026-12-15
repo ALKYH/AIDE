@@ -72,6 +72,12 @@ internal object ProjectCommands {
 class ProjectDeviceService : IProjectDevice.Stub() {
     override fun destroy() = kotlin.system.exitProcess(0)
     override fun identity()=android.os.Process.myUid()
+    private val sky=SkyDeviceBridge()
+    override fun skyWindow(target:String,uid:Int)=sky.window(target,uid,Binder.getCallingUid())
+    override fun skyObserve(target:String,uid:Int,window:String)=sky.observe(target,uid,window,Binder.getCallingUid())
+    override fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)=
+        sky.act(ticket,op,x,y,endX,endY,text,Binder.getCallingUid())
+    override fun skyCancel()=sky.cancel()
     override fun install(apk:ParcelFileDescriptor,bytes:Long,userId:Int):String =
         ParcelFileDescriptor.AutoCloseInputStream(apk).use {input->
             val user=ProjectCommands.androidUser(Binder.getCallingUid())

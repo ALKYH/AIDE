@@ -47,6 +47,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     val groups=groupSetting.split(",").filter {it in toolGroups}.toSet()
     val denied=deniedSetting.split(",").filter {it.isNotEmpty()}.toSet()
     var expanded by rememberSaveable {mutableStateOf("")}
+    SkydiveSettings(sandbox,groups.flatMap {toolGroups[it].orEmpty()}.toSet()-denied)
     SettingsSection("工具权限"){
         toolGroups.forEach { (group,tools)->
             top.yukonga.miuix.kmp.basic.BasicComponent(title=group,
@@ -67,7 +68,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
             }}}
         }
     }
-    if(sandbox.ready) SettingsSection("当前沙箱会话"){
+    if(sandbox.ready && !sandbox.skydiveEnabled && sandbox.externalPackage==null) SettingsSection("当前沙箱会话"){
         SettingsSwitch("允许助手观察画面和控件",sandbox.allowInspect){sandbox.allowInspect=it}
         SettingsSwitch("允许助手操作",sandbox.allowInput){sandbox.allowInput=it}
     }

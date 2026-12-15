@@ -23,7 +23,8 @@ internal data class CodexSession(
     val onPlan: (List<String>) -> Unit = {},
     val onUsage: (String) -> Unit = {},
     val effort: String? = null,
-    val projectKey: String? = null
+    val projectKey: String? = null,
+    val skydive: Boolean = false
 )
 
 // Scope saved history to the account, workspace preferences, model and current grants.

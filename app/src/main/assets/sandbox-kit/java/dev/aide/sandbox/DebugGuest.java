@@ -11,13 +11,24 @@ import android.widget.*;
 /** Debug-build-only bridge. All actions are directed to this process's own activity. */
 public final class DebugGuest extends Service implements Application.ActivityLifecycleCallbacks {
     private Activity active;
+    private Activity resumed;
+    private boolean guardedDispatch;
     private boolean floatOnStart;
     private Messenger host;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HandlerThread guardThread = new HandlerThread("aide-sandbox-watchdog");
     private Handler guard;
     private Messenger endpoint;
-    private final Runnable terminate = () -> android.os.Process.killProcess(android.os.Process.myPid());
+    private boolean external;
+    private String ticket;
+    private long capturedAt;
+    private View capturedRoot;
+    private byte[] capturedImage;
+    private String capturedTree;
+    private final Runnable terminate = () -> {
+        if (external) handler.post(this::stopSession);
+        else android.os.Process.killProcess(android.os.Process.myPid());
+    };
     private void renewLease(){guard.removeCallbacks(terminate);guard.postDelayed(terminate,12000);}
     private final Handler ui = new Handler(Looper.getMainLooper(), message -> {
         try {
@@ -26,6 +37,10 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                 stopSession();
                 host = message.replyTo;
                 floatOnStart=true;
+                if (external) {
+                    Activity running = resumed;
+                    if (running != null) onActivityResumed(running);
+                }
                 reply(-1,"启动",false);
                 return true;
             }
@@ -35,6 +50,12 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                 throw new IllegalStateException("页面已禁止调试观察和输入");
             if (message.what!=6 && !root.isShown())throw new IllegalStateException("调试页面当前不可见");
             renewLease();
+            if (message.what == 10 || message.what == 11) {
+                guardedFrame(root, message.arg1, message.what == 11 ? args : null);
+                return true;
+            }
+            if (external && message.what != 6 && !guardedDispatch)
+                throw new IllegalStateException("此目标只允许 Skydive 单步操作");
             if (message.what == 2) {
                 StringBuilder tree = new StringBuilder();
                 describe(root,root,tree,new int[]{0});
@@ -79,7 +100,8 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                 for(int i=0;i<=8;i++){
                     final int step=i;
                     handler.postAtTime(()->{
-                        if(active==null || active.getWindow().getDecorView()!=root)return;
+                        if(host==null || active==null || active.getWindow().getDecorView()!=root ||
+                                !root.isShown() || (active.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0)return;
                         float t=step/8f;
                         int action=step==0?MotionEvent.ACTION_DOWN:step==8?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE;
                         MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,
@@ -94,11 +116,95 @@ public final class DebugGuest extends Service implements Application.ActivityLif
         } catch(Exception e){reply(message.arg1,String.valueOf(e.getMessage()),true);}
         return true;
     });
+    private void clearFrame() {
+        ticket=null;
+        capturedImage=null;
+        capturedTree=null;
+        capturedRoot=null;
+    }
+
+    private void inspectable(View v, int[] count) {
+        if (!v.isShown()) return;
+        if (++count[0]>4096) throw new IllegalStateException("页面过于复杂");
+        if (v instanceof TextView) {
+            TextView field=(TextView)v;
+            int type=field.getInputType();
+            int variation=type & android.text.InputType.TYPE_MASK_VARIATION;
+            int kind=type & android.text.InputType.TYPE_MASK_CLASS;
+            if (field.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod ||
+                    (kind==1 && (variation==128 || variation==144 || variation==224)) ||
+                    (kind==2 && variation==16))
+                throw new IllegalStateException("包含密码控件，已停止");
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++) inspectable(group.getChildAt(i),count);
+        }
+    }
+
+    private String treeOf(View root) {
+        if (active==null || active.getWindow().getDecorView()!=root || !root.isShown() ||
+            root.getWindowVisibility()!=View.VISIBLE || root.getWidth()<1 || root.getHeight()<1 ||
+            (active.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0)
+            throw new IllegalStateException("页面不可见或禁止观察");
+        inspectable(root,new int[]{0});
+        StringBuilder tree=new StringBuilder();
+        describe(root,root,tree,new int[]{0});
+        return tree.toString();
+    }
+
+    // Compare a fresh PixelCopy in the target process, immediately before dispatching one action.
+    private void guardedFrame(View root, int id, Bundle args) throws Exception {
+        boolean act=args!=null;
+        String prior=ticket;
+        ticket=null;
+        if (act && (prior==null || !prior.equals(args.getString("frame")) || root!=capturedRoot ||
+                SystemClock.elapsedRealtime()-capturedAt>60000))
+            throw new IllegalStateException("画面编号失效，请重新观察");
+        String before=treeOf(root);
+        Messenger owner=host;
+        Bitmap image=Bitmap.createBitmap(480,800,Bitmap.Config.ARGB_8888);
+        PixelCopy.request(active.getWindow(),image,result->{
+            try {
+                if (host!=owner) return;
+                if (result!=PixelCopy.SUCCESS) throw new IllegalStateException("读取应用画面失败 "+result);
+                String tree=treeOf(root);
+                if(!before.equals(tree))throw new IllegalStateException("页面更新中，请重新观察");
+                java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+                if(!image.compress(Bitmap.CompressFormat.JPEG,65,out) || out.size()>230000)
+                    throw new IllegalStateException("画面超出传输上限");
+                byte[] jpeg=out.toByteArray();
+                if(act){
+                    if(root!=capturedRoot || !tree.equals(capturedTree) || !java.util.Arrays.equals(capturedImage,jpeg))
+                        throw new IllegalStateException("画面已变化，未操作，请重新观察");
+                    clearFrame();
+                    int op=args.getInt("op");
+                    if(op!=3 && op!=4 && op!=8 && op!=9)throw new IllegalArgumentException("未知操作");
+                    Message action=Message.obtain(null,op,id,0);
+                    action.setData(args);
+                    guardedDispatch=true;
+                    try {ui.dispatchMessage(action);} finally {guardedDispatch=false;action.recycle();}
+                } else {
+                    ticket=java.util.UUID.randomUUID().toString();
+                    capturedRoot=root;
+                    capturedAt=SystemClock.elapsedRealtime();
+                    capturedImage=jpeg;
+                    capturedTree=tree;
+                    reply(id,new org.json.JSONObject().put("frame",ticket).put("controls",tree)
+                        .put("jpeg",android.util.Base64.encodeToString(jpeg,android.util.Base64.NO_WRAP)).toString(),false);
+                }
+            }catch(Exception e){clearFrame();reply(id,String.valueOf(e.getMessage()),true);}
+            finally{image.recycle();}
+        },handler);
+    }
+
     private void describe(View root,View view,StringBuilder out,int[] count){
         if(count[0]++>=256 || out.length()>=10000 || !view.isShown())return;
         String label=view instanceof TextView ? ((TextView)view).getText().toString() : "";
         if(label.isEmpty() && view.getContentDescription()!=null)label=view.getContentDescription().toString();
         if(view instanceof EditText)label="输入框";
+        android.graphics.Rect visible=new android.graphics.Rect();
+        if(!view.getGlobalVisibleRect(visible))return;
         if(view.isClickable() || !label.isEmpty()){
             int[] xy=new int[2], origin=new int[2];view.getLocationOnScreen(xy);root.getLocationOnScreen(origin);
             int x=xy[0]-origin[0],y=xy[1]-origin[1];
@@ -119,10 +225,17 @@ public final class DebugGuest extends Service implements Application.ActivityLif
     }
     private void stopSession(){
         host=null;
-        if(active!=null){active.finishAndRemoveTask();active=null;}
+        clearFrame();
+        if(active!=null && !external)active.finishAndRemoveTask();
+        active=null;
     }
     public void onCreate(){
         super.onCreate();
+        try {
+            android.content.pm.ServiceInfo info=getPackageManager().getServiceInfo(
+                new ComponentName(this,DebugGuest.class),PackageManager.GET_META_DATA);
+            external=info.metaData!=null && info.metaData.getInt("dev.aide.skydive.VERSION")==1;
+        } catch(PackageManager.NameNotFoundException e){throw new IllegalStateException(e);}
         getApplication().registerActivityLifecycleCallbacks(this);
         guardThread.start();
         guard=new Handler(guardThread.getLooper());
@@ -137,23 +250,30 @@ public final class DebugGuest extends Service implements Application.ActivityLif
             ui.sendMessage(Message.obtain(message));return true;
         }));
     }
-    public IBinder onBind(Intent intent){return endpoint.getBinder();}
+    public IBinder onBind(Intent intent){
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)==0) return null;
+        return endpoint.getBinder();
+    }
     public boolean onUnbind(Intent intent){stopSession();return false;}
     public void onDestroy(){stopSession();guardThread.quitSafely();getApplication().unregisterActivityLifecycleCallbacks(this);super.onDestroy();}
     public void onActivityResumed(Activity a){
+        resumed=a;
         if(host!=null){
             active=a;
             handler.postDelayed(()->{
                 if(active!=a)return;
                 if(floatOnStart && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)){
                     floatOnStart=false;
-                    try{a.enterPictureInPictureMode(new PictureInPictureParams.Builder().build());}catch(IllegalStateException ignored){}
+                    try{a.enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(3,5)).build());}catch(IllegalStateException ignored){}
                 }
                 reply(0,"已连接",false);
             },450);
         }
     }
-    public void onActivityDestroyed(Activity a){if(active==a)active=null;}
+    public void onActivityDestroyed(Activity a){
+        if(active==a){active=null;clearFrame();}
+        if(resumed==a)resumed=null;
+    }
     public void onActivityPaused(Activity a){}
     public void onActivityCreated(Activity a,Bundle b){}
     public void onActivityStarted(Activity a){}

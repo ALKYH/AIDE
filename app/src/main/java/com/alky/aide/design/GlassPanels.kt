@@ -97,18 +97,19 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
 }
 
 @Composable internal fun WorkspaceDialog(onDismissRequest:()->Unit,title:String,
-    text:@Composable ()->Unit,confirmButton:@Composable ()->Unit,dismissButton:(@Composable ()->Unit)?=null){
+    text:@Composable ()->Unit,confirmButton:@Composable ()->Unit,dismissButton:(@Composable ()->Unit)?=null,avoidPip:Boolean=false){
     val lifecycle=LocalDialogVisibility.current
     val visible=lifecycle?.visible ?: true
     val windowSize=LocalWindowInfo.current.containerDpSize
     val shortLandscape=windowSize.height<480.dp && windowSize.width>=600.dp
     val actions:@Composable ()->Unit={
-        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp,androidx.compose.ui.Alignment.End)){
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp,if(avoidPip) androidx.compose.ui.Alignment.Start else androidx.compose.ui.Alignment.End)){
             CompositionLocalProvider(LocalButtonEmphasis provides WorkbenchEmphasis.Secondary){dismissButton?.invoke()}
             CompositionLocalProvider(LocalButtonEmphasis provides WorkbenchEmphasis.Primary){confirmButton()}
         }
     }
     MiuixPanelStyle {WindowDialog(show=visible,title=if(shortLandscape)null else title,
+        largeScreen=if(avoidPip)true else null,
         onDismissRequest={if(visible)onDismissRequest()},onDismissFinished=lifecycle?.finished,
         insideMargin=if(shortLandscape)DpSize(16.dp,8.dp) else DialogDefaults.insideMargin,
         outsideMargin=if(shortLandscape)DpSize(12.dp,4.dp) else DialogDefaults.outsideMargin,

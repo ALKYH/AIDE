@@ -1,0 +1,122 @@
+package com.alky.aide
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.StringWriter
+
+class SkydiveTest {
+    private class Device:SkydivePort {
+        override val target="demo"
+        var active=true
+        var readOnly=false
+        var broken=false
+        var applied=0
+        var seq=0
+        override fun authorized(tool:SkyTool)=active && (!readOnly || tool==SkyTool.Observe)
+        override suspend fun observe():SkyFrame {
+            check(!broken)
+            return SkyFrame("id"+(++seq),"/9j/"+"A".repeat(32),"Count "+applied)
+        }
+        override suspend fun apply(action:SkyAction){applied++}
+    }
+    private val device=Device()
+    private var now=0L
+    private val turn=SkydiveTurn(device){now}
+    private fun tap(id:String="id1")=JSONObject().put("frame",id).put("x",479).put("y",799)
+    private suspend fun read()=turn.execute("observe","skydive_observe",JSONObject()){fail();false}
+
+    @Test fun explicitCommandOnly(){
+        assertNull(skyRequest("/skydiver"))
+        assertNull(skyRequest("test /skydive"))
+        assertEquals("执行",skyRequest("/skydive\n执行"))
+        assertTrue(skyRequest("/skydive")!!.contains("不执行"))
+        assertEquals(0,agentToolDefinitions(turn.tools).length())
+    }
+
+    @Test fun readOnlyGrantCannotEscalate()=runBlocking {
+        device.readOnly=true
+        val t=SkydiveTurn(device){now}
+        device.readOnly=false
+        assertEquals(setOf("skydive_observe"),t.tools)
+        t.execute("o","skydive_observe",JSONObject()){false}
+        assertTrue(runCatching {t.execute("a","skydive_tap",tap()){true}}.isFailure)
+        assertEquals(0,device.applied)
+    }
+
+    @Test fun argumentsAreStrict(){
+        listOf(tap().put("x",-1),tap().put("y",800),tap().put("x","42"),tap().put("x",4.5),
+            tap().put("x",Long.MAX_VALUE),tap().put("package","elsewhere"),JSONObject()
+        ).forEach {assertTrue(runCatching {SkyTool.Tap.parse(it)}.isFailure)}
+        val text=JSONObject().put("frame","x").put("text","a".repeat(513))
+        assertTrue(runCatching {SkyTool.Type.parse(text)}.isFailure)
+        assertTrue(runCatching {SkyTool.Swipe.parse(tap().put("endX",479).put("endY",799))}.isFailure)
+        assertEquals(480-1,SkyTool.Tap.parse(tap()).coordinates["x"])
+    }
+
+    @Test fun approvalIsForOneFrameAndOneCall()=runBlocking {
+        val before=read()
+        val after=turn.execute("a","skydive_tap",tap()){true}
+        assertNotEquals(before.frame.id,after.frame.id)
+        assertEquals(true,after.changed)
+        assertTrue(runCatching {turn.execute("a","skydive_tap",tap("id2")){true}}.isFailure)
+        assertTrue(runCatching {turn.execute("b","skydive_tap",tap()){true}}.isFailure)
+        assertEquals(1,device.applied)
+    }
+
+    @Test fun refusalStopsThisTurn()=runBlocking {
+        read()
+        assertTrue(runCatching {turn.execute("a","skydive_tap",tap()){false}}.isFailure)
+        assertTrue(runCatching {turn.checkLive()}.isFailure)
+        assertEquals(0,device.applied)
+    }
+
+    @Test fun rechecksTimeStopAndRevocationAfterApproval()=runBlocking {
+        for(change in listOf<()->Unit>({now+=60001},{device.active=false},{turn.stop()})){
+            device.active=true
+            val frame=turn.execute("o"+device.seq,"skydive_observe",JSONObject()){false}.frame
+            assertTrue(runCatching {turn.execute("a"+device.seq,"skydive_tap",tap(frame.id)){change();true}}.isFailure)
+        }
+        assertEquals(0,device.applied)
+    }
+
+    @Test fun unknownPostActionStateIsNotSuccess()=runBlocking {
+        read()
+        val fail=runCatching {turn.execute("a","skydive_tap",tap()){device.broken=true;true}}
+        assertTrue(fail.exceptionOrNull()?.message.orEmpty().contains("勿重复"))
+        assertTrue(runCatching {turn.checkLive()}.isFailure)
+        assertEquals(1,device.applied)
+    }
+
+    @Test fun codexEphemeralTurnChecksIdentityAndConsumesItsImage()=runBlocking {
+        val replies=listOf(
+            """{"id":1,"result":{}}""",
+            """{"id":2,"result":{"thread":{"id":"t"}}}""",
+            """{"id":3,"result":{"turn":{"id":"u"}}}""",
+            """{"id":11,"method":"item/tool/call","params":{"threadId":"t","tool":"skydive_observe","callId":"bad","arguments":{}}}""",
+            """{"id":12,"method":"item/tool/call","params":{"threadId":"t","turnId":"wrong","tool":"skydive_observe","callId":"bad","arguments":{}}}""",
+            """{"id":13,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","tool":"read_file","callId":"bad","arguments":{}}}""",
+            """{"id":14,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","tool":"skydive_observe","callId":"c","arguments":{}}}""",
+            """{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}"""
+        )
+        val out=StringWriter()
+        val rpc=CodexRpc(replies.joinToString("\n").reader().buffered(),out.buffered(),"/work","model")
+        rpc.session=CodexSession(skydive=true)
+        val history=JSONArray().put(msg("system",skyInstructions)).put(msg("user","观察"))
+        val call=rpc.step(history,turn.tools){}
+        assertEquals("c",call.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        val receipt=read().toolResult("c")
+        rpc.step(history.put(call).put(receipt),turn.tools){}
+        val sent=out.toString().lines().filter {it.isNotBlank()}.map(::JSONObject)
+        val params=sent.first {it.optString("method")=="thread/start"}.getJSONObject("params")
+        assertTrue(params.getBoolean("ephemeral"))
+        assertEquals(5,params.getJSONArray("dynamicTools").length())
+        assertEquals(3,sent.count {it.has("error")})
+        val parts=sent.last().getJSONObject("result").getJSONArray("contentItems")
+        assertEquals("inputText",parts.getJSONObject(0).getString("type"))
+        assertTrue(parts.getJSONObject(1).getString("imageUrl").startsWith("data:image/jpeg;base64,"))
+        assertFalse(receipt.has("aideSkyJpeg"))
+    }
+}

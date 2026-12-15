@@ -152,9 +152,14 @@ class Agent(val endpoint:String,val model:String,val token:String,
             opened(conn)
             conn.requestMethod="POST"; conn.doOutput=true
             conn.setRequestProperty("Content-Type","application/json")
-            val enabled=agentToolDefinitions(allowed)
-            val payload=JSONObject().put("model",model).put("messages",history)
-            if(enabled.length()>0) payload.put("tools",enabled)
+            val payload=if(allowed.any {name->SkyTool.entries.any {it.wire==name}}){
+                skyChatRequest(model,history,allowed)
+            } else {
+                val enabled=agentToolDefinitions(allowed)
+                JSONObject().put("model",model).put("messages",history).also {
+                    if(enabled.length()>0)it.put("tools",enabled)
+                }
+            }
             if(onText!=null){
                 payload.put("stream",true)
                 conn.setRequestProperty("Accept","text/event-stream, application/json")
