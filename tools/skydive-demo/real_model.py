@@ -1,4 +1,4 @@
-"""Small local multimodal Responses adapter for a supervised series of taps.
+"""Small local multimodal Responses adapter for a sequence of taps on a test device.
 Start with python real_model.py PATH_TO_QWEN3_5_0_8B. No network model downloads.
 The model selects a label from the live screen for each comma-separated instruction.
 """
@@ -51,6 +51,20 @@ def plan(req, vision):
     if "skydive_observe" not in names or any(not n.startswith("skydive_") for n in names):
         raise ValueError("unexpected tools")
     results = [it["output"] for it in req["input"] if it.get("type") == "function_call_output"]
+    user = next(it["content"] for it in reversed(req["input"]) if it.get("role") == "user")
+    texts = [user] if isinstance(user, str) else [p["text"] for p in user if p.get("type") == "input_text"]
+    text = texts[-1]
+    # The device session now supplies the first frame as part of the user message.
+    # Older clients and the synthetic API check still begin with a tool call.
+    if isinstance(user, list) and len(texts) >= 2 and any(p.get("type") == "input_image" for p in user):
+        try:
+            initial = json.loads(texts[-1])
+        except ValueError:
+            initial = None
+        if isinstance(initial, dict) and {"frame", "controls", "changed"} <= initial.keys():
+            text = texts[-2]
+            image_part = next(p for p in user if p.get("type") == "input_image")
+            results.insert(0, [dict(type="input_text", text=texts[-1]), image_part])
     if not results:
         return call("observe")
     parts = results[-1]
@@ -61,8 +75,6 @@ def plan(req, vision):
     assert image.size == (480, 800)
     image = image.convert("RGB")
     print("frame", len(results), image.size, "changed", data["changed"], flush=True)
-    user = next(it["content"] for it in reversed(req["input"]) if it.get("role") == "user")
-    text = user if isinstance(user, str) else next(c["text"] for c in reversed(user) if c.get("type") == "input_text")
     steps = [s.strip() for s in re.split("[,，;；]", text.strip()) if s.strip()]
     if not 1 <= len(steps) <= 8:
         return message("请给出一至八个用逗号分隔的点击指令。")

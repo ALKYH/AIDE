@@ -569,7 +569,7 @@ class Studio:ComponentActivity(){
         var deviceTask by remember {mutableStateOf<String?>(null)}
         LaunchedEffect(Unit){SkyDeviceService.outcomes.collect {status=it}}
         DeviceSkyLauncher(deviceTask,settings,deviceMode,engine,chosenModel,endpoint,
-            {modelSession.key(this@Studio,endpoint)}, {currentGrants()}, {deviceTask=null},
+            {modelSession.key(this@Studio,endpoint)}, {deviceTask=null},
             {input="";status="手机操作已启动，可在悬浮窗中停止"},
             {draft,page->
                 input=("/device "+draft).trimEnd()

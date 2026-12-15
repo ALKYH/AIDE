@@ -19,6 +19,33 @@ class SkyApiTest {
                 .put("function",JSONObject().put("name",name).put("arguments",args))))
     private fun image(id:String,c:String)=SkyReceipt("",SkyFrame(id,"/9j/"+c.repeat(48),"untrusted"),true).toolResult(id)
     private val history=JSONArray().put(msg("user","Tap one")).put(request("first")).put(image("first","A"))
+    @Test fun firstChatRequestCarriesTaskTicketAndImageWithoutObserveRoundTrip(){
+        val frame=SkyFrame("ticket","/9j/"+"A".repeat(48),"button [1,2,3,4] 7")
+        val initial=skyInitialRequest("点击 7",frame)
+        val history=JSONArray().put(msg("system","device")).put(initial)
+        val items=skyChatRequest("m",history,tools).getJSONArray("messages")
+        assertEquals(2,items.length())
+        val parts=items.getJSONObject(1).getJSONArray("content")
+        assertEquals("点击 7",parts.getJSONObject(0).getString("text"))
+        val data=JSONObject(parts.getJSONObject(1).getString("text"))
+        assertEquals(frame.id,data.getString("frame"))
+        assertEquals(frame.controls,data.getString("controls"))
+        assertEquals("data:image/jpeg;base64,"+frame.jpeg,parts.getJSONObject(2).getJSONObject("image_url").getString("url"))
+        history.put(request("click",tap,"""{"frame":"ticket","x":2,"y":3}""")).put(image("click","B"))
+        assertThrows(IllegalArgumentException::class.java){skyChatRequest("m",history,tools)}
+        history.put(1,msg("user","点击 7"))
+        val next=skyChatRequest("m",history,tools).toString()
+        assertFalse(next.contains("A".repeat(48)))
+        assertTrue(next.contains("B".repeat(48)))
+        assertTrue(next.contains("点击 7"))
+    }
+    @Test fun rejectsRemoteInitialFrame(){
+        val initial=skyInitialRequest("任务",SkyFrame("id","/9j/xyz",""))
+        initial.getJSONArray("content").getJSONObject(2).getJSONObject("image_url").put("url","https://example.invalid")
+        assertThrows(IllegalArgumentException::class.java){
+            skyChatRequest("m",JSONArray().put(msg("system","device")).put(initial),tools)
+        }
+    }
     @Test fun sameToolsNoProjectOrPrivateFields(){
         val envelope=skyChatRequest("vision",history,tools)
         val names=envelope.getJSONArray("tools")

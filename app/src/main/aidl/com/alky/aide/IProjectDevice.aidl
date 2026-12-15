@@ -11,4 +11,5 @@ interface IProjectDevice {
     void skyAct(String ticket, int op, int x, int y, int endX, int endY, String text) = 6;
     void skyCancel() = 7;
     String skyForeground() = 8;
+    void skyInterrupt() = 9;
 }

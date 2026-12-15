@@ -57,6 +57,13 @@ class SkyDeviceRulesTest {
             modern.replace("0,90","0,1000"),"mBounds=Rect(0, 0 - 1080, 2400)"))
             assertThrows(IllegalStateException::class.java){read(bad)}
     }
+    @Test fun restrictsConsequentialTapTargetsButNotOrdinaryNavigation(){
+        val tree="button [10,10,90,100] 7\nbutton [90,10,180,100] 发送\nTextView [90,110,160,150] Delete account"
+        assertFalse(SkyDeviceRules.restrictedTap(tree,55,52))
+        assertTrue(SkyDeviceRules.restrictedTap(tree,90,52))
+        assertTrue(SkyDeviceRules.restrictedTap(tree,101,121))
+        assertFalse(SkyDeviceRules.restrictedTap(tree,180,52))
+    }
     @Test fun showOnlyUnambiguousButtonNames(){
         val controls="button [20,350,98,475] 7\nbutton [145,351,217,475] 8\n"
         assertEquals("7",SkyDeviceRules.buttonAt(controls,59,432))

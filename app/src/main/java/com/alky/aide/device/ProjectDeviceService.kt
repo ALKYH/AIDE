@@ -78,6 +78,7 @@ class ProjectDeviceService : IProjectDevice.Stub() {
     override fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)=
         sky.act(ticket,op,x,y,endX,endY,text,Binder.getCallingUid())
     override fun skyCancel()=sky.cancel()
+    override fun skyInterrupt()=sky.interrupt()
     override fun skyForeground()=sky.foreground(Binder.getCallingUid())
     override fun install(apk:ParcelFileDescriptor,bytes:Long,userId:Int):String =
         ParcelFileDescriptor.AutoCloseInputStream(apk).use {input->

@@ -99,6 +99,15 @@ internal object SkyDeviceRules {
         return (top*800/height-6).coerceAtLeast(0)
     }
 
+    private val restricted=Regex("""删除|卸载|格式化|清空|付款|支付|转账|下单|购买|发布|发送|提交|授权|允许|登录|注销|\b(delete|uninstall|erase|pay|purchase|transfer|order now|send|submit|publish|allow|grant|sign in)\b""",RegexOption.IGNORE_CASE)
+    fun restrictedTap(controls:String,x:Int,y:Int):Boolean {
+        val row=Regex("""\w+ \[(\d+),(\d+),(\d+),(\d+)] (.+)""")
+        return controls.lineSequence().any {line->
+            val m=row.matchEntire(line)?.groupValues ?: return@any false
+            x in m[1].toInt() until m[3].toInt() && y in m[2].toInt() until m[4].toInt() &&
+                restricted.containsMatchIn(m[5])
+        }
+    }
     fun buttonAt(controls:String,x:Int,y:Int):String? {
         val pattern=Regex("""button \[(\d+),(\d+),(\d+),(\d+)] (.+)""")
         return controls.lineSequence().mapNotNull {line->
@@ -135,7 +144,9 @@ internal class SkyDeviceBridge {
         val controls:String,val editor:Boolean,val appTop:Int,val keyboardTop:Int,val digest:ByteArray,val id:String=UUID.randomUUID().toString(),val at:Long=SystemClock.elapsedRealtime())
     private val ticket=AtomicReference<Snapshot?>()
     @Volatile private var cancelled=false
-    fun cancel(){cancelled=true;ticket.set(null)}
+    private val executing=AtomicReference<Snapshot?>()
+    fun interrupt(){ticket.set(null);executing.set(null)}
+    fun cancel(){cancelled=true;interrupt()}
 
     private fun run(args:List<String>,timeout:Long=4):String {
         check(!cancelled){"会话已结束"}
@@ -209,15 +220,22 @@ internal class SkyDeviceBridge {
         return JSONObject().put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.appTop).put("keyboardTop",f.keyboardTop).toString()
     }
     fun act(id:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String,caller:Int){
-        val f=ticket.getAndSet(null)
+        val f=ticket.get()
         check(f!=null && f.caller==caller && f.id==id && !cancelled){"操作凭据已失效"}
         if(op==1 || op==2)require(y>=f.appTop && (op!=2 || endY>=f.appTop)){"操作超出应用边界"}
         val args=SkyDeviceRules.input(op,x,y,endX,endY,text,f.w,f.h,f.keyboardTop)
-        val live=inspect(f.pkg,f.uid,f.window,caller)
-        check(f.w==live.w && f.h==live.h && f.appTop==live.appTop && f.keyboardTop==live.keyboardTop && f.digest.contentEquals(live.digest) && f.editor==live.editor &&
-            SystemClock.elapsedRealtime()-f.at in 0..60000){"画面已变化，请重新观察"}
-        if(op==3)check(live.editor){"请先聚焦普通文本输入框"}
-        check(!cancelled && window(f.pkg,f.uid,caller)==f.window){"前台应用已变化"}
+        check(executing.compareAndSet(null,f)){"已有动作正在执行"}
+        try {
+            check(ticket.compareAndSet(f,null)){"动作已中断"}
+            val live=inspect(f.pkg,f.uid,f.window,caller)
+            check(f.w==live.w && f.h==live.h && f.appTop==live.appTop && f.keyboardTop==live.keyboardTop &&
+                f.digest.contentEquals(live.digest) && f.editor==live.editor &&
+                SystemClock.elapsedRealtime()-f.at in 0..60000){"画面已变化，请重新观察"}
+            if(op==3)check(live.editor){"请先聚焦普通文本输入框"}
+            if(op==1)check(!SkyDeviceRules.restrictedTap(live.controls,x,y)){"请手动处理敏感操作"}
+            check(window(f.pkg,f.uid,caller)==f.window){"前台应用已变化"}
+            check(!cancelled && executing.compareAndSet(f,null)){"动作已中断"}
+        } finally {executing.compareAndSet(f,null)}
         check(run(args).isBlank()){"系统未确认设备操作"}
     }
 }

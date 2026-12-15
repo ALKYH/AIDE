@@ -90,6 +90,31 @@ class SkydiveTest {
         assertEquals(1,device.applied)
     }
 
+    @Test fun codexCanActOnFirstFrameWithoutAnObserveRequest()=runBlocking {
+        val replies=listOf(
+            """{"id":1,"result":{}}""",
+            """{"id":2,"result":{"thread":{"id":"t"}}}""",
+            """{"id":3,"result":{"turn":{"id":"u"}}}""",
+            """{"id":4,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","tool":"skydive_tap","callId":"tap1","arguments":{"frame":"id1","x":59,"y":432}}}""",
+            """{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}"""
+        )
+        val out=StringWriter()
+        val rpc=CodexRpc(replies.joinToString("\n").reader().buffered(),out.buffered(),"/work","model")
+        rpc.session=CodexSession(skydive=true)
+        val first=read().frame
+        val history=JSONArray().put(msg("system","device")).put(skyInitialRequest("按 7",first))
+        val result=rpc.step(history,turn.tools){}
+        val call=requireNotNull(skyCall(result,turn.tools))
+        val receipt=turn.execute(call.id,call.name,call.args){true}
+        rpc.step(history.put(1,msg("user","按 7")).put(result).put(receipt.toolResult(call.id)),turn.tools){}
+        assertEquals(1,device.applied)
+        val sent=out.toString().lines().filter {it.isNotBlank()}.map(::JSONObject)
+        val input=sent.first {it.optString("method")=="turn/start"}.getJSONObject("params").getJSONArray("input")
+        assertEquals("按 7",input.getJSONObject(0).getString("text"))
+        assertEquals("id1",JSONObject(input.getJSONObject(1).getString("text")).getString("frame"))
+        assertEquals("image",input.getJSONObject(2).getString("type"))
+        assertTrue(input.getJSONObject(2).getString("url").endsWith(first.jpeg))
+    }
     @Test fun codexEphemeralTurnChecksIdentityAndConsumesItsImage()=runBlocking {
         val replies=listOf(
             """{"id":1,"result":{}}""",

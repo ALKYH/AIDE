@@ -48,6 +48,18 @@ internal fun skyCall(answer:JSONObject,tools:Set<String>):SkyCall? {
     return SkyCall(id,name,args)
 }
 
+// Both engines accept a multimodal user message at turn/start. The frame is generated
+// locally and carries the same one-use ticket as a subsequent observe result.
+internal fun skyInitialRequest(task:String,frame:SkyFrame):JSONObject {
+    val info=JSONObject().put("frame",frame.id).put("width",480).put("height",800)
+        .put("controls",frame.controls).put("changed",JSONObject.NULL)
+    val parts=JSONArray().put(JSONObject().put("type","text").put("text",task))
+        .put(JSONObject().put("type","text").put("text",info.toString()))
+        .put(JSONObject().put("type","image_url").put("image_url",
+            JSONObject().put("url","data:image/jpeg;base64,"+frame.jpeg)))
+    return JSONObject().put("role","user").put("content",parts)
+}
+
 // Chat Completions only accepts text in tool messages. Send the latest JPEG in a
 // separate user content part, and never serialize private fields or previous images.
 internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>):JSONObject {
@@ -68,7 +80,19 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>):
         val role=m.getString("role")
         if(pending!=null)require(role=="tool")
         when(role){
-            "system","user"->messages.put(msg(role,m.getString("content")))
+            "system"->messages.put(msg(role,m.getString("content")))
+            "user"->{
+                val parts=m.optJSONArray("content")
+                if(parts==null)messages.put(msg(role,m.getString("content")))
+                else {
+                    require(i==1 && history.length()==2 && history.getJSONObject(0).getString("role")=="system")
+                    require(parts.length()==3 && parts.getJSONObject(0).getString("type")=="text" &&
+                        parts.getJSONObject(1).getString("type")=="text" && parts.getJSONObject(2).getString("type")=="image_url")
+                    val url=parts.getJSONObject(2).getJSONObject("image_url").getString("url")
+                    require(url.startsWith("data:image/jpeg;base64,/9j/") && url.length<=310023)
+                    messages.put(JSONObject().put("role",role).put("content",parts))
+                }
+            }
             "assistant"->{
                 val call=requireNotNull(skyCall(m,allowed))
                 require(seen.add(call.id))
