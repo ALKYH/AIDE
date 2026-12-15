@@ -10,4 +10,5 @@ interface IProjectDevice {
     String skyObserve(String target, int uid, String window) = 5;
     void skyAct(String ticket, int op, int x, int y, int endX, int endY, String text) = 6;
     void skyCancel() = 7;
+    String skyForeground() = 8;
 }

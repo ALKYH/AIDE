@@ -184,7 +184,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
         }
         else -> {
             ChatActionGroup(grouped,null){
-                if(matches("手机操作","/device"))ChatActionRow("device","操作手机应用","选择应用、测试 API 并逐步操作",opensPage=true){
+                if(matches("手机操作","/device"))ChatActionRow("device","操作手机应用","跟随前台应用，或指定单个应用",opensPage=true){
                     close()
                     c.command("/device")
                 }
@@ -243,7 +243,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
             prompt.choices.forEach { choice ->
                 ChatActionRow(if(response==choice)"check" else "chat",choice){response=choice}
             }
-            AideInput(response,{response=it.take(2000)},label="你的回答",maxLines=3)
+            SpeechInput(response,{response=it},Modifier.fillMaxWidth(),label="你的回答",limit=2000,active=open,owner=prompt)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                 WorkbenchButton({prompt.answer.complete(null)}) {Text("跳过")}
                 WorkbenchButton({prompt.answer.complete(response.trim())},enabled=response.isNotBlank(),

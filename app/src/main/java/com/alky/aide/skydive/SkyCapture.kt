@@ -29,7 +29,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
     private val thread=HandlerThread("sky-capture").also {it.start()}
     private val reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3)
     private var display:VirtualDisplay?=null
-    private class Frame(val mask:Rect,val keyboardTop:Int,val result:CompletableDeferred<String> = CompletableDeferred())
+    private class Frame(val mask:Rect,val appTop:Int,val keyboardTop:Int,val result:CompletableDeferred<String> = CompletableDeferred())
     private val pending=AtomicReference<Frame?>()
     private val callback=object:MediaProjection.Callback(){
         override fun onStop()=stop()
@@ -54,7 +54,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
                         val paint=Paint(Paint.FILTER_BITMAP_FLAG)
                         canvas.drawBitmap(bitmap,Rect(0,0,width,height),Rect(0,0,480,800),paint)
                         paint.color=Color.BLACK
-                        canvas.drawRect(0f,0f,480f,41f,paint)
+                        canvas.drawRect(0f,0f,480f,maxOf(41,request.appTop).toFloat(),paint)
                         canvas.drawRect(0f,minOf(753,request.keyboardTop).toFloat(),480f,800f,paint)
                         val r=request.mask
                         canvas.drawRect(r.left*480f/w-6,r.top*800f/h-6,r.right*480f/w+6,r.bottom*800f/h+6,paint)
@@ -69,8 +69,8 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
             context.resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,null,null))
     }
-    suspend fun jpeg(overlay:SkyOverlay,keyboardTop:Int):String {
-        val request=Frame(overlay.mask(),keyboardTop)
+    suspend fun jpeg(overlay:SkyOverlay,appTop:Int,keyboardTop:Int):String {
+        val request=Frame(overlay.mask(),appTop,keyboardTop)
         check(pending.compareAndSet(null,request))
         try {
             // Invalidate the masked status area so static screens also produce a new buffer.

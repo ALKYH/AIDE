@@ -63,7 +63,8 @@ val studioSkills=listOf(
             if(skill!=null)ChatChip(skill.icon,skill.name,"移除"+skill.name){edit("")}
             if(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review")
                 Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            BasicTextField(input,edit,Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=10.dp).semantics {contentDescription="消息"},
+            val draft=rememberSpeechDraft(input,edit)
+            BasicTextField(draft.field,draft.change,Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=10.dp).semantics {contentDescription="消息"},
                 maxLines=5,textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
                 cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox={inner->Box{if(input.isEmpty())Text(if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
@@ -89,6 +90,7 @@ val studioSkills=listOf(
                         })
                     }
                 }
+                SpeechButton(draft,LocalTimeline.current?.data?.thread)
                 ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
             }
         }

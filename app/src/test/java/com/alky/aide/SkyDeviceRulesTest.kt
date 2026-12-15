@@ -34,10 +34,28 @@ class SkyDeviceRulesTest {
             assertThrows(IllegalStateException::class.java){SkyDeviceRules.focus(bad,pkg,uid)}
     }
     @Test fun onlyVisibleFullscreenBoundToExactOwner(){
-        assertEquals(1080 to 2400,SkyDeviceRules.bounds(details,"abcd",pkg,uid))
+        assertEquals(SkyDeviceRules.Geometry(1080,2400,0,800),SkyDeviceRules.geometry(details,"abcd",pkg,uid))
         for(replace in listOf("10153" to "101530","fl=" to "fl=SECURE ","fullscreen" to "freeform",
             "mHasSurface=true" to "mHasSurface=false","mDisplayId=0" to "mDisplayId=1","[0,0]" to "[0,40]"))
-            assertThrows(IllegalStateException::class.java){SkyDeviceRules.bounds(details.replace(replace.first,replace.second),"abcd",pkg,uid)}
+            assertThrows(IllegalStateException::class.java){SkyDeviceRules.geometry(details.replace(replace.first,replace.second),"abcd",pkg,uid)}
+    }
+    @Test fun followsOnlyTheFocusedAppForThisUser(){
+        assertEquals(pkg,SkyDeviceRules.foreground(focus,10154))
+        assertThrows(IllegalStateException::class.java){SkyDeviceRules.foreground(focus.replaceFirst("u0","u1"),10154)}
+        assertThrows(IllegalStateException::class.java){SkyDeviceRules.foreground(focus+focus,10154)}
+    }
+    @Test fun modernAndInsetWindowFramesKeepDisplayCoordinates(){
+        val frame="mFrame=[0,0][1080,2400]"
+        val modern="Frames: parent=[0,0][1200,2670] display=[0,0][1200,2670] frame=[0,90][1200,2610] last=[0,0][1,1]"
+        fun read(replacement:String)=SkyDeviceRules.geometry(details.replace(frame,replacement),"abcd",pkg,uid)
+        assertEquals(SkyDeviceRules.Geometry(1200,2670,27,782),read(modern))
+        assertEquals(read(modern),read(modern.replace("[0,90][1200,2610]","Rect(0, 90 - 1200, 2610)")))
+        assertEquals(read(modern),read("mFullConfiguration={winConfig={ mBounds=Rect(0, 0 - 1200, 2670)}}\n mFrame=[0,90][1200,2610]"))
+        assertEquals(read(frame),read("Frames: display=[0,0][1080,2400]\n mBounds=Rect(0, 0 - 1080, 2400)"))
+        for(bad in listOf("mLastFrame=[0,0][1080,2400]","InsetsSource mFrame=[0,0][1080,2400]",
+            "mFrame=[0,0][0,0]",modern.replace("0,90","50,90"),modern+"\n mFrame=[0,0][1200,2670]",
+            modern.replace("0,90","0,1000"),"mBounds=Rect(0, 0 - 1080, 2400)"))
+            assertThrows(IllegalStateException::class.java){read(bad)}
     }
     @Test fun showOnlyUnambiguousButtonNames(){
         val controls="button [20,350,98,475] 7\nbutton [145,351,217,475] 8\n"

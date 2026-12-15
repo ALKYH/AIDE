@@ -6,15 +6,15 @@
 
 在同一个工作区里读代码、看 Git 差异、运行项目，把构建产物交给系统安装器。需要助手时，可以把正在编辑的几行代码连同文件名和行号带进对话。
 
-[![下载 AIDE 2.1.0](https://img.shields.io/badge/下载_APK-2.1.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.1.0/AIDE-v2.1.0-release.apk)
+[![下载 AIDE 2.1.1](https://img.shields.io/badge/下载_APK-2.1.1-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.1.1/AIDE-v2.1.1-release.apk)
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-365d46?style=flat-square)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Compose-6549a5?style=flat-square&logo=kotlin&logoColor=white)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-**2.1.0 沿用 2.0.1 的签名，可从 2.0.1 覆盖升级。** 从 2.0.0 迁移时，请先将项目、未提交的修改、所需配置和对话另存到应用目录以外，并核对备份。原签名版本无法直接覆盖安装。卸载旧版会删除应用数据及应用专属目录，设备密钥库中的签名密钥也可能丢失。仍依赖旧密钥的用户请暂时保留旧版。
+**2.1.1 沿用原签名，可从 2.1.0 或 2.0.1 覆盖升级。** 从 2.0.0 迁移时，请先将项目、未提交的修改、所需配置和对话另存到应用目录以外，并核对备份。原签名版本无法直接覆盖安装。卸载旧版会删除应用数据及应用专属目录，设备密钥库中的签名密钥也可能丢失。仍依赖旧密钥的用户请暂时保留旧版。
 
-[2.1.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.1.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
+[2.1.1 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.1.1) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 <a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">
   <img src="docs/images/aide-intro.jpg" width="800" alt="下载 AIDE 产品介绍视频，从打开 GitHub 仓库到在手机上构建和安装 APK">
@@ -62,7 +62,9 @@
 | 跟踪长任务 | 工具卡显示命令和日志，输出达到上限后在卡片内滚动，完成后收起为摘要。Codex 运行中可以补充要求或停止当前轮次。 |
 | 审查和续接工作 | 在支持的 Codex 会话中，可以审查工作区或指定提交、从某轮对话分支、压缩上下文。在历史面板返回最近对话。 |
 
-**Skydive 手机操作（实验功能）。** 对话执行模式点「添加上下文与操作 → 操作手机应用」，也可输入 /device 和任务。支持 AIDE Native 的 Chat Completions 和 Codex Rust 的 Responses 接口。可先点「测试 API」验证工具和图片，或打开「只观察」。从列表选择第三方应用，授权 Shizuku、悬浮窗与屏幕共享。每步先检查光标和动作，再点确认，随时可在悬浮窗停止。仅限无敏感信息的测试环境。[准备与验证](docs/skydive-device.md)
+**普通话语音输入。** 在对话、工作区助手、Codex 追问或手机操作的任务框点麦克风，按提示授权。停顿或点「说完了」结束听写，点「取消」可放弃。识别结果会插入光标位置或替换选中文字，请核对后手动发送或启动任务。AIDE 优先尝试设备端识别。改用系统语音服务前会提示确认，该服务可能联网处理语音。AIDE 不保存音频，也不把音频发给对话模型。识别能力取决于手机的语音服务和中文语音包。
+
+**Skydive 手机操作（实验功能）。** 对话执行模式点「添加上下文与操作 → 操作手机应用」，也可输入 /device 和任务。支持 AIDE Native 的 Chat Completions 和 Codex Rust 的 Responses 接口。可先点「测试 API」验证工具和图片，或打开「只观察」。默认跟随前台应用，也能指定一个窗口。授权 Shizuku、悬浮窗与屏幕共享，切换应用后先核对包名再确认共享。开启悬浮窗语音后，可在其他应用上方听写并发送指令，查看模型回复和光标。每步操作需确认，随时可停止。仅限无敏感信息的测试环境。[准备与验证](docs/skydive-device.md)
 
 **Skydive 调试插件。** 在「设置 → 助手权限」连接项目沙箱或主动接入的 Android Debug 应用。可先在本机预览，再用 Codex 执行模式输入 /skydive 和任务。每个输入动作都需确认，应用只获取所选窗口的画面。[接入与验证](docs/skydive-android.md)
 

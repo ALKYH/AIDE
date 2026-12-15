@@ -26,6 +26,7 @@ class AgentInteractionUiTest {
     @Test fun userCanEditAnOptionBeforeAnswering() {
         val question = AgentQuestion("用哪个布局？",listOf("列表","网格"))
         show { AgentQuestionSheet(true,question){} }.use {
+            ui.onNodeWithContentDescription("语音输入").assertIsDisplayed()
             ui.onNodeWithText("网格").performClick()
             assertFalse(question.answer.isCompleted)
             ui.onNode(hasSetTextAction()).performTextReplacement("grid with labels")
