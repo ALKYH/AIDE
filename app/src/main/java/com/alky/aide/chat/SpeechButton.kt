@@ -4,9 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -31,10 +29,9 @@ import kotlinx.coroutines.flow.first
 
 @Composable internal fun SpeechButton(draft:SpeechDraft,owner:Any?){
     val keyboard=LocalSoftwareKeyboardController.current
-    var preferSystem by remember(owner){mutableStateOf(false)}
     var open by remember(owner,draft.field.text,draft.field.selection){mutableStateOf(false)}
     ActionIcon("mic","语音输入"){keyboard?.hide();open=true}
-    if(open)SpeechDialog(preferSystem,{preferSystem=it},{open=false}){spoken->
+    if(open)SpeechDialog({open=false}){spoken->
         val next=insertSpeech(draft.field,spoken,draft.limit)
         if(next!=null){
             open=false
@@ -47,14 +44,13 @@ import kotlinx.coroutines.flow.first
 internal fun hasMicrophonePermission(context:Context)=
     context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED
 
-@Composable private fun SpeechDialog(preferSystem:Boolean,selectSystem:(Boolean)->Unit,dismiss:()->Unit,accept:(String)->Boolean){
+@Composable private fun SpeechDialog(dismiss:()->Unit,accept:(String)->Boolean){
     val context=LocalContext.current
     val lifecycle=LocalLifecycleOwner.current.lifecycle
-    val device=remember {Build.VERSION.SDK_INT>=31 && runCatching {
-        SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-    }.getOrDefault(false)}
-    val system=remember {runCatching {SpeechRecognizer.isRecognitionAvailable(context)}.getOrDefault(false)}
-    var local by remember {mutableStateOf(device && !(system && preferSystem))}
+    val model=LocalSpeechModel
+    val options=remember(model.revision){SpeechOptions(context)}
+    val system=options.system
+    var engine by remember {mutableStateOf(options.preferred)}
     var session by remember {mutableStateOf<SpeechSession?>(null)}
     var denied by remember {mutableStateOf(false)}
     var requesting by remember {mutableStateOf(false)}
@@ -79,14 +75,15 @@ internal fun hasMicrophonePermission(context:Context)=
         val intent=Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,("package:"+context.packageName).toUri())
         runCatching {context.startActivity(intent)}
     }
-    fun choose(onDevice:Boolean){
-        local=onDevice
-        selectSystem(!onDevice)
+    fun choose(source:SpeechEngine){
+        engine=source
         start()
     }
-    LaunchedEffect(Unit){if(local)start()}
+    LaunchedEffect(Unit){if(engine!=null && engine!=SpeechEngine.System)start()}
 
     val attempt=session
+    val phase=attempt?.let {key(it){it.phases.collectAsState().value}}
+    val preview=attempt?.let {key(it){it.previews.collectAsState().value}}.orEmpty()
     if(attempt!=null){
         DisposableEffect(attempt,lifecycle){
             val observer=LifecycleEventObserver {_,event->
@@ -97,12 +94,12 @@ internal fun hasMicrophonePermission(context:Context)=
         }
         LaunchedEffect(attempt){
             lifecycle.currentStateFlow.first {it==Lifecycle.State.RESUMED}
-            attempt.start(context,local)
+            attempt.start(context,engine ?: return@LaunchedEffect)
         }
-        LaunchedEffect(attempt,attempt.phase){
-            when(attempt.phase){
+        LaunchedEffect(attempt,phase){
+            when(phase){
                 SpeechPhase.Starting,SpeechPhase.Finishing -> {
-                    delay(if(attempt.phase==SpeechPhase.Starting)5_000 else 12_000)
+                    delay(if(phase==SpeechPhase.Starting && engine!=SpeechEngine.Vosk)5_000 else 12_000)
                     attempt.timeout()
                 }
                 SpeechPhase.Listening -> {delay(45_000);attempt.finish()}
@@ -111,43 +108,59 @@ internal fun hasMicrophonePermission(context:Context)=
         }
     }
 
-    val phase=attempt?.phase
-    val failed=phase==SpeechPhase.Failed
+    val failed=attempt!=null && phase==SpeechPhase.Failed
     val status=when {
-        !device && !system -> "未找到语音识别服务，请在系统中安装或启用语音输入服务。"
+        engine==null -> when{
+            options.installed -> "本地模型已就绪。"
+            options.mode==SpeechMode.Offline -> "请先部署本地普通话模型。"
+            else -> "未找到可用的语音服务，可部署本地普通话模型。"
+        }
         denied -> "麦克风权限未开启。允许 AIDE 使用麦克风后，再点语音输入。"
         requesting -> "等待麦克风权限…"
         failed -> attempt.error
         phase==SpeechPhase.Listening -> "请说话，停顿后自动结束。"
         phase==SpeechPhase.Finishing -> "正在识别…"
-        phase==SpeechPhase.Starting || local -> "正在准备麦克风…"
+        phase==SpeechPhase.Starting || engine!=SpeechEngine.System -> "正在准备麦克风…"
         else -> "系统语音服务可能联网处理音频。识别结果只会填入草稿。"
     }
     WorkspaceDialog(::cancel,"语音输入",text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            if(device || system)Text(if(local)"普通话 · 设备端识别" else "普通话 · 系统识别",
-                style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+            engine?.let {Text("普通话 · "+it.title,
+                style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
             Text(status,Modifier.semantics {liveRegion=LiveRegionMode.Polite})
             if(attempt?.active==true){
                 top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
-                if(attempt.preview.isNotBlank())Text(attempt.preview,style=MaterialTheme.typography.bodyLarge)
+                if(preview.isNotBlank())Text(preview,style=MaterialTheme.typography.bodyLarge)
             }
-            if(failed && local && system)Text("也可以改用系统识别，语音服务可能联网处理音频。",
-                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(!denied && !requesting && (failed || phase==null)){
+                if(failed && preview.isNotBlank()){
+                    Text(preview,style=MaterialTheme.typography.bodyLarge)
+                    WorkbenchButton({latestAccept(preview)}){Text("将临时结果填入草稿")}
+                }
+                if(!options.installed){
+                    if(model.notice.isNotEmpty())Text(model.notice)
+                    SpeechDeployment()
+                }else if(engine!=SpeechEngine.Vosk){
+                    WorkbenchButton({choose(SpeechEngine.Vosk)}){Text("用本地识别")}
+                }
+                if(engine==SpeechEngine.System && options.device)
+                    WorkbenchButton({choose(SpeechEngine.Device)}){Text("重试设备端识别")}
+                if(failed && engine!=SpeechEngine.System && system)
+                    Text("也可以改用系统识别，语音服务可能联网处理音频。",
+                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     },confirmButton={
         when {
             denied -> WorkbenchButton(::settings){Text("去设置")}
-            failed && local && system -> WorkbenchButton({choose(false)}){Text("用系统识别")}
+            failed && engine!=SpeechEngine.System && system -> WorkbenchButton({choose(SpeechEngine.System)}){Text("用系统识别")}
             failed -> WorkbenchButton(::start){Text("重试")}
-            phase==SpeechPhase.Listening -> WorkbenchButton(attempt::finish){Text("说完了")}
-            phase==null && system && !local -> WorkbenchButton(::start,enabled=!requesting){Text("开始听写")}
+            attempt!=null && phase==SpeechPhase.Listening -> WorkbenchButton(attempt::finish){Text("说完了")}
+            phase==null && engine==SpeechEngine.System -> WorkbenchButton(::start,enabled=!requesting){Text("开始听写")}
         }
     },dismissButton={
         WorkbenchButton(::cancel){Text("取消")}
-        if(!denied && !requesting){
-            if(failed && local && system)WorkbenchButton(::start){Text("重试")}
-            if(device && !local && (failed || phase==null))WorkbenchButton({choose(true)}){Text("用设备识别")}
-        }
+        if(!denied && !requesting && failed && engine!=SpeechEngine.System && system)
+            WorkbenchButton(::start){Text("重试")}
     })
 }

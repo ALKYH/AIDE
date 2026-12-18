@@ -5,11 +5,20 @@ import org.json.JSONObject
 
 internal enum class AgentMode(val title: String) { EXECUTE("执行"), PLAN("计划"), GOAL("目标") }
 
+internal const val phoneTool="operate_phone"
+internal fun phoneArguments(args:JSONObject):Pair<String,String>{
+    require(args.keys().asSequence().all {it=="task" || it=="app"}){"手机任务参数无效"}
+    val task=(args.opt("task") as? String)?.trim().orEmpty()
+    val app=if(args.has("app"))args.opt("app") as? String ?: error("应用名无效") else ""
+    require(task.length in 1..1200 && app.length<=128 && app.none {it.isISOControl()}){"手机任务或应用名无效"}
+    return task to app.trim()
+}
+
 internal val inspectTools = setOf("list_files","read_file","read_lines","search_source","git_status","git_diff",
     "list_artifacts","inspect_release","read_test_results")
 internal val kotlinRunTools = setOf("list_files","write_file","gradle_build","install_apk")
 internal fun modelTools(enabled:Set<String>,mode:AgentMode):Set<String> =
-    if(mode==AgentMode.GOAL)enabled+"checkpoint_goal" else enabled
+    when(mode){AgentMode.GOAL->enabled-phoneTool+"checkpoint_goal";AgentMode.PLAN->enabled-phoneTool;else->enabled}
 
 // Keep call IDs and role order intact when older tool output is shortened.
 internal fun compactToolOutput(history:JSONArray, budget:Int=96000){

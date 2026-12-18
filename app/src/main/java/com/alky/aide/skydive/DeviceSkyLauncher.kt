@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.Manifest
-import android.speech.SpeechRecognizer
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import androidx.core.net.toUri
@@ -25,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
@@ -36,7 +36,34 @@ import rikka.shizuku.Shizuku
 internal const val skyLocalEndpoint="http://127.0.0.1:19879/v1"
 internal data class SkyTarget(val label:String,val pkg:String,val uid:Int)
 internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:String,val model:String,val endpoint:String,
-    val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine)
+    val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
+    val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null)
+
+internal class PhoneHandoff(val firstApp:String){
+    val result=CompletableDeferred<String>()
+    var started=false
+}
+
+internal fun List<SkyTarget>.resolveApp(query:String):SkyTarget? {
+    val name=query.trim()
+    if(name.isBlank())return null
+    return singleOrNull {it.pkg==name} ?: singleOrNull {it.label.equals(name,true)}
+}
+
+internal fun List<SkyTarget>.firstRequestedApp(task:String):SkyTarget? {
+    val request=Regex("""(?:打开|进入|启动|切换到|切到|\bopen\b|\blaunch\b|\bswitch to\b)\s*[「“"]?""",
+        RegexOption.IGNORE_CASE).find(task) ?: return null
+    val suffix=task.substring(request.range.last+1)
+    val match=filter {it.label.length>=2 && suffix.startsWith(it.label,true)}.maxByOrNull {it.label.length}
+    return match?.let {resolveApp(it.label)}
+}
+
+internal fun Context.launchSkyApp(target:SkyTarget){
+    check(skyTarget(target.pkg)?.uid==target.uid){"应用已变更，请重新选择"}
+    val intent=packageManager.getLaunchIntentForPackage(target.pkg) ?: error("找不到应用入口")
+    check(intent.component?.packageName==target.pkg){"无法确定目标应用"}
+    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
 
 private fun Context.homePackage()=packageManager.resolveActivity(
     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
@@ -63,7 +90,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
     }.distinctBy {it.pkg}.sortedBy {it.label}
 }
 
-@Composable internal fun DeviceSkyLauncher(task:String?,settings:SharedPreferences,mode:DeviceMode,engine:ModelEngine,
+@Composable internal fun DeviceSkyLauncher(task:String?,handoff:PhoneHandoff?,settings:SharedPreferences,mode:DeviceMode,engine:ModelEngine,
     model:String,endpoint:String,key:()->String,dismiss:()->Unit,started:()->Unit,
     configure:(String,String)->Unit){
     if(task==null)return
@@ -72,10 +99,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
     var targets by remember {mutableStateOf(emptyList<SkyTarget>())}
     var selected by remember {mutableStateOf<SkyTarget?>(null)}
     var follow by remember {mutableStateOf(true)}
-    val canSpeak=remember {runCatching {
-        (Build.VERSION.SDK_INT>=31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) ||
-            SpeechRecognizer.isRecognitionAvailable(context)
-    }.getOrDefault(false)}
+    val canSpeak=remember(LocalSpeechModel.revision){SpeechOptions(context).preferred!=null}
     var voice by remember {mutableStateOf(canSpeak && hasMicrophonePermission(context))}
     var voiceNote by remember {mutableStateOf("")}
     val microphone=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -100,8 +124,20 @@ internal fun Context.skyTargets():List<SkyTarget> {
     var probe by remember(model,endpoint,engine){mutableStateOf("")}
     fun leave(page:String)=configure(request,page)
     fun close(){if(picking)picking=false else if(pending==null)dismiss()}
-    LaunchedEffect(picking){
-        if(picking)targets=withContext(Dispatchers.IO){context.skyTargets()}
+    var resolving by remember {mutableStateOf(true)}
+    LaunchedEffect(task,handoff){
+        try {
+            targets=withContext(Dispatchers.IO){context.skyTargets()}
+            val app=handoff?.firstApp.orEmpty()
+            if(app.isNotEmpty()){
+                selected=targets.resolveApp(app)
+                if(selected==null)failure="找不到唯一可用的「$app」，请指定起始应用"
+            }else if(task.isNotBlank()){
+                selected=targets.firstRequestedApp(task)
+            }
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){failure="无法读取可启动的应用，请手动打开目标应用"}
+        finally{resolving=false}
     }
     LaunchedEffect(Unit) {
         while(true){
@@ -117,13 +153,15 @@ internal fun Context.skyTargets():List<SkyTarget> {
         val data=result.data
         if(config!=null && result.resultCode==Activity.RESULT_OK && data!=null){
             runCatching {
+                check(config.handoff?.result?.isActive!=false){"任务已取消"}
                 SkyDeviceService.start(context,config,data)
+                config.handoff?.started=true
                 started()
                 dismiss()
             }.onFailure {failure=it.message ?: "无法启动设备操作"}
         }else failure="未共享屏幕，任务尚未开始"
     }
-    val canStart=(local || configured) && (follow || selected!=null) &&
+    val canStart=!resolving && (handoff==null || request.isNotBlank()) && (local || configured) && (follow || selected!=null) &&
         ready && overlay && !testing && pending==null
     val hint=when {
         !configured && !local -> "配置支持图片和工具调用的模型"
@@ -136,9 +174,11 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 AideInput(search,{search=it},hint="搜索应用名称或包名",clearable=true)
                 val matches=targets.filter {it.label.contains(search.trim(),true) || it.pkg.contains(search.trim(),true)}
                 Column(Modifier.heightIn(max=340.dp).verticalScroll(rememberScrollState())){
+                    if(follow && search.isBlank())SettingsAction("使用当前前台应用","不预先打开应用"){
+                        selected=null;failure="";picking=false
+                    }
                     if(matches.isEmpty())Text("未找到匹配的应用")
                     matches.forEach {app->SettingsAction(app.label,app.pkg){
-                        follow=false
                         selected=app
                         failure=""
                         picking=false
@@ -148,13 +188,14 @@ internal fun Context.skyTargets():List<SkyTarget> {
         }else Column(Modifier.verticalScroll(rememberScrollState())){
             SpeechInput(request,{request=it},Modifier.fillMaxWidth(),label="本次任务",limit=1200,owner=task,
                 active=pending==null)
-            SettingsSwitch("跟随前台应用",follow,summary=if(follow)"任务执行时自动跟随，切换应用也会共享画面" else "仅操作指定应用的当前窗口"){follow=it}
-            if(!follow)SettingsAction("目标应用",selected?.let {it.label+" · "+it.pkg} ?: "点此选择应用"){
+            SettingsSwitch("跨应用执行",follow,summary=if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
+            SettingsAction(if(follow)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
+                ?: if(follow)"跟随当前前台 · 点此指定" else "点此选择应用",!resolving && pending==null){
                 search=""
                 picking=true
             }
             SettingsSwitch("悬浮窗语音",voice,canSpeak,summary=when{
-                !canSpeak -> "系统语音服务不可用，仍可使用悬浮窗打字"
+                !canSpeak -> "请在设置 → 语音识别部署模型，仍可使用打字"
                 voiceNote.isNotEmpty() -> voiceNote
                 voice -> "点语音中断当前任务，说完自动执行"
                 else -> "关闭语音也能直接在悬浮窗打字"
@@ -179,17 +220,17 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 }
             }else if(!local)SettingsAction("配置模型服务",hint){leave("模型服务")}
             SettingsSwitch("只观察",readOnly,summary=if(readOnly)"只读取画面，不执行输入"
-                else "自动执行点击、滑动、输入和返回，不逐步询问"){readOnly=it}
+                else if(follow)"可打开应用、点击、滑动、输入和返回" else "可点击、滑动、输入和返回"){readOnly=it}
             if(!ready)SettingsAction("授权 Shizuku",broker){
                 runCatching {Shizuku.requestPermission(4271)}.onFailure {failure="请先启动 Shizuku"}
             }
-            if(!overlay)SettingsAction("允许悬浮窗","显示指令、光标和停止按钮"){
+            if(!overlay)SettingsAction("允许悬浮窗","显示任务输出和操作入口"){
                 runCatching {context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,("package:"+context.packageName).toUri()))}
                     .onFailure {failure="请在系统设置里允许 AIDE 显示在其他应用上层"}
             }
             if(debug && !configured)SettingsSwitch("本地 Qwen 测试",local,summary="调试用 · 127.0.0.1:19879 · 不发送密钥"){local=it}
             if(ready && overlay)Text("Shizuku "+broker+" · 悬浮窗就绪",style=MaterialTheme.typography.bodySmall)
-            if(local || configured)Text("执行时将当前应用的画面与控件文字发送给 $provider。请隐藏通知，避开敏感页面。可随时停止。",style=MaterialTheme.typography.bodySmall)
+            if(local || configured)Text("执行时将当前应用的画面与控件文字发送给 $provider。请隐藏通知，避开敏感页面。长按悬浮图标或面板标题可停止，返回 AIDE 将结束共享。",style=MaterialTheme.typography.bodySmall)
             if(failure.isNotBlank())Text(failure,color=MaterialTheme.colorScheme.error)
             else if(hint.isNotEmpty() && (configured || local))Text(hint)
         }
@@ -197,13 +238,16 @@ internal fun Context.skyTargets():List<SkyTarget> {
         if(!picking)WorkbenchButton(onClick={
             runCatching {
                 failure=""
+                val review=ToolReviewGate(settings)
+                check(review.permitted(phoneTool,org.json.JSONObject().put("task",request)) &&
+                    review.deviceAllowed(SkyTool.Observe.wire,org.json.JSONObject())){"当前工具安全规则不允许自动手机操作"}
                 val target=if(follow)null else requireNotNull(selected)
                 val token=if(local)"" else key()
                 if(!local)skyServiceUrl(engine,endpoint)
                 check(settings.getString("deviceMode",DeviceMode.STANDARD.name)==mode.name){"设备模式已改变，请重试"}
                 check(!voice || hasMicrophonePermission(context)){"请重新授权麦克风或关闭悬浮窗语音"}
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else model,
-                    if(local)skyLocalEndpoint else endpoint,token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine)
+                    if(local)skyLocalEndpoint else endpoint,token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,selected,handoff)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

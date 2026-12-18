@@ -1,0 +1,119 @@
+package com.alky.aide
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ToolReviewPolicyTest {
+    private fun args(path:String)=JSONObject().put("path",path)
+    private val defaults=ToolReviewPolicy()
+
+    @Test fun policyCoversTheWholeCatalogAndFailsClosedForNewTools(){
+        (toolGroups.values.flatten()+SkyTool.entries.map {it.wire}+listOf(
+            askUserTool,"request_user_input","update_plan","aide_update_plan","checkpoint_goal",
+            "create_run_kotlin","terminal_command"
+        )).forEach {assertNotNull(it,reviewTool(it))}
+        assertEquals(ReviewEffect.Block,defaults.evaluate("not_registered",JSONObject()).effect)
+        assertEquals(ReviewEffect.Block,ToolReviewPolicy.decode("bad").evaluate("git_status",JSONObject()).effect)
+    }
+
+    @Test fun readingIsScopedToValidPathsWithCredentialChecks(){
+        for(tool in listOf("read_file","read_lines","git_diff")){
+            assertEquals(ReviewEffect.Allow,defaults.evaluate(tool,args("app/src/Main.kt")).effect)
+            for(path in listOf("secrets/.env", ".env.production", "user/LOCAL.properties", "private.p12", "secret.jks", ".ssh/config")){
+                assertEquals(path,ReviewEffect.Ask,defaults.evaluate(tool,args(path)).effect)
+                assertEquals(path,ReviewEffect.Block,defaults.copy(blockCredentials=true).evaluate(tool,args(path)).effect)
+            }
+            for(path in listOf("../a","a/../b","a/./d","a\\b","/a","a/.Git/private","a\nb",""))
+                assertEquals(path,ReviewEffect.Block,defaults.evaluate(tool,args(path)).effect)
+        }
+    }
+
+    @Test fun explicitRestrictionsAreNeverLoosenedBySwitchingModes(){
+        for(mode in ReviewMode.entries){
+            val policy=ToolReviewPolicy(mode,mapOf("read_file" to ToolRule.Ask,"git_diff" to ToolRule.Block),
+                blockedPaths=listOf("prod/"))
+            assertEquals(ReviewEffect.Block,policy.evaluate("read_file",args("Prod/A.kt")).effect)
+            assertEquals(ReviewEffect.Ask,policy.evaluate("read_file",args("src/A.kt")).effect)
+            assertEquals(ReviewEffect.Block,policy.evaluate("git_diff",args("src/A.kt")).effect)
+            assertEquals(ReviewEffect.Block,policy.evaluate("search_source",JSONObject()).effect)
+            assertEquals(ReviewEffect.Block,policy.evaluate("create_run_kotlin",JSONObject()).effect)
+            assertEquals(policy,ToolReviewPolicy.decode(policy.encode()))
+        }
+    }
+
+    @Test fun stateChangingCallsAlwaysNeedConsentAndReadOnlyRejectsThem(){
+        val strict=defaults.copy(mode=ReviewMode.Strict)
+        val restricted=defaults.copy(mode=ReviewMode.ReadOnly)
+        for(tool in reviewTools.values){
+            val args=args("main.kt").put("command","echo hi").put("code","print('hi')")
+            assertNotEquals(tool.id,ReviewEffect.Allow,strict.evaluate(tool.id,args).effect)
+            if(!tool.readOnly){
+                assertEquals(tool.id,ReviewEffect.Ask,defaults.evaluate(tool.id,args).effect)
+                assertEquals(tool.id,ReviewEffect.Block,restricted.evaluate(tool.id,args).effect)
+            }
+        }
+        assertEquals(ReviewEffect.Allow,restricted.evaluate("aide_ask_user",JSONObject()).effect)
+        assertEquals(ReviewEffect.Allow,restricted.evaluate("aide_update_plan",JSONObject()).effect)
+    }
+
+    @Test fun commandRulesApplyToTheTerminalAndPythonEvenInsideMultilineInput(){
+        val policy=defaults.copy(blockedCommands=listOf("git push","upload("))
+        for(alias in listOf("terminal_command","shell","exec_command","run_command")){
+            assertEquals(ReviewEffect.Block,policy.evaluate(alias,JSONObject().put("command","echo ok\ngit    'push' origin")).effect)
+            assertEquals(ReviewEffect.Block,policy.evaluate(alias,JSONObject().put("cmd","Git\tPush")).effect)
+            assertEquals(ReviewEffect.Ask,policy.evaluate(alias,JSONObject().put("command","git status")).effect)
+            assertEquals(ReviewEffect.Block,policy.evaluate(alias,JSONObject()).effect)
+        }
+        assertEquals(ReviewEffect.Block,policy.evaluate("run_python",JSONObject().put("code","print(1)\nupload(data)")).effect)
+    }
+
+    @Test fun linkedToolsAndProviderAliasesCannotBypassDenyRules(){
+        for(id in setOf("git_diff","read_file")){
+            val policy=defaults.copy(tools=mapOf(id to ToolRule.Block))
+            assertEquals(id,ReviewEffect.Block,policy.evaluate("git_review",JSONObject()).effect)
+        }
+        assertEquals(ReviewEffect.Ask,defaults.evaluate("git_review",JSONObject()).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(blockCredentials=true).evaluate("git_review",JSONObject()).effect)
+        for(id in kotlinRunTools){
+            val policy=defaults.copy(tools=mapOf(id to ToolRule.Block))
+            assertEquals(id,ReviewEffect.Block,policy.evaluate("create_run_kotlin",JSONObject()).effect)
+        }
+        val blocked=defaults.copy(tools=mapOf("ask_user" to ToolRule.Block,"update_plan" to ToolRule.Block,
+            "sandbox_swipe" to ToolRule.Block,"gradle_build" to ToolRule.Block))
+        for(name in listOf("aide_ask_user","request_user_input","aide_update_plan","skydive_swipe","sandbox_build"))
+            assertEquals(name,ReviewEffect.Block,blocked.evaluate(name,JSONObject()).effect)
+    }
+
+    @Test fun sessionGrantDoesNotOverrideAnExplicitManualReview(){
+        val ask=defaults.copy(tools=mapOf("sandbox_tap" to ToolRule.Ask))
+        assertEquals(ReviewEffect.Ask,ask.evaluate("skydive_tap",JSONObject()).effect)
+        assertEquals(ReviewEffect.Block,ask.evaluate("skydive_tap",JSONObject(),true).effect)
+        val noFrame=defaults.copy(tools=mapOf("sandbox_frame" to ToolRule.Block))
+        assertEquals(ReviewEffect.Block,noFrame.evaluate("skydive_tap",JSONObject()).effect)
+        assertEquals(ReviewEffect.Ask,noFrame.evaluate("sandbox_tap",JSONObject()).effect)
+        val revoked=defaults.copy(tools=mapOf("operate_phone" to ToolRule.Block))
+        for(action in SkyTool.entries)assertEquals(ReviewEffect.Block,revoked.evaluate(action.wire,JSONObject(),true).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(mode=ReviewMode.Strict).evaluate("operate_phone",JSONObject()).effect)
+    }
+
+    @Test fun theAuditIsBoundedAndDoesNotPersistArbitraryNamesOrArguments(){
+        var raw=""
+        repeat(ReviewEntry.limit+3){raw=ReviewEntry.prepend(raw,"write_file",ReviewOutcome.Approved)}
+        raw=ReviewEntry.prepend(raw,"private_abcdef",ReviewOutcome.Blocked)
+        assertFalse(raw.contains("private_abcdef"))
+        val entries=ReviewEntry.entries(raw)
+        assertEquals(ReviewEntry.limit,entries.size)
+        assertEquals("unknown",entries.first().id)
+        assertEquals(ReviewOutcome.Blocked,entries.first().outcome)
+        assertTrue(entries.drop(1).all {it.id=="write_file"})
+    }
+
+    @Test fun approvalPreviewShowsControlCharactersAndFileChangesWithoutDuplicatingTheBody(){
+        val preview=reviewPreview(args("write\u202e.kt").put("content","original-body").put("token","secret"),"− old\n+ new")
+        assertFalse(preview.contains("secret"))
+        assertFalse(preview.contains("original-body"))
+        assertTrue(preview.contains("\\u202e"))
+        assertTrue(preview.contains("+ new"))
+    }
+}

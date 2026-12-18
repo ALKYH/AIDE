@@ -3,6 +3,7 @@ package com.alky.aide
 import android.content.SharedPreferences
 import androidx.compose.runtime.compositionLocalOf
 import androidx.core.content.edit
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -17,7 +18,32 @@ internal fun chatLines(transcript:String):List<ChatLine>{
     var offset=0
     return transcript.split(messageSeparator).map { line->ChatLine(offset,line.replace(storedRole,"\n\n")).also {offset+=line.length+2} }
 }
+// Keep a compact preview for the tool inspector. Never retain source, patch bodies,
+// arbitrary credentials, Python programs or dictated input as call arguments.
+internal fun toolArguments(arguments:JSONObject):String{
+    val fields=listOf("path","start","count","line","column","query","app","x","y","endX","endY","duration")
+    return fields.filter {arguments.has(it) && !arguments.isNull(it)}.joinToString("\n"){key->
+        "$key · "+arguments.optString(key).replace('\n',' ').take(240)
+    }
+}
+
 internal class ChatTimeline(val prefs:SharedPreferences){
+    fun savePlan(turn:String,steps:List<String>){
+        val key="plan.$turn"
+        val plan=steps.map {it.trim().take(320)}.filter {it.isNotBlank()}.take(32)
+        if(plan.isEmpty())prefs.edit {remove(key)}
+        else {
+            val value=JSONArray(plan).toString()
+            if(prefs.getString(key,null)!=value)prefs.edit {putString(key,value)}
+        }
+    }
+    fun readPlan(turn:String):List<String>{
+        val raw=prefs.getString("plan.$turn",null) ?: return emptyList()
+        return runCatching {
+            val values=JSONArray(raw)
+            List(minOf(values.length(),32)){values.getString(it)}
+        }.getOrDefault(emptyList())
+    }
     val rows=ConversationRows()
     private val undoneThisSession=androidx.compose.runtime.mutableStateMapOf<String,Unit>()
 
@@ -37,8 +63,12 @@ internal class ChatTimeline(val prefs:SharedPreferences){
     }
     fun startCall(name:String,arguments:JSONObject,turn:String):String{
         val id=UUID.randomUUID().toString()
-        val detail=arguments.keys().asSequence().filter {it!="content"}.take(4).joinToString("\n"){key->"$key · "+arguments.optString(key).take(240)}
-        val record=JSONObject().put("name",name).put("turn",turn).put("state","running").put("detail",detail.ifBlank {"正在执行 $name"})
+        val prompt=if(name==askUserTool)arguments.optString("question").trim().take(500) else ""
+        val detail=prompt.ifEmpty {toolArguments(arguments)}
+        val record=JSONObject().put("name",name).put("turn",turn).put("state","running")
+            .put("start",System.currentTimeMillis()).put("arguments",detail)
+            .put("detail",detail.ifBlank {"正在执行 $name"})
+        if(prompt.isNotBlank())record.put("prompt",prompt)
         prefs.edit {putString("call.$id",record.toString())}
         return id
     }

@@ -10,15 +10,28 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 8
-        versionName = "2.1.1"
+        versionCode = 9
+        versionName = "2.2.0"
     }
+    packaging.jniLibs.keepDebugSymbols += "**/libaidebash.so"
+    packaging.jniLibs.useLegacyPackaging = true
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/termux-jni").get().asFile)
     buildFeatures { compose = true; aidl = true }
     if (providers.gradleProperty("withCodex").orNull == "true") {
         sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/codex-jni").get().asFile)
     }
     packaging.resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
 }
+val prepareTermuxShell = tasks.register<Exec>("prepareTermuxShell") {
+    val script = rootProject.file("native/termux_runtime.py")
+    val destination = layout.buildDirectory.dir("generated/termux-jni")
+    inputs.file(script)
+    inputs.file(rootProject.file("app/src/main/assets/termux-bash.json"))
+    outputs.dir(destination)
+    commandLine("python", script.absolutePath, destination.get().asFile.absolutePath)
+}
+tasks.named("preBuild").configure { dependsOn(prepareTermuxShell) }
+
 androidComponents.onVariants { variant ->
     variant.outputs.forEach { output -> output.outputFileName.set("AIDE-${variant.name}.apk") }
 }
@@ -50,6 +63,8 @@ if (providers.gradleProperty("withCodex").orNull == "true") {
 
 dependencies {
     implementation("androidx.core:core-splashscreen:1.2.0")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     androidTestImplementation("androidx.test:runner:1.7.0")

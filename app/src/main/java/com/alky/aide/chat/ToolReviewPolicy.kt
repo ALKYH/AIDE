@@ -1,0 +1,174 @@
+package com.alky.aide
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class ReviewMode(val label:String,val help:String){
+    Standard("敏感操作审批","常规读取可直接执行。写入、执行代码、安装、敏感文件和设备访问须逐次审批。"),
+    Strict("逐次审批","每次调用都需要确认。需要自动连续操作的手机任务将被阻止。"),
+    ReadOnly("只读","只允许检查项目和对话交互。关闭写入、构建、终端执行及设备访问。")
+}
+
+internal enum class ToolRule(val label:String){
+    Default("跟随规则集"), Ask("每次询问"), Block("禁止")
+}
+
+internal enum class ReviewEffect { Allow, Ask, Block }
+internal data class ReviewResult(val effect:ReviewEffect,val reason:String)
+
+internal data class ReviewTool(
+    val id:String,val title:String,val group:String,val risk:String?=null,val readOnly:Boolean=risk==null
+)
+
+// Keep this list explicit. A newly added executor must get a policy before it can run.
+internal val reviewTools=listOf(
+    ReviewTool("list_files","列出文件","项目读取"),
+    ReviewTool("read_file","读取文件","项目读取"),
+    ReviewTool("read_lines","按行读取","项目读取"),
+    ReviewTool("search_source","搜索源码","项目读取","会跨文件检索内容并将匹配行返回给助手。",true),
+    ReviewTool("git_status","检查 Git 状态","项目读取"),
+    ReviewTool("git_diff","读取 Git 差异","项目读取"),
+    ReviewTool("git_review","审查项目差异","项目读取","会读取选定范围内多个文件的差异并交给模型审查。",true),
+    ReviewTool("list_artifacts","列出产物","项目读取"),
+    ReviewTool("inspect_release","检查发布配置","项目读取"),
+    ReviewTool("read_test_results","读取测试结果","项目读取"),
+    ReviewTool("write_file","写入文件","文件修改","会创建或覆盖项目文件，请核对变更。"),
+    ReviewTool("replace_at","替换源码","文件修改","会修改指定位置的代码，请核对变更。"),
+    ReviewTool("run_python","运行 Python","脚本与终端","会在隔离解释器中执行代码，可更改项目的 Python 虚拟文件。"),
+    ReviewTool("terminal_command","运行终端命令","脚本与终端","命令可能读写文件、访问网络或执行其他程序，请检查完整命令及运行环境。"),
+    ReviewTool("build_apk","构建 APK","构建与安装","会构建并签名项目。"),
+    ReviewTool("gradle_build","构建 Gradle 项目","构建与安装","会运行构建脚本，可能下载依赖并签名。"),
+    ReviewTool("run_project_tests","执行测试","构建与安装","会执行项目的构建脚本和测试代码。"),
+    ReviewTool("install_apk","安装应用","构建与安装","会请求在本机安装 APK，可能覆盖已有版本。"),
+    ReviewTool("create_run_kotlin","创建并运行 Kotlin 应用","构建与安装","会读取项目，创建或复用入口，执行构建并按当前设置安装。"),
+    ReviewTool("sandbox_build","构建沙箱","调试沙箱","会执行项目的构建脚本并生成调试 APK。"),
+    ReviewTool("sandbox_open","打开沙箱","调试沙箱","将启动调试应用。"),
+    ReviewTool("sandbox_close","关闭沙箱","调试沙箱","将关闭调试会话并撤销临时权限。"),
+    ReviewTool("sandbox_inspect","读取界面控件","调试沙箱","会向助手提供控件及可见文本。"),
+    ReviewTool("sandbox_frame","获取画面","调试沙箱","会向助手提供当前窗口的图像。"),
+    ReviewTool("sandbox_tap","点击","调试沙箱","会点击指定位置。"),
+    ReviewTool("sandbox_swipe","滑动","调试沙箱","会在指定位置滑动。"),
+    ReviewTool("sandbox_back","返回","调试沙箱","会离开当前页面。"),
+    ReviewTool("sandbox_type","输入文字","调试沙箱","会向当前焦点控件输入文字。"),
+    ReviewTool("operate_phone","操作手机","手机操作","授权共享后，助手可查看手机画面、切换应用并执行本次任务。"),
+    ReviewTool("skydive_open_app","切换应用","手机操作","下一个前台应用的画面也会进入共享范围。"),
+    ReviewTool("checkpoint_goal","保存目标进度","对话交互","会更新当前项目的目标记录。"),
+    ReviewTool("ask_user","交互式提问","对话交互"),
+    ReviewTool("update_plan","更新任务清单","对话交互")
+).associateBy {it.id}
+
+private val reviewAliases=mapOf(
+    "aide_ask_user" to "ask_user","request_user_input" to "ask_user","aide_update_plan" to "update_plan",
+    "skydive_observe" to "sandbox_frame","skydive_tap" to "sandbox_tap","skydive_swipe" to "sandbox_swipe",
+    "skydive_type" to "sandbox_type","skydive_back" to "sandbox_back",
+    "shell" to "terminal_command","exec_command" to "terminal_command","run_command" to "terminal_command"
+)
+internal fun reviewTool(name:String)=reviewTools[reviewAliases[name] ?: name]
+
+private val credentialNames=setOf(
+    "local.properties","gradle.properties","keystore.properties","key.properties","secrets.properties","signing.properties",
+    "google-services.json","credentials.json","id_rsa","id_ed25519","id_ecdsa",".netrc",".npmrc",".git-credentials"
+)
+private val credentialExtensions=setOf("jks","keystore","pem","key","p12","pfx","kdbx")
+private val fileOps=setOf("read_file","read_lines","git_diff","write_file","replace_at")
+
+private fun protectedPath(path:String)=path.lowercase().split('/').any {part->
+    part in credentialNames || part==".env" || part.startsWith(".env.") ||
+        part in setOf(".ssh",".aws",".gnupg") || part.substringAfterLast('.',"") in credentialExtensions
+}
+private fun block(reason:String)=ReviewResult(ReviewEffect.Block,reason)
+private fun ask(reason:String)=ReviewResult(ReviewEffect.Ask,reason)
+
+internal data class ToolReviewPolicy(
+    val mode:ReviewMode=ReviewMode.Standard,
+    val tools:Map<String,ToolRule> = emptyMap(),
+    val blockedPaths:List<String> = emptyList(),
+    val blockedCommands:List<String> = emptyList(),
+    val blockCredentials:Boolean=false,
+    val invalid:Boolean=false
+){
+    private fun rule(id:String)=tools[id] ?: ToolRule.Default
+
+    fun evaluate(name:String,args:JSONObject,deviceSession:Boolean=false):ReviewResult {
+        if(invalid)return block("安全规则无效，请在设置中恢复默认规则。")
+        val tool=reviewTool(name) ?: return block("未登记的工具。")
+        val id=tool.id
+        val linked=when(id){
+            "git_review" -> setOf("git_diff","read_file")
+            "create_run_kotlin" -> kotlinRunTools
+            "sandbox_build" -> setOf("gradle_build")
+            "skydive_open_app" -> setOf("operate_phone")
+            else -> emptySet()
+        }
+        // Every Skydive action returns a fresh frame, even when the caller requested only input.
+        if(name.startsWith("skydive_") && rule("sandbox_frame")==ToolRule.Block)
+            return block("已禁止获取操作后的画面。")
+        if(rule(id)==ToolRule.Block || linked.any {rule(it)==ToolRule.Block})
+            return block("此工具或所需的关联工具已被禁止。")
+        if(mode==ReviewMode.ReadOnly && !tool.readOnly)return block("当前规则集只允许读取和对话交互。")
+        if(deviceSession){
+            if(rule("operate_phone")==ToolRule.Block)return block("手机操作已禁止。")
+            if(mode==ReviewMode.Strict || rule(id)==ToolRule.Ask || rule("sandbox_frame")==ToolRule.Ask)
+                return block("此操作要求逐次审批，无法在悬浮窗中自动执行。")
+        }
+        if(id=="operate_phone" && mode==ReviewMode.Strict)return block("逐次审批模式已停用自动手机操作。")
+        if(id in fileOps){
+            val path=args.opt("path") as? String ?: return block("缺少文件路径。")
+            if(path.length !in 1..512 || path.any {it.isISOControl() || it=='\\'} ||
+                path.split('/').any {it.isBlank() || it=="." || it==".." || it.equals(".git",true)})
+                return block("路径超出项目允许的范围。")
+            if(blockedPaths.any {path.contains(it,true)})return block("路径匹配禁止规则。")
+            if(protectedPath(path)){
+                if(blockCredentials)return block("已禁止访问敏感文件。")
+                return ask("目标可能包含密钥或本机配置，内容可能被更改或发往模型服务。")
+            }
+        }
+        if((blockedPaths.isNotEmpty() || blockCredentials) && id in setOf("search_source","create_run_kotlin","git_review"))
+            return block("此操作涉及多个文件，无法排除受保护路径。")
+        if(id=="terminal_command" || id=="run_python"){
+            val command=if(id=="run_python")args.opt("code") else args.opt("command") ?: args.opt("cmd")
+            if(command !is String || command.isBlank() || '\u0000' in command)return block("没有有效的命令或代码。")
+            if(blockedCommands.isNotEmpty()){
+                val text=normalizeCommand(command)
+                if(blockedCommands.any {text.contains(normalizeCommand(it),true)})return block("命令或代码匹配禁止规则。")
+            }
+        }
+        if(tool.risk!=null)return ask(tool.risk)
+        if(rule(id)==ToolRule.Ask)return ask("单项规则要求每次调用都审批。")
+        if(mode==ReviewMode.Strict)return ask("逐次审批规则要求确认本次调用。")
+        return ReviewResult(ReviewEffect.Allow,"符合当前规则集。")
+    }
+
+    fun encode():String=JSONObject()
+        .put("mode",mode.name)
+        .put("tools",JSONObject().apply {tools.forEach {(k,v)->put(k,v.name)}})
+        .put("paths",JSONArray(blockedPaths))
+        .put("commands",JSONArray(blockedCommands))
+        .put("credentials",blockCredentials).toString()
+
+    companion object {
+        const val key="toolReview.rules.v1"
+        const val limit=32
+        private val space=Regex("\\s+")
+        private fun normalizeCommand(command:String)=command.filterNot {it=='\'' || it=='"' || it=='\\'}.replace(space," ")
+        fun decode(raw:String):ToolReviewPolicy {
+            if(raw.isEmpty())return ToolReviewPolicy()
+            return runCatching {
+                val json=JSONObject(raw)
+                val entries=json.getJSONObject("tools")
+                fun terms(key:String)=json.getJSONArray(key).let {array->
+                    require(array.length()<=limit)
+                    List(array.length()){array.getString(it).also {term->require(term.isNotBlank() && term.length<=120)}}
+                }
+                ToolReviewPolicy(
+                    ReviewMode.valueOf(json.getString("mode")),
+                    entries.keys().asSequence().associateWith {id->
+                        require(id in reviewTools)
+                        ToolRule.valueOf(entries.getString(id))
+                    },
+                    terms("paths"),terms("commands"),json.getBoolean("credentials")
+                )
+            }.getOrElse {ToolReviewPolicy(invalid=true)}
+        }
+    }
+}

@@ -28,6 +28,37 @@ class SkydiveTest {
     private fun tap(id:String="id1")=JSONObject().put("frame",id).put("x",479).put("y",799)
     private suspend fun read()=turn.execute("observe","skydive_observe",JSONObject()){fail();false}
 
+    @Test fun phoneHandoffUsesExecutionToolOnly(){
+        val grant=setOf(phoneTool,"read_file")
+        assertTrue(phoneTool in modelTools(grant,AgentMode.EXECUTE))
+        for(mode in listOf(AgentMode.PLAN,AgentMode.GOAL))assertFalse(phoneTool in modelTools(grant,mode))
+        val fn=agentToolDefinitions(setOf(phoneTool)).getJSONObject(0).getJSONObject("function")
+        assertEquals(phoneTool,fn.getString("name"))
+        assertEquals("查天气" to "天气",phoneArguments(JSONObject().put("task","查天气").put("app","天气")))
+        for(bad in listOf(JSONObject(),JSONObject().put("task"," "),JSONObject().put("task","x").put("app",12),
+            JSONObject().put("task","x").put("intent","other")))
+            assertTrue(runCatching {phoneArguments(bad)}.isFailure)
+    }
+
+    @Test fun appSwitchConsumesFrameAndResolvesUniqueLauncher()=runBlocking {
+        val app=SkyTarget("日历","test.calendar",10121)
+        val apps=listOf(app,SkyTarget("地图","test.maps",10122),SkyTarget("地图","test.maps2",10123))
+        assertEquals(app,apps.resolveApp("日历"))
+        assertEquals(app,apps.firstRequestedApp("先打开「日历」，再切换到地图"))
+        assertNull(apps.firstRequestedApp("打开地图"))
+        assertNull(apps.firstRequestedApp("解释日历是什么"))
+        assertEquals(app,apps.resolveApp("test.calendar"))
+        assertNull(apps.resolveApp("地图"))
+        assertNull(apps.resolveApp("test"))
+        val frame=read()
+        val args=JSONObject().put("text","日历").put("frame",frame.frame.id)
+        val next=turn.execute("switch",SkyTool.OpenApp.wire,args){true}
+        assertNotEquals(frame.frame.id,next.frame.id)
+        assertTrue(runCatching {turn.execute("again",SkyTool.OpenApp.wire,args){true}}.isFailure)
+        assertTrue(runCatching {SkyTool.OpenApp.parse(args.put("text"," "))}.isFailure)
+        assertEquals(1,device.applied)
+    }
+
     @Test fun explicitCommandOnly(){
         assertNull(skyRequest("/skydiver"))
         assertNull(skyRequest("test /skydive"))
@@ -137,7 +168,9 @@ class SkydiveTest {
         val sent=out.toString().lines().filter {it.isNotBlank()}.map(::JSONObject)
         val params=sent.first {it.optString("method")=="thread/start"}.getJSONObject("params")
         assertTrue(params.getBoolean("ephemeral"))
-        assertEquals(5,params.getJSONArray("dynamicTools").length())
+        val dynamic=params.getJSONArray("dynamicTools")
+        assertEquals(turn.tools,(0 until dynamic.length()).map {dynamic.getJSONObject(it).getString("name")}.toSet())
+        assertTrue("skydive_open_app" in turn.tools)
         assertEquals(3,sent.count {it.has("error")})
         val parts=sent.last().getJSONObject("result").getJSONArray("contentItems")
         assertEquals("inputText",parts.getJSONObject(0).getString("type"))

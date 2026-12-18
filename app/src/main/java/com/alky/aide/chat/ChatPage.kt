@@ -18,7 +18,7 @@ val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","rea
     pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts"),
     "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
     "沙箱会话" to setOf("sandbox_open","sandbox_close","sandbox_build"),
-    "构建" to setOf("build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"))
+    "构建" to setOf("build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))
 data class StudioSkill(val command:String,val name:String,val prompt:String,val icon:String,val tools:Set<String>,val instruction:String)
 private val scaffoldTools=setOf("list_files","read_file","write_file","build_apk")
 val studioSkills=listOf(
@@ -40,7 +40,7 @@ val studioSkills=listOf(
     val c=LocalChatControls.current
     val skill=studioSkills.firstOrNull {it.command==input.trim()}
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
-    if (c!=null) ChatProgress(c)
+    if(c!=null)ChatProgress(c,main=true)
     if(mode==AgentMode.GOAL && goal.isNotEmpty()){
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(goal,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.bodyMedium)
@@ -48,13 +48,39 @@ val studioSkills=listOf(
             WorkbenchButton(finishGoal,enabled=!busy){Text("完成")}
         }
     }
-    if(transcript.isBlank()) Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-        Surface(shape=RoundedCornerShape(19.dp),color=MaterialTheme.colorScheme.primaryContainer){Box(Modifier.size(54.dp),contentAlignment=Alignment.Center){Glyph("chat",28,tint=MaterialTheme.colorScheme.onPrimaryContainer)}}
-        Spacer(Modifier.height(18.dp));Text("今天想做什么？",style=MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(16.dp));WorkbenchButton({edit(kotlinRunPrompt)},emphasis=WorkbenchEmphasis.Secondary){Glyph("code",16);Spacer(Modifier.width(8.dp));Text(kotlinRunPrompt)}
+    if(transcript.isBlank())Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+        val colors=MaterialTheme.colorScheme
+        Spacer(Modifier.height(WorkbenchGap))
+        Box(Modifier.size(58.dp).background(colors.primaryContainer,RoundedCornerShape(20.dp)),
+            contentAlignment=Alignment.Center){Glyph("skill",30,tint=colors.onPrimaryContainer)}
+        Spacer(Modifier.height(18.dp))
+        Text("今天想做什么？",style=MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(20.dp))
+        Column(Modifier.widthIn(max=360.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+            fun pick(prompt:String){edit(prompt)}
+            WorkbenchButton({pick(kotlinRunPrompt)},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
+                Glyph("code",18);Spacer(Modifier.width(WorkbenchGap));Text(kotlinRunPrompt)
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                WorkbenchButton({pick("查看发布配置")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
+                    Glyph("release",16);Spacer(Modifier.width(6.dp));Text("检查发布")
+                }
+                if(c?.allowsQuestions==true)WorkbenchButton({pick("/clarify ")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
+                    Glyph("chat",16);Spacer(Modifier.width(6.dp));Text("澄清需求")
+                }else WorkbenchButton({pick("/test")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
+                    Glyph("check",16);Spacer(Modifier.width(6.dp));Text("项目测试")
+                }
+            }
+        }
+        Spacer(Modifier.height(WorkbenchGap))
     } else Conversation(transcript,showTools,modifier=Modifier.weight(1f).fillMaxWidth())
+    if(c?.question!=null && c.openQuestion!=null){
+        key(c.question){QuestionDock(c.question,c.openQuestion,stop)}
+        return
+    }
     if(installer!=null)WorkbenchButton(installer){Glyph("release",16);Text("  再次安装")}
-    if(building || busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+    if(building || busy)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
     AidePanel(Modifier.fillMaxWidth()){
         Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
             if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)

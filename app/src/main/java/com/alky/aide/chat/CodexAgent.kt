@@ -199,19 +199,11 @@ internal class CodexRpc(
         }
         if(session.skydive)SkyTool.entries.filter {it.wire in allowed}.forEach {dynamic.put(it.definition())}
         if(session.persistent && session.operation==CodexOperation.Chat){
-            val questionSchema = obj("type" to "object", "properties" to obj(
-                "question" to obj("type" to "string", "maxLength" to 500),
-                "options" to obj("type" to "array", "items" to obj("type" to "string", "maxLength" to 120), "maxItems" to 4)
-            ), "required" to JSONArray(listOf("question", "options")), "additionalProperties" to false)
-            dynamic.put(obj("type" to "function", "name" to askUserTool,
-                "description" to "Ask the user one decision needed to proceed. Offer up to four alternatives. The user can write a different answer or skip. An answer is not tool authorization.",
-                "inputSchema" to questionSchema))
-            val step=obj("type" to "object","properties" to obj("step" to obj("type" to "string"),
-                "status" to obj("type" to "string","enum" to JSONArray(listOf("pending","inProgress","completed")))),
-                "required" to JSONArray(listOf("step","status")))
-            dynamic.put(obj("type" to "function","name" to "aide_update_plan","description" to
-                "Share a short progress checklist for multi-step work.","inputSchema" to obj("type" to "object",
-                "properties" to obj("plan" to obj("type" to "array","items" to step)),"required" to JSONArray(listOf("plan")))))
+            for(name in listOf(askUserTool,codexPlanTool)){
+                val f=interactionDefinition(name)
+                dynamic.put(obj("type" to "function","name" to name,
+                    "description" to f.getString("description"),"inputSchema" to f.getJSONObject("parameters")))
+            }
         }
         val instructions = mutableListOf<String>()
         val input = JSONArray()
@@ -290,11 +282,7 @@ internal class CodexRpc(
     }
 
     private fun publishPlan(plan: JSONArray) {
-        session.onPlan((0 until minOf(plan.length(),32)).mapNotNull { i ->
-            val step=plan.optJSONObject(i) ?: return@mapNotNull null
-            val mark=when(step.optString("status")) { "completed"->"✓"; "inProgress"->"进行中"; else->"待处理" }
-            "$mark · "+step.optString("step").take(300)
-        })
+        session.onPlan(taskSteps(plan,strict=false))
     }
 
     fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit): JSONObject {
@@ -336,15 +324,9 @@ internal class CodexRpc(
             when {
                 m.has("id") -> {
                     val name = p.optString("tool")
-                    if(ours && m.optString("method")=="item/tool/call" && name=="aide_update_plan" &&
-                        session.persistent && session.operation==CodexOperation.Chat){
-                        val steps=p.optJSONObject("arguments")?.optJSONArray("plan")
-                        if(steps!=null)publishPlan(steps)
-                        send(obj("id" to m.get("id"),"result" to obj("success" to (steps!=null),"contentItems" to JSONArray())))
-                        continue
-                    }
-                    val clarification = name == askUserTool && session.persistent && session.operation == CodexOperation.Chat
-                    if (ours && m.optString("method") == "item/tool/call" && (name in allowed || clarification)) {
+                    val interaction = name in setOf(askUserTool,codexPlanTool) &&
+                        session.persistent && session.operation == CodexOperation.Chat
+                    if (ours && m.optString("method") == "item/tool/call" && (name in allowed || interaction)) {
                         val call = p.getString("callId")
                         publish(true)
                         pendingTool = m.get("id") to call

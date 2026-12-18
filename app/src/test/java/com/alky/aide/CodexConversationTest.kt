@@ -69,6 +69,31 @@ class CodexConversationTest {
         assertEquals(listOf(listOf("进行中 · 检查")),plans)
         assertEquals(listOf("42 / 1000 tokens"),counts)
     }
+    @Test fun dynamicChecklistWaitsForReviewAndReturnsRejection(){
+        val event="""{"id":73,"method":"item/tool/call","params":{"threadId":"t","turnId":"r","tool":"aide_update_plan","callId":"p1","arguments":{"plan":[{"step":"检查","status":"inProgress"}]}}}"""
+        val writer=StringWriter()
+        val rpc=CodexRpc((ready+opened+event+done).joinToString("\n").reader().buffered(),writer.buffered(),"/work","m")
+        rpc.session=CodexSession(persistent=true,onPlan={fail("审批前不应更改清单")})
+        val messages=JSONArray(history.toString())
+        val call=rpc.step(messages,emptySet()){}.getJSONArray("tool_calls").getJSONObject(0)
+        assertEquals(codexPlanTool,call.getJSONObject("function").getString("name"))
+        messages.put(msg("tool","拒绝").put("tool_call_id","p1").put("aideToolSucceeded",false))
+        rpc.step(messages,emptySet()){}
+        val receipt=JSONObject(writer.toString().trim().lines().last())
+        assertEquals(73,receipt.getInt("id"))
+        assertFalse(receipt.getJSONObject("result").getBoolean("success"))
+    }
+
+    @Test fun nativeInteractionToolsAreScopedAndCheckProgress(){
+        val tools=agentToolDefinitions(setOf(askUserTool,planTool))
+        assertEquals(2,tools.length())
+        assertEquals(0,agentToolDefinitions(emptySet()).length())
+        val rows=JSONArray("""[{"status":"completed","step":"分析"},{"status":"in_progress","step":"开发"},{"status":"pending","step":"测试"}]""")
+        assertEquals(listOf("✓ · 分析","进行中 · 开发","待处理 · 测试"),taskSteps(rows))
+        rows.put(rows.getJSONObject(1))
+        assertThrows(IllegalArgumentException::class.java){taskSteps(rows)}
+    }
+
     @Test fun clarificationReturnsUserChoiceToTheRequestThatAsked() {
         val event = """{"id":71,"method":"item/tool/call","params":{"threadId":"t","turnId":"r","tool":"aide_ask_user","callId":"q1","arguments":{"question":"选哪项？","options":["甲","乙","甲"]}}}"""
         val writer = StringWriter()

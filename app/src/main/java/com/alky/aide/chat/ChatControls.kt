@@ -32,7 +32,8 @@ internal class ChatControls(
     val phase: String, val plan: List<String>, val usage: String,
     val steer: (() -> Unit)?, val stop: (() -> Unit)?, val command:(String)->Unit,
     val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?,
-    val deviceFiles:List<DeviceChatFile>, val removeDevice:(DeviceChatFile)->Unit,val pickDevice:()->Unit,val preparingFiles:Boolean
+    val deviceFiles:List<DeviceChatFile>, val removeDevice:(DeviceChatFile)->Unit,val pickDevice:()->Unit,val preparingFiles:Boolean,
+    val question:AgentQuestion?=null,val allowsQuestions:Boolean=codex
 )
 internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
@@ -73,26 +74,23 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     }
 }
 
-@Composable internal fun ChatProgress(c:ChatControls) {
-    var expanded by rememberSaveable{mutableStateOf(false)}
+@Composable internal fun ChatProgress(c:ChatControls,main:Boolean=false){
+    if(c.question!=null && main)return
     if(c.phase.isNotBlank() || c.usage.isNotBlank()){
-        Text(listOf(if(c.openQuestion==null)c.phase else "等待回答",c.usage).filter(String::isNotBlank).joinToString(" · "),
-            Modifier.padding(horizontal=12.dp,vertical=4.dp),style=MiuixTheme.textStyles.footnote1,
-            color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp),
+            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+            val style=MiuixTheme.textStyles.footnote1
+            if(c.phase.isNotBlank())Text(if(c.openQuestion==null)c.phase else "等待回答",
+                Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=style,
+                color=MiuixTheme.colorScheme.primary)
+            if(c.usage.isNotBlank())Text(c.usage,style=style,color=MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
     }
     c.openQuestion?.let { open ->
-        WorkbenchButton(open,emphasis=WorkbenchEmphasis.Secondary){Text("回答 Codex 的问题")}
+        WorkbenchButton(open,emphasis=WorkbenchEmphasis.Secondary){Text("回答问题")}
     }
-    if(c.plan.isNotEmpty()){
-        WorkbenchButton({expanded=!expanded},Modifier.semantics {stateDescription=if(expanded)"已展开" else "已收起"}){
-            Glyph("book",16);Spacer(Modifier.width(6.dp))
-            Text("计划 "+c.plan.count {it.startsWith("✓")}+"/"+c.plan.size)
-            Glyph(if(expanded)"up" else "down",14)
-        }
-        if(expanded)Column(Modifier.heightIn(max=112.dp).verticalScroll(rememberScrollState()).padding(horizontal=12.dp)){
-            c.plan.forEach {Text(it,style=MiuixTheme.textStyles.body2)}
-        }
-    }
+    if(c.plan.isNotEmpty() && LocalTimeline.current?.busy==true)ChatPlan(c.plan,live=true)
 }
 
 @Composable internal fun ChatActionSuggestions(c:ChatControls,input:String,edit:(String)->Unit,maxHeight:Dp) {
@@ -160,6 +158,19 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
     fun matches(name:String,command:String) = query.isBlank() || name.contains(query,true) || command.contains(query,true)
     fun pick(cmd:String){close();edit(cmd)}
     when(page){
+        "工具" -> {
+            Row(verticalAlignment=Alignment.CenterVertically){
+                ActionIcon("back","返回上下文与操作"){page=""}
+                ChatSectionTitle("工具")
+            }
+            ChatActionGroup(grouped,null){
+                ChatActionRow("device","手机操作","自动打开应用、跨应用执行任务",opensPage=true){
+                    close();c.command("/device")
+                }
+                if(c.codex)ChatActionRow("code","Skydive 调试","观察或操作已连接的调试应用"){pick("/skydive")}
+                projectShortcuts.forEach {item->ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}}
+            }
+        }
         "项目文件","审查指定提交" -> {
             Row(verticalAlignment=Alignment.CenterVertically){
                 ActionIcon("back","返回上下文与操作"){page=""}
@@ -184,9 +195,9 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
         }
         else -> {
             ChatActionGroup(grouped,null){
-                if(matches("手机操作","/device"))ChatActionRow("device","操作手机应用","跟随前台应用，或指定单个应用",opensPage=true){
-                    close()
-                    c.command("/device")
+                if(grouped)ChatActionRow("tools","工具","手机操作、调试与构建",opensPage=true){page="工具"}
+                else if(matches("手机操作","/device"))ChatActionRow("device","手机操作","/device",opensPage=true){
+                    close();c.command("/device")
                 }
                 if(matches("设备文件","上传"))ChatActionRow("file","从设备选择文件","最多 4 个，共 8 MiB，发送时上传"){
                     consumeTrigger();close();c.pickDevice()
@@ -214,8 +225,8 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                     ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}
             }
             ChatActionGroup(grouped,"对话与审查"){
-                if(c.codex && matches("Android 调试","/skydive"))ChatActionRow("device","Skydive 调试","观察或操作已连接的调试应用"){pick("/skydive")}
-                if(c.codex && matches("澄清需求","/clarify"))ChatActionRow("chat","澄清需求","让 Codex 提问，确认本轮范围"){pick("/clarify")}
+                if(!grouped && c.codex && matches("Android 调试","/skydive"))ChatActionRow("device","Skydive 调试","观察或操作已连接的调试应用"){pick("/skydive")}
+                if(c.allowsQuestions && matches("澄清需求","/clarify"))ChatActionRow("chat","澄清需求","让助手提问，确认本轮范围"){pick("/clarify")}
                 if(matches("对话状态","/status"))ChatActionRow("info","对话状态","/status"){consumeTrigger();close();c.command("/status")}
                 if(matches("只读计划","/plan"))ChatActionRow("book","只读计划","/plan"){consumeTrigger();close();c.command("/plan")}
                 if(c.codex && c.resumable && matches("压缩上下文","/compact"))ChatActionRow("compact","压缩上下文","/compact"){pick("/compact")}
@@ -235,7 +246,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
 
 @Composable internal fun AgentQuestionSheet(open:Boolean,prompt:AgentQuestion,close:()->Unit) {
     var response by remember(prompt) { mutableStateOf("") }
-    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title="Codex 需要你决定",onDismissRequest=close) {
+    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title="回答问题",onDismissRequest=close) {
         Column(Modifier.fillMaxWidth().heightIn(max=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp*.65f)
             .imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(horizontal=WorkbenchGutter),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)) {

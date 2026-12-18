@@ -83,7 +83,7 @@ import java.util.Locale
     val backProgress=rememberBackPreview(step>0){go(step-1)}
     val titles=listOf("准备你的工作区","连接构建环境","选择开发工具")
     val subtitles=listOf("编辑和 Git 可以直接使用。构建和安装应用时，需要以下权限。",
-        "在手机上编译 Kotlin 项目，需要 Termux、JDK 和 Android SDK。","仅在分析或修改已有 APK 时需要。现在下载，或等第一次用到时再下载。")
+        "命令行可按需部署内置 Bash。编译 Kotlin 项目需要完整 Termux、JDK 和 Android SDK。","仅在分析或修改已有 APK 时需要。现在下载，或等第一次用到时再下载。")
     MiuixPanelStyle {Surface(modifier.backPreview(backProgress),color=MaterialTheme.colorScheme.surface){
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal=24.dp),
             horizontalAlignment=Alignment.CenterHorizontally){
@@ -115,13 +115,14 @@ import java.util.Locale
                                             .onFailure {note=it.localizedMessage.orEmpty()}
                                     }){Text("去开启")}
                                 }
-                                GuideItem("term","运行 Termux 命令",when{installed==null->"下一步安装 Termux 后可授权";allowed->"已允许 AIDE 调用构建工具";else->"允许 AIDE 提交构建和分析任务"}){
+                                GuideItem("term","运行 Termux 命令",when{installed==null->"仅使用完整 Termux 时需要";allowed->"已允许 AIDE 调用构建工具";else->"允许 AIDE 提交构建和分析任务"}){
                                     if(allowed)Glyph("check",20,"已授权") else if(installed!=null)WorkbenchButton(::grant){Text("授权")}
                                 }
                             }
                             1->{
+                                if(TermuxRuntime.supported(host))SettingsCard {TermuxAccess(host)}
                                 if(installed==null){
-                                    GuideItem("term","安装 Termux",if(largePages)"此设备需要支持 16 KB 内存页的版本。" else "下载 F-Droid 版，由系统确认安装。"){}
+                                    GuideItem("term","完整 Termux · 可选",if(largePages)"此设备需要支持 16 KB 内存页的版本。" else "下载 F-Droid 版，由系统确认安装。"){}
                                     InstallTermuxAction(host,largePages){note=it}
                                 }else if(!allowed){
                                     GuideItem("term","Termux $installed","已安装，授权后可检测构建环境。"){WorkbenchButton(::grant){Text("授权")}}

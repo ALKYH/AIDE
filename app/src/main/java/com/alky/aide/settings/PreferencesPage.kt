@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
     keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text){
     AideInput(value,change,modifier,label=title,keyboardType=keyboardType)
 }
-private val settingsParents=mapOf(pythonGroup to "开发环境","GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
+private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPage to reviewPage,pythonGroup to "开发环境","GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
 
 @Composable fun PrefsPage(settings:SharedPreferences,project:String,page:String,pages:androidx.compose.runtime.saveable.SaveableStateHolder,go:(String)->Unit,modelContent:@Composable ()->Unit,
     storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit) {
@@ -75,11 +75,13 @@ private val settingsParents=mapOf(pythonGroup to "开发环境","GitHub" to "开
         when(page){
             pythonGroup -> PythonSettings(settings,project)
             "助手权限" -> permissions()
+            reviewPage,reviewOverridesPage,reviewLogPage -> ToolReviewSettings(settings,page,go)
             "工作区目录" ->storage()
             "设备增强" ->DeviceSettings(settings)
             "模型服务" -> modelContent()
             "GitHub" -> gitHub()
             "Termux" -> termux()
+            "语音识别" -> SpeechSettings()
             "对话偏好" -> {
                 var trace by pref(settings,"trace","开");var steps by pref(settings,"steps","16")
                 SettingsSection("工具调用"){
@@ -121,6 +123,9 @@ private val settingsParents=mapOf(pythonGroup to "开发环境","GitHub" to "开
                 Triple("Markwon","Apache 2.0","https://github.com/noties/Markwon"),
                 Triple("MicroPython","MIT","https://github.com/micropython/micropython"),
                 Triple("ulab","MIT","https://github.com/v923z/micropython-ulab"),
+                Triple("Vosk Android","Apache 2.0","https://github.com/alphacep/vosk-api/blob/master/COPYING"),
+                Triple("Vosk 普通话模型 0.22","Apache 2.0","https://alphacephei.com/vosk/models"),
+                Triple("JNA","Apache 2.0 / LGPL 2.1+","https://github.com/java-native-access/jna/blob/master/LICENSE"),
                 Triple("JGit","EDL 1.0","https://github.com/eclipse-jgit/jgit/blob/master/LICENSE"),
                 Triple("JADX","Apache 2.0","https://github.com/skylot/jadx/blob/master/LICENSE"),
                 Triple("Apktool","Apache 2.0","https://apktool.org"),

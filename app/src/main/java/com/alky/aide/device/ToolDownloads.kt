@@ -19,7 +19,7 @@ import java.util.zip.ZipOutputStream
 import javax.net.ssl.HttpsURLConnection
 
 internal enum class OptionalTool(val title:String,val purpose:String,val base:String,val suffix:String) {
-    TERMUX("Termux 安装包","手机端开发环境 · F-Droid","0.118.3","apk"),
+    TERMUX("完整 Termux 安装包","编译与包管理 · F-Droid","0.118.3","apk"),
     JADX("JADX","APK 源码和资源分析","1.5.6","zip"),
     APKTOOL("Apktool","资源解码、Smali 和回编译","3.0.3","jar")
 }

@@ -6,15 +6,15 @@
 
 在同一个工作区里读代码、看 Git 差异、运行项目，把构建产物交给系统安装器。需要助手时，可以把正在编辑的几行代码连同文件名和行号带进对话。
 
-[![下载 AIDE 2.1.1](https://img.shields.io/badge/下载_APK-2.1.1-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.1.1/AIDE-v2.1.1-release.apk)
+[![下载 AIDE 2.2.0](https://img.shields.io/badge/下载_APK-2.2.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.0/AIDE-v2.2.0-release.apk)
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-365d46?style=flat-square)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Compose-6549a5?style=flat-square&logo=kotlin&logoColor=white)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-**2.1.1 更新包（versionCode 8）沿用正式签名，支持从首版 2.1.1、2.1.0 或 2.0.1 覆盖升级。** 从 2.0.0 迁移时，请先将项目、未提交的修改、所需配置和对话另存到应用目录以外，并核对备份。原签名版本无法直接覆盖安装。卸载旧版会删除应用数据及应用专属目录，设备密钥库中的签名密钥也可能丢失。仍依赖旧密钥的用户请暂时保留旧版。
+**2.2.0 更新包（versionCode 9）沿用正式签名，支持从 2.1.1、2.1.0 或 2.0.1 覆盖升级。** 从 2.0.0 迁移时，请先将项目、未提交的修改、所需配置和对话另存到应用目录以外，并核对备份。原签名版本无法直接覆盖安装。卸载旧版会删除应用数据及应用专属目录，设备密钥库中的签名密钥也可能丢失。仍依赖旧密钥的用户请暂时保留旧版。
 
-[2.1.1 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.1.1) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
+[2.2.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.2.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 <a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">
   <img src="docs/images/aide-intro.jpg" width="800" alt="下载 AIDE 产品介绍视频，从打开 GitHub 仓库到在手机上构建和安装 APK">
@@ -25,6 +25,19 @@
 <sub>从 Git 差异、代码选区到助手对话和 APK 构建，片中部分功能仍在开发中。</sub>
 
 </div>
+
+## 2.2.0 新功能
+
+- **工具详情与终端**　点右上角终端图标查看当前工具、运行时间、参数摘要和日志。切换到「终端命令」可在项目目录里运行手动命令。在「管理环境」下载或导入[内置 Termux Bash](docs/termux-bash.md)。支持 ARM64 和 x86_64。完整包管理、JDK、Gradle 和独立工具链继续使用外部 Termux。
+- **工具安全审查**　在「设置 → 工具安全审查」选择敏感操作审批、逐次审批或只读模式。可为单个工具设置禁止或每次询问，并限制敏感文件、路径和命令片段。审批仅对当前请求有效，关闭弹窗视为拒绝。审查记录只保留时间、工具和决定。命令片段匹配不能隔离脚本，执行前仍要核对命令及权限。
+- **对话**　运行中的工具卡保持折叠高度，输出在卡片内自动跟随，点卡片查看完整记录。在线助手可提出选择题，点选、编辑或跳过均可。多步骤任务支持按轮保存和展开清单。支持工具调用的模型可以使用 `/clarify` 发起需求澄清。
+- **手机操作与语音**　悬浮窗收起时只显示一个可拖动图标，展开后显示当前输出和三个操作入口。可在「设置 → 语音识别」部署普通话离线模型。
+
+<p align="center">
+  <img src="docs/images/v220-details.png" width="30%" alt="当前工具的运行时间与输出">
+  <img src="docs/images/v220-review.png" width="30%" alt="工具安全审查规则和日志">
+  <img src="docs/images/v220-approve.png" width="30%" alt="内置终端命令的单次审批">
+</p>
 
 ## 从一个项目开始
 
@@ -59,12 +72,14 @@
 | --- | --- |
 | 创建并运行 Kotlin 示例 | 输入「创建并运行一个 Kotlin 应用」。工具链就绪后，按回执跟踪创建工程、构建、查找 APK、签名和请求安装。 |
 | 查看助手改了什么 | 点消息下方的「已修改」查看本轮文件差异。撤销依据 AIDE 的项目私有快照，项目自己的 Git 提交历史单独管理。 |
-| 跟踪长任务 | 工具卡显示命令和日志，输出达到上限后在卡片内滚动，完成后收起为摘要。Codex 运行中可以补充要求或停止当前轮次。 |
+| 跟踪长任务 | 工具卡固定高度，内部滚动显示输出，完成后显示摘要。Codex 运行中可以补充要求或停止当前轮次。 |
 | 审查和续接工作 | 在支持的 Codex 会话中，可以审查工作区或指定提交、从某轮对话分支、压缩上下文。在历史面板返回最近对话。 |
 
-**普通话语音输入。** 在对话、工作区助手、Codex 追问或手机操作的任务框点麦克风，按提示授权。停顿或点「说完了」结束听写，点「取消」可放弃。识别结果会插入光标位置或替换选中文字，请核对后手动发送或启动任务。AIDE 优先尝试设备端识别。改用系统语音服务前会提示确认，该服务可能联网处理语音。AIDE 不保存音频，也不把音频发给对话模型。识别能力取决于手机的语音服务和中文语音包。
+**普通话语音输入。** 在对话、工作区助手、Codex 追问或手机操作的任务框点麦克风，按提示授权。停顿或点「说完了」结束听写，点「取消」可放弃。识别结果会插入光标位置或替换选中文字，请核对后手动发送或启动任务。AIDE 不保存录音，也不把音频发给对话模型。
 
-**Skydive 手机操作（实验功能）。** 对话执行模式点「添加上下文与操作 → 操作手机应用」，也可输入 `/device` 和任务。支持 AIDE Native 的 Chat Completions 和 Codex Rust 的 Responses 接口。可以先点「测试 API」，或打开「只观察」。授权 Shizuku、悬浮窗和本次屏幕共享后，默认跟随前台应用自动执行，切换应用和普通动作均不再逐步询问。也能指定一个窗口。任务可以留空，随后点悬浮窗上的「打字」输入指令。语音可选，听写结束即发出任务。可随时停止。仅限无敏感信息的测试环境。[准备与验证](docs/skydive-device.md)
+**离线听写。** 在「设置 → 语音识别」点「下载并部署」，或从文件选择器导入原版 [vosk-model-small-cn-0.22.zip](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip)（[Apache 2.0](https://alphacephei.com/vosk/models)）。下载约 42 MB，部署需预留 120 MB，校验及加载成功后占用约 65 MB。可以在本页试说或移除模型。自动模式优先使用已部署的 Vosk，其次尝试 Android 设备端识别。选择「仅本地」可禁用系统服务。选择「系统服务」后开始听写前会提示可能联网。系统服务启动失败时也可从听写弹窗直接部署。
+
+**Skydive 手机操作（实验功能）。** 对话执行模式点「＋ → 工具 → 手机操作」，也可输入 `/device` 和任务。执行模式下，模型可以调用 `operate_phone` 发起明确的手机任务，在启动面板确认后执行。支持 AIDE Native 的 Chat Completions 和 Codex Rust 的 Responses 接口。可以先点「测试 API」，或打开「只观察」。授权 Shizuku、悬浮窗和本次屏幕共享后，默认跟随前台应用自动执行，切换应用和普通动作均不再逐步询问。也能指定一个窗口。任务可以留空。点悬浮图标可查看当前输出，下方提供输入、返回 AIDE、语音三个入口。点标题收起，长按图标或标题停止。返回 AIDE 会结束共享。语音可选，听写结束即发出任务。仅限无敏感信息的测试环境。[准备与验证](docs/skydive-device.md)
 
 **Skydive 调试插件。** 在「设置 → 助手权限」连接项目沙箱或主动接入的 Android Debug 应用。可先在本机预览，再用 Codex 执行模式输入 /skydive 和任务。每个输入动作都需确认，应用只获取所选窗口的画面。[接入与验证](docs/skydive-android.md)
 
@@ -86,13 +101,13 @@
 ## 工作区里的其他工具
 
 - **版本管理**。查看提交图、跟踪状态和重命名；点击提交查看详情，从菜单管理分支、远程与 stash。
-- **终端与设备**。点顶栏 Bash 图标打开可拖动的半透明 Termux 浮窗。标准安装走 Android 系统确认；授权 Shizuku 或 Root 后可使用快速安装及项目日志等设备能力。[设备支持说明](docs/device-capabilities.md)
+- **终端与设备**。点顶栏终端图标打开可拖动的 Miuix 工具浮窗。标准安装走 Android 系统确认；授权 Shizuku 或 Root 后可使用快速安装及项目日志等设备能力。[设备支持说明](docs/device-capabilities.md)
 - **APK 工程**。从 APK 文件或已安装应用导入项目，编辑资源与 Smali，再回编译、签名、安装和运行。JADX、Apktool 等下载组件在设置中维护。
 - **个性化**。界面采用 Miuix 组件，提供液态玻璃、MD3 和经典 MD 风格，以及动态取色、强调色、触感与图标说明等开关。[界面性能实测](docs/ui-performance-audit.md)
 
 ## 从源码构建
 
-默认构建生成按需下载 Codex 的轻量 APK。项目使用 Gradle Wrapper 9.7.1、AGP 9.5.3、Android SDK 37.2 和 Build Tools 37.0.0，已在 JDK 25 下验证。设置 `ANDROID_HOME`，或在本地 `local.properties` 中指定 `sdk.dir`。
+默认构建生成按需下载 Codex 的 APK。构建机还需提供 Python 3.11+ 的 `python` 命令。首次构建将获取并校验 Termux 的 Bash 入口程序，缓存位于 Gradle 用户目录的 `aide-termux`。项目使用 Gradle Wrapper 9.7.1、AGP 9.5.3、Android SDK 37.2 和 Build Tools 37.0.0，已在 JDK 25 下验证。设置 `ANDROID_HOME`，或在本地 `local.properties` 中指定 `sdk.dir`。
 
 ```sh
 git clone https://github.com/ALKYH/AIDE.git

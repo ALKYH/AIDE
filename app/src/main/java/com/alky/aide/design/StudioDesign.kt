@@ -28,7 +28,10 @@ val studioDark = darkColorScheme(primary=Color(0xff8bd7b5), primaryContainer=Col
     onPrimaryContainer=Color(0xffcef7df), background=Color(0xff111814), surface=Color(0xff111814),
     surfaceContainerLow=Color(0xff19221c), surfaceContainer=Color(0xff202b24), surfaceContainerHigh=Color(0xff29342d))
 
-private val glyphs=mapOf(
+internal val glyphs=mapOf(
+    "tools" to "M4 3 H9 Q10 3 10 4 V9 Q10 10 9 10 H4 Q3 10 3 9 V4 Q3 3 4 3 Z M15 3 H20 Q21 3 21 4 V9 Q21 10 20 10 H15 Q14 10 14 9 V4 Q14 3 15 3 Z M4 14 H9 Q10 14 10 15 V20 Q10 21 9 21 H4 Q3 21 3 20 V15 Q3 14 4 14 Z M14 17.5 H21 M17.5 14 V21",
+    "keyboard" to "M4 5 H20 Q22 5 22 7 V17 Q22 19 20 19 H4 Q2 19 2 17 V7 Q2 5 4 5 Z M6 9 h.25 M10 9 h.25 M14 9 h.25 M18 9 h.25 M6 12 h.25 M10 12 h.25 M14 12 h.25 M18 12 h.25 M8 15.5 H16",
+    "returnApp" to "M10 4 H5 Q3 4 3 6 V18 Q3 20 5 20 H19 Q21 20 21 18 V16 M8 11 H15 Q20 11 20 6 V4 M12 7 L8 11 L12 15",
     "refresh" to "M20 10 A8 8 0 1 0 20 15 M20 4 V10 H14",
     "collapse" to "M4 10 H10 V4 M20 14 H14 V20 M10 10 L4 4 M14 14 L20 20",
     "dockClose" to "M6 5 L12 11 L18 5 M5 16 H19 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 5 16 Z",
@@ -63,7 +66,7 @@ private val glyphs=mapOf(
     "history" to "M3 10 Q4 3 12 3 Q21 3 21 12 Q21 21 12 21 Q7 21 4 17 M2 5 V11 H8 M12 7 V12 L16 15",
     "skill" to "M12 2 L14.8 9.2 L22 12 L14.8 14.8 L12 22 L9.2 14.8 L2 12 L9.2 9.2 Z",
     "file" to "M5 2 H14 L19 7 V22 H5 Z M14 2 V8 H19 M8 13 H16 M8 17 H14",
-    "check" to "M3 12 L9 18 L21 5", "term" to "M3 4 H21 V20 H3 Z M6 9 L9 12 L6 15 M12 15 H17",
+    "check" to "M3 12 L9 18 L21 5", "term" to "M6 4 H18 Q22 4 22 8 V16 Q22 20 18 20 H6 Q2 20 2 16 V8 Q2 4 6 4 Z M6.5 9 L9.5 12 L6.5 15 M12.5 15 H17",
     "info" to "M12 21 A9 9 0 1 0 12 3 A9 9 0 0 0 12 21 Z M12 11 V16 M12 7 V8",
     "model" to "M12 2 L21 7 V17 L12 22 L3 17 V7 Z M3 7 L12 12 L21 7 M12 12 V22",
     "save" to "M3 3 H17 L21 7 V21 H3 Z M7 3 V9 H16 V3 M7 21 V14 H17 V21",

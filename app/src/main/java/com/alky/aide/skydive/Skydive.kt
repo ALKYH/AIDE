@@ -22,6 +22,7 @@ internal enum class SkyTool(val wire:String, val grant:String, val purpose:Strin
     Tap("skydive_tap","sandbox_tap","Tap a pixel in the latest frame.","frame","x","y"),
     Swipe("skydive_swipe","sandbox_swipe","Swipe from x,y to endX,endY on the latest frame.","frame","x","y","endX","endY"),
     Type("skydive_type","sandbox_type","Insert plain non-secret text into the focused field.","frame","text"),
+    OpenApp("skydive_open_app","device_launch","Open or switch to a launcher application by its exact visible name or package. Use text for that name. Only for apps needed for this task. Check the returned foreground.","frame","text"),
     Back("skydive_back","sandbox_back","Request Back in the selected app only.","frame");
 
     fun definition():JSONObject {
@@ -51,6 +52,7 @@ internal enum class SkyTool(val wire:String, val grant:String, val purpose:Strin
                 coords[field]=value
             }
         }
+        if(this==OpenApp)require(args.getString("text").let {it.isNotBlank() && it.length<=128 && it.none(Char::isISOControl)}){"应用名无效"}
         if(this==Swipe)require(coords["x"]!=coords["endX"] || coords["y"]!=coords["endY"]){"滑动距离为零"}
         return SkyAction(this,args.optString("frame"),coords,args.optString("text"))
     }
@@ -105,6 +107,7 @@ internal class SkydiveTurn(private val port:SkydivePort, private val clock:()->L
                 SkyTool.Tap -> "点击 "+action.coordinates.values.joinToString()
                 SkyTool.Swipe -> "滑动 "+action.coordinates.values.joinToString()
                 SkyTool.Type -> "输入 "+JSONObject.quote(action.text)
+                SkyTool.OpenApp -> "切换到 "+action.text
                 SkyTool.Back -> "在目标应用内返回"
             }
             if(!approve(SkyPrompt(port.target+"\n"+detail,before,action))){

@@ -44,6 +44,19 @@ class SpeechSessionTest {
         assertTrue(edits.isEmpty())
     }
 
+    @Test fun partialWithoutReadyAllowsManualFinishButNeverCommitsOnError(){
+        val edits=mutableListOf<String>()
+        val session=SpeechSession(edits::add)
+        session.onPartialResults(result("测试"))
+        session.onPartialResults(result(""))
+        assertEquals(SpeechPhase.Listening,session.phase)
+        assertEquals("测试",session.preview)
+        session.finish()
+        assertEquals(SpeechPhase.Finishing,session.phase)
+        session.onError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertTrue(edits.isEmpty())
+    }
+
     @Test fun rejectedEditReportsAnError(){
         val session=SpeechSession {false}
         session.onResults(result("这段内容太长"))

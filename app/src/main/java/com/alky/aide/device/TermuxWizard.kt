@@ -45,7 +45,7 @@ internal fun InstallTermuxAction(context:ComponentActivity,largePages:Boolean,fe
             else if(context.packageManager.canRequestPackageInstalls())install()
             else sources.launch(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+context.packageName)))
         }catch(e:Exception){feedback(e.localizedMessage.orEmpty())}
-    },enabled=!preparing,emphasis=WorkbenchEmphasis.Primary){Text(if(largePages)"获取兼容版 Termux" else if(preparing)"正在准备安装包…" else "下载并安装 Termux")}
+    },enabled=!preparing,emphasis=WorkbenchEmphasis.Primary){Text(if(largePages)"获取兼容版 Termux" else if(preparing)"正在准备安装包…" else "下载并安装完整 Termux")}
 }
 
 @Composable
@@ -84,7 +84,7 @@ fun TermuxWizard(ws:Workspace,sdk:String,actionLabel:String="安装 SDK 和工�
     }
     val waiting=state in setOf("checking","installing")
     val summary=when {
-        version==null->"尚未安装 Termux"
+        version==null->"尚未安装完整 Termux"
         !allowed->"尚未授予 Termux 命令权限"
         checkedSdk!=sdk || state=="checking"->"正在检测 SDK $sdk"
         state=="ready"->"构建环境已就绪"
@@ -96,7 +96,8 @@ fun TermuxWizard(ws:Workspace,sdk:String,actionLabel:String="安装 SDK 和工�
     val current=details.takeIf {allowed && checkedSdk==sdk}.orEmpty()
     val source=TerminalSource("构建环境",listOf(summary,current).filter(String::isNotBlank).joinToString("\n"),job)
     PageTerminalOutput(source)
-    SettingsSection("终端"){
+    TermuxInstallation(context)
+    SettingsSection("完整 Termux · 编译与包管理"){
         SettingsInfo("Termux",version?.let {"已安装 $it"} ?: if(largePages)"请安装支持 16 KB 内存页的 Google Play 版" else "可从 F-Droid 下载稳定版")
         if(version==null)SettingsForm {InstallTermuxAction(context,largePages){feedback=it}}
         else if(largePages && version?.startsWith("0.1")==true)

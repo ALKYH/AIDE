@@ -27,10 +27,35 @@ Gradle Wrapper scripts and bootstrap JAR are distributed by the Gradle project.
 https://github.com/gradle/gradle/blob/master/LICENSE
 
 Additional libraries resolved by Gradle are declared in app/build.gradle.kts.
-Tools obtained on demand, including Termux, JADX and Apktool, retain their
+Optional external tools, including the Termux app, JADX and Apktool, retain their
 upstream licenses. Repository links are also available in the app settings.
 
 MicroPython WebAssembly (PyScript build 1.29.0-6), with ulab.
 https://www.npmjs.com/package/@micropython/micropython-webassembly-pyscript/v/1.29.0-6
 License texts under app/src/main/assets/licenses: micropython.txt, ulab.txt and emscripten.txt.
 The JavaScript loader is adapted for script evaluation and receives a locally compiled Wasm module.
+
+GNU Bash 5.3.20 from Termux, packaged as libaidebash.so
+Copyright (C) 1987–2025 Free Software Foundation, Inc.
+GNU General Public License version 3 or later, without warranty.
+The executable runs as a separate process. The original license is included at
+app/src/main/assets/third-party/bash/COPYING.
+The corresponding GNU source, official patches and Termux build scripts are
+distributed with this release as AIDE-Termux-Bash-5.3.20-sources.zip.
+For the package recipe and build instructions see docs/termux-bash.md.
+https://github.com/termux/termux-packages/tree/1e6ed3cb18671944a9fc546e1f0febb84a0a848f/packages/bash
+
+Optional runtime libraries fetched from the Termux bootstrap archive
+GNU Readline (GPL 3.0), GNU libiconv (LGPL 2.1 / GPL 3.0), ncurses (MIT)
+and libandroid-support (Apache 2.0 / MIT). Upstream packaging and sources:
+https://github.com/termux/termux-packages/tree/1e6ed3cb18671944a9fc546e1f0febb84a0a848f/packages
+
+Vosk Android 0.3.75 and optional vosk-model-small-cn-0.22
+Alpha Cephei. Apache License, Version 2.0.
+https://github.com/alphacep/vosk-api
+https://alphacephei.com/vosk/models
+
+Java Native Access 5.18.1
+Apache License, Version 2.0. Also available under LGPL 2.1 or later.
+https://github.com/java-native-access/jna/tree/5.18.1
+License notice included at app/src/main/assets/licenses/jna.txt.

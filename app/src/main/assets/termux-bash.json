@@ -1,0 +1,60 @@
+{
+  "tag": "bootstrap-2026.12.13-r1+apt.android-7",
+  "version": "5.3.20",
+  "packs": {
+    "arm64-v8a": {
+      "asset": "bootstrap-aarch64.zip",
+      "size": 33134919,
+      "sha256": "0a8e54d74183e906585d81e00fb12366b0ded42deb1ff19d43ca3250cb5d1639",
+      "bash": {
+        "size": 880416,
+        "sha256": "0365ac23661e9b31a229d553eddbf7a9b68e6d1f0eef23aa7061b478acbce7df"
+      },
+      "libraries": {
+        "libiconv.so": {
+          "size": 1083488,
+          "sha256": "540df15e445f9117ce757dedf54fefd93c4db34ecf2caf06ef1cb397ac6fc940"
+        },
+        "libreadline.so.8.3": {
+          "size": 321912,
+          "sha256": "7437d5e30e2a326f3000286295cb9ba30a2e45f9ca5a91feba9ec12d0f1a161d"
+        },
+        "libncursesw.so.6.5": {
+          "size": 384496,
+          "sha256": "795f855f5a988d9e89116847b2c9aa03720cedbc02026259ca735be25398c4c5"
+        },
+        "libandroid-support.so": {
+          "size": 20736,
+          "sha256": "739cf829511d71dafd6c67fdbb70f3f0c6048642ea2e1967790ee961fde14430"
+        }
+      }
+    },
+    "x86_64": {
+      "asset": "bootstrap-x86_64.zip",
+      "size": 33007840,
+      "sha256": "bc203962f5e4ce5d2874ad4ec8cbec645b1de46fd2c6d638e6cfa4384edde51b",
+      "bash": {
+        "size": 841744,
+        "sha256": "9f7e99e26a5b0d3ae5d516e37a3924c920f6456cdc1cab6561b7b4b8344bfeae"
+      },
+      "libraries": {
+        "libiconv.so": {
+          "size": 1086168,
+          "sha256": "f0249ad6370e86b8f0917613b3cca9e8deae3444921b782a8e3b229b870c2509"
+        },
+        "libreadline.so.8.3": {
+          "size": 308584,
+          "sha256": "f8b0eb7ef121241c400824c0cc59e1eb2c02ca8901d526d428d41ee20fc40a13"
+        },
+        "libncursesw.so.6.5": {
+          "size": 384896,
+          "sha256": "79789fd21d13b82fa87d6373382c815b3d97838962351ab3ec2f7f77edf79c09"
+        },
+        "libandroid-support.so": {
+          "size": 20640,
+          "sha256": "f0f44e60090b07b3536729993fad94bb6127ff1c6f70188f5c6dab6a33b85dda"
+        }
+      }
+    }
+  }
+}

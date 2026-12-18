@@ -3,6 +3,13 @@ package com.alky.aide
 import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -20,6 +27,85 @@ class AgentInteractionUiTest {
         return ActivityScenario.launch<Studio>(Intent(context, Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).onActivity { activity ->
             activity.setContent { AideTheme(context.getSharedPreferences("test-agent-theme",0),false) { content() } }
+        }
+    }
+
+    @Test fun tappingInlineChoiceRespondsDirectlyExactlyOnce(){
+        val question=AgentQuestion("要使用哪种布局？",listOf("列表","网格"))
+        show { QuestionDock(question,custom={},stop=null) }.use {
+            ui.onNodeWithText("网格").performClick()
+            assertTrue(question.answer.isCompleted)
+            ui.onNodeWithText("列表").performClick()
+            assertEquals("网格",runBlocking {question.answer.await()})
+        }
+    }
+
+    @Test fun inlineCustomAnswerDoesNotSelectOrSkip(){
+        val question=AgentQuestion("目标版本",listOf("开发版","正式版"))
+        var opened=false
+        show { QuestionDock(question,custom={opened=true},stop=null) }.use {
+            ui.onNodeWithText("自定义回答").performClick()
+            assertTrue(opened)
+            assertFalse(question.answer.isCompleted)
+            ui.onNodeWithText("跳过").performClick()
+            assertTrue(question.answer.isCompleted)
+            assertNull(runBlocking {question.answer.await()})
+        }
+    }
+
+    @Test fun checklistUpdatesAndSurvivesTimelineReopen(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="task-test-"+java.util.UUID.randomUUID()
+        try{
+            val store=context.getSharedPreferences(key,0)
+            val timeline=ChatTimeline(store)
+            var steps by mutableStateOf(listOf("✓ · 读取源码","进行中 · 运行测试","待处理 · 检查报告"))
+            show { ChatPlan(steps,live=true) }.use {
+                ui.onNodeWithText("1/3").assertIsDisplayed()
+                ui.onNodeWithText("任务清单").performClick()
+                ui.onNodeWithText("读取源码").assertIsDisplayed()
+                ui.runOnIdle {steps=listOf("✓ · 读取源码","✓ · 运行测试","进行中 · 检查报告")}
+                ui.onNodeWithText("2/3").assertIsDisplayed()
+            }
+            timeline.savePlan("alpha",steps)
+            assertEquals(steps,ChatTimeline(store).readPlan("alpha"))
+            assertTrue(ChatTimeline(store).readPlan("beta").isEmpty())
+            timeline.savePlan("alpha",emptyList())
+            assertTrue(timeline.readPlan("alpha").isEmpty())
+        }finally {context.deleteSharedPreferences(key)}
+    }
+
+    @Test fun toolCardKeepsItsHeightUntilAndAfterCompletion(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="tool-test-"+java.util.UUID.randomUUID()
+        val timeline=ChatTimeline(context.getSharedPreferences(key,0))
+        val id=timeline.startCall("read_file",JSONObject().put("path","main.kt"),"turn")
+        var height=0
+        try{
+            show {
+                Box(Modifier.onSizeChanged {height=it.height}){
+                    ToolActivityCard(id,timeline,toolRecord(timeline,id),pending=false){}
+                }
+            }.use {
+                ui.onNodeWithText("执行中").assertIsDisplayed()
+                val initial=ui.runOnIdle {height}
+                assertTrue(initial>0)
+                ui.runOnIdle {timeline.finishCall(id,"ok","已读取 main.kt","x".repeat(6000))}
+                ui.onNodeWithText("已完成").assertIsDisplayed()
+                assertEquals(initial,ui.runOnIdle {height})
+            }
+        }finally {context.deleteSharedPreferences(key)}
+    }
+
+    @Test fun toolOutputFollowsTheLatestMeasuredLine(){
+        var log by mutableStateOf("首行")
+        show {FollowingLog(log,Modifier.height(40.dp))}.use {
+            ui.runOnIdle {log=List(20){"line "+it}.joinToString("\n")}
+            ui.waitForIdle()
+            val axis=ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+                .fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue(axis.maxValue()>0f)
+            assertEquals(axis.maxValue(),axis.value(),1f)
         }
     }
 

@@ -147,7 +147,13 @@ class ProjectGit(private val ws:Workspace) {
                     if(path!=null && oldPath!=null){
                         fmt.pathFilter=org.eclipse.jgit.treewalk.filter.PathFilterGroup.createFromStrings(listOf(oldPath,path))
                     }else if(path!=null)fmt.pathFilter=org.eclipse.jgit.treewalk.filter.PathFilter.create(path)
-                    val entries=if(oldPath!=null)fmt.scanWithRenames(repo,previous,next) else fmt.scan(previous,next)
+                    val matches=if(oldPath!=null)fmt.scanWithRenames(repo,previous,next) else fmt.scan(previous,next)
+                    // A JGit PathFilter also matches descendants. Only format the exact file(s)
+                    // requested, including deleted files which cannot be checked with isDirectory.
+                    val entries=if(path==null)matches else {
+                        val allowed=setOfNotNull(path,oldPath,org.eclipse.jgit.diff.DiffEntry.DEV_NULL)
+                        matches.filter {it.oldPath in allowed && it.newPath in allowed}
+                    }
                     truncated=entries.size>40
                     try {entries.take(40).forEach(fmt::format)}
                     catch(e:java.io.EOFException){if(e!==full)throw e;truncated=true}

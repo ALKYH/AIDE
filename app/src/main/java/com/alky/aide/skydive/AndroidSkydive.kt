@@ -15,7 +15,7 @@ internal class AndroidSkydive(private val session:SandboxSession, private val gr
     override val target=session.targetName
     override fun authorized(tool:SkyTool):Boolean {
         val allowed=grants()
-        return session.ready && session.lease==lease && session.skydiveEnabled && session.allowInspect &&
+        return tool!=SkyTool.OpenApp && session.ready && session.lease==lease && session.skydiveEnabled && session.allowInspect &&
             "sandbox_frame" in allowed && "sandbox_inspect" in allowed &&
             (tool==SkyTool.Observe || (session.allowInput && tool.grant in allowed))
     }
@@ -49,7 +49,7 @@ internal class AndroidSkydive(private val session:SandboxSession, private val gr
             SkyTool.Type -> 4
             SkyTool.Swipe -> 8
             SkyTool.Back -> 9
-            SkyTool.Observe -> error("观察不能作为操作")
+            SkyTool.OpenApp,SkyTool.Observe -> error("观察不能作为操作")
         })
         for((key,value) in action.coordinates)
             args.putFloat(key,value/(if(key.endsWith("x",true))479f else 799f))
