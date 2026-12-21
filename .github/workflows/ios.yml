@@ -29,6 +29,8 @@ jobs:
           ./gradlew -PiosOnly :shared:compileKotlinIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64
       - name: Run shared tests on iOS
         run: ./gradlew -PiosOnly :shared:iosSimulatorArm64Test
+      - name: Release compiler memory before starting CoreSimulator
+        run: ./gradlew --stop
       - name: Build SwiftUI host
         run: |
           command -v xcodegen || brew install xcodegen

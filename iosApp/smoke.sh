@@ -10,11 +10,17 @@ print(*next((d["deviceTypeIdentifier"], runtime) for runtime in sorted(runtimes,
            if ".iOS-" in runtime for d in runtimes[runtime] if d["name"].startswith("iPhone")))
 ')"
 device="$(xcrun simctl create "AIDE CI" "$type" "$runtime")"
-trap 'xcrun simctl delete "$device"' EXIT
-# A fresh runtime can spend minutes finishing unrelated setup after the
-# installer is already available. Wait for the services we actually use.
+cleanup() {
+  if [[ "$?" != 0 ]]; then
+    xcrun simctl spawn "$device" log show --last 3m --style compact \
+      --predicate 'process == "AIDE" OR eventMessage CONTAINS "com.alky.aide"' | tail -n 80 || true
+  fi
+  xcrun simctl delete "$device"
+}
+trap cleanup EXIT
+# Let SpringBoard finish the first boot before launching under its watchdog.
 echo "Starting simulator $device"
-xcrun simctl boot "$device"
+xcrun simctl bootstatus "$device" -b
 for attempt in {1..60}; do
   if xcrun simctl install "$device" "$app"; then break; fi
   if [[ "$attempt" == 60 ]]; then exit 1; fi
@@ -38,6 +44,7 @@ capture_editor() {
     sleep 3
     kill -0 "$pid"
     if xcrun simctl io "$device" screenshot "$frame" && "$check" "$frame"; then
+      kill -0 "$pid"
       return 0
     fi
   done
