@@ -6,13 +6,13 @@
 
 Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑、直连模型和远程开发，Git、构建任务与交互式终端由你自己的开发主机提供。
 
-[![下载 Android APK](https://img.shields.io/badge/Android_APK-2.2.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.0/AIDE-v2.2.0-release.apk)
-[![下载 iOS IPA · 需要重签](https://img.shields.io/badge/iOS_IPA-2.2.0_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.0/AIDE-v2.2.0-ios-arm64-resign.ipa)
+[![下载 Android APK](https://img.shields.io/badge/Android_APK-2.2.2-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.2/AIDE-v2.2.2-release.apk)
+[![下载 iOS IPA · 需要重签](https://img.shields.io/badge/iOS_IPA-2.2.2_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.2/AIDE-v2.2.2-ios-arm64-resign.ipa)
 ![KMP](https://img.shields.io/badge/Kotlin-Multiplatform-6549a5?style=flat-square&logo=kotlin&logoColor=white)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-[下载与校验](https://github.com/ALKYH/AIDE/releases/tag/v2.2.0) · [iOS 安装和源码编译](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) · [远程开发主机](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/remote/README.md) · [工具链方案](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
+[下载与校验](https://github.com/ALKYH/AIDE/releases/tag/v2.2.2) · [iOS 安装和源码编译](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) · [远程开发主机](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/remote/README.md) · [工具链方案](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 </div>
 
@@ -20,8 +20,8 @@ Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑�
 
 | 平台 | 安装方式 | 在哪里运行项目 |
 | --- | --- | --- |
-| Android 10+ | 下载 Release 中的 `AIDE-v2.2.0-release.apk`，确认签名后安装 | 手机本地工具链或 Termux |
-| iPhone · iOS 16+ | 下载 ARM64 预览版 `AIDE-v2.2.0-ios-arm64-resign.ipa`，用自己的 Apple 开发签名和匹配的描述文件重签后安装 | 连接个人开发主机执行任务 |
+| Android 10+ | 下载 Release 中的 `AIDE-v2.2.2-release.apk`，确认签名后安装 | 手机本地工具链或 Termux |
+| iPhone · iOS 16+ | 下载 ARM64 预览版 `AIDE-v2.2.2-ios-arm64-resign.ipa`，用自己的 Apple 开发签名和匹配的描述文件重签后安装 | 连接个人开发主机执行任务 |
 | Apple Silicon Mac | 下载 [最近成功的模拟器构建](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp+is%3Asuccess) 的 `AIDE-iOS-Simulator`，解压后把 AIDE.app 拖入模拟器 | 可直连本机运行的开发服务 |
 
 > [!WARNING]
@@ -30,11 +30,11 @@ Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑�
 <details>
 <summary>核对 Android 签名和安装包完整性</summary>
 
-在 Android SDK Build Tools 中运行 `apksigner verify --print-certs AIDE-v2.2.0-release.apk`。当前发布证书的 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。各版本文件的 SHA-256 见对应 Release 的校验文件或说明。iOS 包请在重签前校验。
+在 Android SDK Build Tools 中运行 `apksigner verify --print-certs AIDE-v2.2.2-release.apk`。当前发布证书的 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。各版本文件的 SHA-256 见对应 Release 的校验文件或说明。iOS 包请在重签前校验。
 
 </details>
 
-## iOS 2.2.0 开发预览
+## iOS 2.2.2 开发预览
 
 <p align="center">
   <img src="docs/images/ios-220-editor.png" width="30%" alt="iOS 本机 Kotlin 编辑器">
@@ -46,9 +46,9 @@ Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑�
 - **直接与模型对话。** 点「配置模型服务」，填写兼容 Chat Completions 的地址，获取模型列表或手填模型 ID。测试连接并保存后即可发问。支持流式回复、补充、停止、历史分支和按轮撤销。文件读写、Git 和任务调用需要逐次批准。
 - **连接已有仓库。** 在「设置 → 开发环境」连接自己的主机，查看提交图、暂存和提交、切换分支、拉取与推送。在「产出」运行主机配置的任务。独立授权后，顶栏终端可交互操作远程 Bash。构建产物保留在主机上。
 
-iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp)。[共享层和模拟器测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/runs/50805103627)
+iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp)。[共享层和模拟器测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml?query=branch%3Aios-v2.2.2)
 
-## Android 2.2.0
+## Android 2.2.2
 
 <div align="center">
 
@@ -62,11 +62,17 @@ iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-k
 
 </div>
 
-### 2.2.0 新功能
+### 2.2.2 新功能
+
+- **独立启动 Skydive**　从桌面打开，授权后直接在悬浮窗输入任务，无需打开项目。可在本地打开应用或点击名称唯一的按钮。[使用与授权说明](docs/skydive-device.md)
+- **长任务与实时交互**　执行过程中保留目标和进度，结束前重新读取画面核对结果。证据不足时暂停并说明原因。可选用实时模型连接和本地语音打断。
+- **对话阅读体验**　工具卡原地展开，在卡内滚动查看输出。消息、输入框和 Markdown 使用统一的间距与圆角，代码块、引用和表格适配明暗主题。
+
+### Android 基础功能
 
 - **工具详情与终端**　点右上角终端图标查看当前工具、运行时间、参数摘要和日志。切换到「终端命令」可在项目目录里运行手动命令。在「管理环境」下载或导入[内置 Termux Bash](docs/termux-bash.md)。支持 ARM64 和 x86_64。完整包管理、JDK、Gradle 和独立工具链继续使用外部 Termux。
 - **工具安全审查**　在「设置 → 工具安全审查」选择敏感操作审批、逐次审批或只读模式。可为单个工具设置禁止或每次询问，并限制敏感文件、路径和命令片段。审批仅对当前请求有效，关闭弹窗视为拒绝。审查记录只保留时间、工具和决定。命令片段匹配不能隔离脚本，执行前仍要核对命令及权限。
-- **对话**　运行中的工具卡保持折叠高度，输出在卡片内自动跟随，点卡片查看完整记录。在线助手可提出选择题，点选、编辑或跳过均可。多步骤任务支持按轮保存和展开清单。支持工具调用的模型可以使用 `/clarify` 发起需求澄清。
+- **对话**　工具输出在卡片内自动跟随，点按可展开至视口高度的三分之二。在线助手可提出选择题，点选、编辑或跳过均可。多步骤任务支持按轮保存和展开清单。支持工具调用的模型可以使用 `/clarify` 发起需求澄清。
 - **手机操作与语音**　悬浮窗收起时只显示一个可拖动图标，展开后显示当前输出和三个操作入口。可在「设置 → 语音识别」部署普通话离线模型。
 
 <p align="center">
