@@ -30,6 +30,34 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun sharedCodeEditorKeepsSelectionAndNavigationOnAndroid() {
+        var text by mutableStateOf("fun main() {\n    print(1)\n}")
+        var jump by mutableStateOf<SourceIssue?>(null)
+        var picked: IntRange? = null
+        show {
+            androidx.compose.foundation.layout.Column {
+                SourceEditor("Main.kt", text, { text = it }, 14, true, 4,
+                    jump = jump, selected = { picked = it }, onJumped = { jump = null })
+            }
+        }.use {
+            val editor = ui.onNodeWithContentDescription("源码编辑器")
+            editor.assertIsDisplayed().performTextReplacement("val first = 1\nval next = 2")
+            ui.runOnIdle {
+                assertEquals("val first = 1\nval next = 2", text)
+                jump = findInText("Main.kt", text, "next", 1).single()
+            }
+            ui.waitUntil(5000) { jump == null }
+            ui.onNodeWithText("Ln 2   Col 5").assertExists()
+            editor.performTextInputSelection(androidx.compose.ui.text.TextRange(18, 22))
+            ui.runOnIdle { assertEquals(18 until 22, picked) }
+            ui.onNodeWithContentDescription("增加缩进").performClick()
+            ui.runOnIdle {
+                assertEquals("val first = 1\nval      = 2", text)
+                assertNull(picked)
+            }
+        }
+    }
+
     @Test fun tappingInlineChoiceRespondsDirectlyExactlyOnce(){
         val question=AgentQuestion("要使用哪种布局？",listOf("列表","网格"))
         show { QuestionDock(question,custom={},stop=null) }.use {

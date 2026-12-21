@@ -68,7 +68,9 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    androidTestImplementation("androidx.test:runner:1.7.0")
+    // Android 17 removed the hidden InputManager.getInstance used by older Espresso.
+    androidTestImplementation("androidx.test:runner:1.8.0-alpha04")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
