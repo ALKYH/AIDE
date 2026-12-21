@@ -6,6 +6,20 @@ import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 
 class AppleProjectFilesTest {
+    @Test fun conversationsArePrivateToTheWorkspace() = runBlocking {
+        val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "aide-chat-${Random.nextLong()}"
+        val store = AppleArchive(root)
+        try {
+            val book = ChatBook(listOf(ChatThread(listOf(ChatTurn("查看文件", answer = "OK")), draft = "继续")))
+            store.save("server/project", book)
+            assertEquals(book, AppleArchive(root).load("server/project"))
+            assertEquals(ChatBook(), store.load("local"))
+        } finally {
+            FileSystem.SYSTEM.deleteRecursively(root)
+        }
+    }
+
+
     @Test fun saveReopenAndRejectStaleEdits() = runBlocking {
         val fs = FileSystem.SYSTEM
         val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "aide-test-${Random.nextLong()}"

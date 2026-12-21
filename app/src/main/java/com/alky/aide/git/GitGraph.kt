@@ -10,9 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -231,26 +228,8 @@ private data class GitPrompt(val action:String,val target:String="",val label:St
     val scheme=MaterialTheme.colorScheme
     val colors=listOf(scheme.primary,scheme.tertiary,scheme.secondary,scheme.onSurfaceVariant)
     var menu by remember(node.id){mutableStateOf(false)}
-    val lane=node.before.indexOf(node.id)
     Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel="提交操作",onLongClick={menu=true},onClick=click).height(if(compact)48.dp else 68.dp),verticalAlignment=Alignment.CenterVertically){
-        Box(Modifier.width((16+lanes.coerceAtMost(6)*12).dp).horizontalScroll(scroll)){
-        Canvas(Modifier.width((16+lanes*12).dp).fillMaxHeight()){
-            fun x(i:Int)=(12+i*12).dp.toPx()
-            val mid=size.height/2
-            fun edge(i:Int,j:Int,from:Float,to:Float){
-                val c=(from+to)/2
-                val path=Path().apply {moveTo(x(i),from);cubicTo(x(i),c,x(j),c,x(j),to)}
-                drawPath(path,colors[j%colors.size],style=Stroke(2.dp.toPx()))
-            }
-            node.before.forEachIndexed {i,id->
-                val j=node.after.indexOf(id)
-                if(id==node.id){if(node.hasChild)edge(i,i,0f,mid)} else if(j>=0)edge(i,j,0f,size.height)
-            }
-            node.parents.forEach {p->val j=node.after.indexOf(p);if(j>=0)edge(lane,j,mid,size.height)}
-            drawCircle(colors[lane%colors.size],5.dp.toPx(),Offset(x(lane),mid))
-            if(node.parents.size>1)drawCircle(scheme.surface,2.5.dp.toPx(),Offset(x(lane),mid))
-        }
-        }
+        CommitLanes(node,lanes,scroll,colors,scheme.surface)
         Column(Modifier.weight(1f).padding(horizontal=6.dp),verticalArrangement=Arrangement.Center){
             Text(node.title,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){

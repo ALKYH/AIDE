@@ -20,11 +20,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-internal fun gitLetter(status:String)=when(status){
-    "未跟踪"->"U";"新增"->"A";"修改"->"M";"删除"->"D";"重命名"->"R";"复制"->"C"
-    "冲突"->"!";"已忽略"->"I";"已跟踪"->"=";else->"?"
-}
-
 @Composable internal fun GitStatusMark(status:String,layer:String=""){
     val colors=MaterialTheme.colorScheme
     val ink=when(status){"删除","冲突"->colors.error;"已跟踪","已忽略"->colors.onSurfaceVariant;else->colors.primary}

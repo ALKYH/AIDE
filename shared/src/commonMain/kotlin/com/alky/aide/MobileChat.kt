@@ -1,0 +1,285 @@
+package com.alky.aide
+
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+@Serializable
+internal data class Reference(val label: String, val code: String)
+
+@Serializable
+internal data class FileEdit(val path: String, val before: String, val after: String)
+
+@Serializable
+internal data class Receipt(val name: String, val text: String, val failed: Boolean = false)
+
+@Serializable
+internal data class ChatTurn(
+    val question: String,
+    val reference: Reference? = null,
+    val answer: String = "",
+    val receipts: List<Receipt> = emptyList(),
+    val edits: List<FileEdit> = emptyList(),
+    val supplements: List<String> = emptyList(),
+    val error: String = "",
+    val undone: Boolean = false,
+) {
+    fun prompt() = question + (reference?.let { "\n\n引用 · ${it.label}\n${it.code}" } ?: "")
+    fun history() = listOf(
+        params("role" to "user", "content" to (listOf(prompt()) + supplements).joinToString("\n")),
+        params("role" to "assistant", "content" to answer.ifBlank {
+            receipts.joinToString("\n") { it.name + " · " + it.text.takeLast(500) }
+        })
+    )
+}
+
+@Serializable
+internal data class ChatThread(
+    val turns: List<ChatTurn> = emptyList(),
+    val draft: String = "",
+    val reference: Reference? = null,
+) {
+    val title get() = turns.firstOrNull()?.question?.take(40) ?: draft.take(40).ifBlank { "新对话" }
+}
+
+@Serializable
+internal data class ChatBook(
+    val threads: List<ChatThread> = listOf(ChatThread()),
+    val model: String = "",
+)
+
+internal data class Review(val title: String, val detail: String, val decision: CompletableDeferred<Boolean>)
+
+internal class MobileChat(
+    private val remote: RemoteProject?,
+    val info: ServiceInfo?,
+    initial: ChatBook,
+    private val dirty: (String) -> Boolean,
+    private val refresh: suspend () -> Unit
+) {
+    var book by mutableStateOf(initial.copy(model = initial.model.takeIf { it in info?.models.orEmpty() }
+        ?: info?.models?.firstOrNull().orEmpty()))
+        private set
+    val thread get() = book.threads.first()
+    var active by mutableStateOf(false)
+        private set
+    var review by mutableStateOf<Review?>(null)
+        private set
+    var live by mutableStateOf<Receipt?>(null)
+        private set
+    var queued by mutableStateOf("")
+        private set
+    var notice by mutableStateOf("")
+    private var job: Job? = null
+    private var changed = false
+
+    private fun update(next: ChatThread) {
+        book = book.copy(threads = listOf(next) + book.threads.drop(1))
+    }
+    private fun revise(change: (ChatTurn) -> ChatTurn) {
+        update(thread.copy(turns = thread.turns.dropLast(1) + change(thread.turns.last())))
+    }
+    fun draft(text: String) = update(thread.copy(draft = text.take(16000)))
+    fun attach(ref: Reference?) = update(thread.copy(reference = ref))
+    fun model(name: String) { if (!active && name in info?.models.orEmpty()) book = book.copy(model = name) }
+
+    fun select(index: Int) {
+        if (active) return
+        val current = book.threads[index]
+        book = book.copy(threads = listOf(current) + book.threads.filterIndexed { i, _ -> i != index })
+    }
+
+    fun newThread(fork: Int? = null) {
+        if (active) return
+        val history = fork?.let { thread.turns.take(it + 1).map { turn -> turn.copy(edits = emptyList()) } }.orEmpty()
+        book = book.copy(threads = listOf(ChatThread(history)) + book.threads.filter { it != ChatThread() })
+    }
+
+    fun removeThread(index: Int) {
+        if (!active) book = book.copy(threads = book.threads.filterIndexed { i, _ -> i != index }.ifEmpty { listOf(ChatThread()) })
+    }
+
+    fun stop() { job?.cancel() }
+    fun supplement() {
+        if (!active || queued.isNotBlank() || thread.draft.isBlank()) return
+        queued = thread.draft
+        draft("")
+    }
+
+    private suspend fun approve(title: String, details: String): Boolean {
+        val gate = Review(title, details, CompletableDeferred())
+        review = gate
+        return try { withTimeoutOrNull(180000) { gate.decision.await() } ?: false }
+        finally { review = null }
+    }
+
+    private suspend fun call(name: String, args: JsonObject, manual: Boolean = false): String {
+        val project = requireNotNull(remote)
+        val path = args.value("path")
+        val task = args.value("task")
+        val caption = when (name) {
+            "run_task" -> "运行任务 · $task"
+            "read_file" -> "读取文件 · $path"
+            "list_files" -> "列出文件"
+            "git_status" -> "Git 变更"
+            "git_diff" -> "工作区差异 · $path"
+            "replace_text" -> "修改文件 · $path"
+            else -> "未知工具 · $name"
+        }
+        var receipt = Receipt(caption, "")
+        try {
+            if (name == "run_task") require(task in info?.tasks.orEmpty()) { "服务端未授权此任务" }
+            if (!manual) {
+                val detail = when (name) {
+                    "replace_text" -> "替换前\n${args.value("before")}\n\n替换后\n${args.value("after")}"
+                    "run_task" -> "在远程工程执行任务，输出将发送给当前模型。"
+                    else -> "将结果提供给当前模型。"
+                }
+                check(approve(caption, detail)) { "已拒绝或确认超时" }
+            }
+            live = receipt
+            val output = when (name) {
+                "list_files" -> project.list().joinToString("\n")
+                "read_file" -> project.read(path)
+                "git_status" -> project.git().changes.joinToString("\n") { "${it.path} · ${it.index.orEmpty()} ${it.worktree.orEmpty()}" }
+                "git_diff" -> project.diff(path)
+                "run_task" -> {
+                    changed = true
+                    project.execute(task) { live = receipt.copy(text = it) }.ifEmpty { "任务完成" }
+                }
+                "replace_text" -> {
+                    check(!dirty(path)) { "文件存在未保存编辑" }
+                    val before = args.value("before")
+                    val after = args.getValue("after").jsonPrimitive.content
+                    val source = project.read(path)
+                    require(before.isNotEmpty() && source.indexOf(before) >= 0 &&
+                        source.indexOf(before) == source.lastIndexOf(before)) { "原文缺失或不唯一" }
+                    val next = source.replaceFirst(before, after)
+                    val edits = thread.turns.last().edits
+                    val first = edits.firstOrNull { it.path == path }
+                    check(first == null || first.after == source) { "文件已被其他操作更改" }
+                    project.save(path, next, source)
+                    changed = true
+                    revise { it.copy(edits = edits.filterNot { e -> e.path == path } +
+                        FileEdit(path, first?.before ?: source, next)) }
+                    "已修改 $path"
+                }
+                else -> error("工具不可用")
+            }
+            receipt = receipt.copy(text = output.takeLast(24000))
+            return output.take(16000)
+        } catch (e: CancellationException) {
+            receipt = receipt.copy(text = "已停止", failed = true)
+            throw e
+        } catch (e: Exception) {
+            receipt = receipt.copy(text = listOfNotNull(live?.text?.takeLast(8000), e.message).joinToString("\n"), failed = true)
+            if (manual) throw e
+            return "操作未完成 · ${receipt.text}"
+        } finally {
+            live = null
+            revise { it.copy(receipts = it.receipts + receipt) }
+        }
+    }
+
+    private suspend fun converse(project: RemoteProject, turn: ChatTurn) {
+        check(book.model.isNotBlank()) { "请先在服务端配置模型" }
+        val messages = thread.turns.dropLast(1).filter { !it.undone && it.error.isBlank() &&
+            !it.question.startsWith("/") }.takeLast(16).flatMap { it.history() }.toMutableList()
+        messages.add(params("role" to "user", "content" to turn.prompt()))
+        repeat(10) {
+            val prefix = thread.turns.last().answer.let { if (it.isEmpty()) it else it + "\n\n" }
+            val result = project.chat(book.model, messages) { text ->
+                revise { it.copy(answer = prefix + text) }
+            }
+            val calls = result["calls"]?.jsonArray.orEmpty()
+            messages.add(buildJsonObject {
+                put("role", "assistant")
+                put("content", result.value("text"))
+                if (calls.isNotEmpty()) put("tool_calls", JsonArray(calls))
+            })
+            for (entry in calls) {
+                val fn = entry.jsonObject.getValue("function").jsonObject
+                val output = call(fn.value("name"), Json.parseToJsonElement(fn.value("arguments")).jsonObject)
+                messages.add(params("role" to "tool", "tool_call_id" to entry.jsonObject.value("id"), "content" to output))
+            }
+            if (queued.isNotBlank()) {
+                val extra = queued
+                messages.add(params("role" to "user", "content" to extra))
+                revise { it.copy(supplements = it.supplements + extra) }
+                queued = ""
+            } else if (calls.isEmpty()) return
+        }
+        error("已达到本轮工具调用上限")
+    }
+
+    private fun run(scope: CoroutineScope, operation: suspend () -> Unit) {
+        if (active) return
+        active = true
+        changed = false
+        notice = ""
+        job = scope.launch {
+            try {
+                operation()
+            } finally {
+                if (queued.isNotBlank()) draft(listOf(queued, thread.draft).filter(String::isNotBlank).joinToString("\n"))
+                queued = ""
+                try {
+                    if (changed) withContext(NonCancellable) { refresh() }
+                } catch (e: Exception) {
+                    notice = e.message ?: "请刷新工作区"
+                } finally { active = false }
+            }
+        }
+    }
+
+    fun send(scope: CoroutineScope, document: Document?) {
+        val question = thread.draft.trim()
+        if (active || question.isEmpty()) return
+        val turn = ChatTurn(question, thread.reference)
+        update(ChatThread(thread.turns + turn.copy(error = "执行中断")))
+        run(scope) {
+            try {
+                when {
+                    question.startsWith("/run ") -> call("run_task", params("task" to question.drop(5).trim()), true)
+                    question == "/git" -> call("git_status", params(), true)
+                    question.startsWith("/") || remote == null -> {
+                        val text = document?.let { localReply(it, question) } ?: "请打开一个文件"
+                        revise { it.copy(answer = text) }
+                    }
+                    else -> converse(remote, turn)
+                }
+                revise { it.copy(error = "") }
+            } catch (e: CancellationException) {
+                revise { it.copy(error = "已停止") }
+                throw e
+            } catch (e: Exception) {
+                revise { it.copy(error = e.message ?: "请求失败") }
+            }
+        }
+    }
+
+    fun undo(scope: CoroutineScope, index: Int) = run(scope) {
+        val turn = thread.turns[index]
+        if (turn.undone) return@run
+        try {
+            if (turn.edits.isNotEmpty()) {
+                val project = requireNotNull(remote)
+                if (!approve("撤销本轮文件修改", turn.edits.joinToString("\n") { it.path })) return@run
+                for (edit in turn.edits) {
+                    check(!dirty(edit.path) && project.read(edit.path) == edit.after) { "文件已变化，拒绝覆盖 ${edit.path}" }
+                }
+                for (edit in turn.edits) {
+                    project.save(edit.path, edit.before, edit.after)
+                    changed = true
+                    val turns = thread.turns.toMutableList()
+                    turns[index] = turns[index].copy(edits = turns[index].edits - edit)
+                    update(thread.copy(turns = turns))
+                }
+            }
+            val turns = thread.turns.toMutableList()
+            turns[index] = turns[index].copy(undone = true)
+            update(thread.copy(turns = turns))
+        } catch (e: Exception) { notice = e.message ?: "撤销失败" }
+    }
+}

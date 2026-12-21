@@ -29,6 +29,7 @@ jobs:
           ./gradlew -PiosOnly :shared:compileKotlinIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64
       - name: Test iOS against a disposable Git remote, task host and model fixture
         run: |
+          python3 remote/test_bridge.py -v
           python3 remote/fixture.py > "$RUNNER_TEMP/fixture.log" &
           pid=$!
           trap 'kill "$pid" || true' EXIT

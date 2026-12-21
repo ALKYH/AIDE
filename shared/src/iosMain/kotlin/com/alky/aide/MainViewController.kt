@@ -8,7 +8,9 @@ import platform.UIKit.UIViewController
 
 fun MainViewController(documents: String): UIViewController {
     val files = AppleProjectFiles(documents.toPath() / "AIDE")
-    return ComposeUIViewController { MobileWorkbench(files) }
+    val support = requireNotNull(documents.toPath().parent) / "Library" / "Application Support" / "AIDE"
+    val archive = AppleArchive(support)
+    return ComposeUIViewController { MobileWorkbench(files, archive, ::appleRemote) }
 }
 
 internal class AppleProjectFiles(private val root: Path) : ProjectFiles {

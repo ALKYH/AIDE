@@ -41,6 +41,38 @@ class BridgeIntegrationTest {
         val response = remote.chat("fixture-model", listOf(params("role" to "user", "content" to "hi"))) { output.add(it) }
         assertTrue("first " in output)
         assertEquals("first answer 2", response.value("text"))
+        val chat = MobileChat(remote, remote.info(), ChatBook(), { false }) {}
+        suspend fun awaitIdle() = withTimeout(20000) { while (chat.active) delay(30) }
+        suspend fun decide(allow: Boolean) {
+            withTimeout(10000) {
+                while (chat.review == null && chat.active) delay(30)
+                requireNotNull(chat.review) { chat.thread.turns.last().error }.decision.complete(allow)
+            }
+            awaitIdle()
+        }
+        chat.draft("hi")
+        chat.send(this, null)
+        awaitIdle()
+        chat.draft("follow up")
+        chat.send(this, null)
+        awaitIdle()
+        assertEquals("first answer 4", chat.thread.turns.last().answer)
+        chat.draft("tool-test")
+        chat.send(this, null)
+        decide(true)
+        assertTrue("TEST_OK" in chat.thread.turns.last().answer)
+        chat.draft("tool-test")
+        chat.send(this, null)
+        decide(false)
+        assertTrue(chat.thread.turns.last().receipts.single().failed)
+        remote.save(name, initial, edited)
+        chat.draft("edit-test")
+        chat.send(this, null)
+        decide(true)
+        assertTrue("changed" in remote.read(name))
+        chat.undo(this, chat.thread.turns.lastIndex)
+        decide(true)
+        assertEquals(initial, remote.read(name))
         val running = launch { remote.execute("long") {} }
         delay(900)
         running.cancelAndJoin()

@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -16,18 +15,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import kotlinx.coroutines.flow.conflate
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-private enum class Page(val title: String) { Files("文件"), Editor("编辑器"), Chat("对话") }
+internal interface ConversationArchive {
+    suspend fun load(id: String): ChatBook
+    suspend fun save(id: String, book: ChatBook)
+}
+
+private data class Session(val remote: RemoteProject, val info: ServiceInfo, val address: String)
+private enum class Page(val title: String) { Files("文件"), Editor("编辑器"), Git("Git"), Chat("对话") }
 
 @Composable
-internal fun MobileWorkbench(files: ProjectFiles) {
+internal fun MobileWorkbench(
+    files: ProjectFiles, archive: ConversationArchive, connect: (String, String) -> RemoteProject
+) {
     val dark = isSystemInDarkTheme()
     AideMiuixTheme(
         dark, if (dark) Color(0xff70e1b4) else Color(0xff006c50),
@@ -35,21 +41,49 @@ internal fun MobileWorkbench(files: ProjectFiles) {
         if (dark) Color(0xff13483b) else Color(0xffcef5e6),
         if (dark) Color(0xffcef5e6) else Color(0xff003827)
     ) {
-        ProjectScreen(files, dark)
+        var session by remember { mutableStateOf<Session?>(null) }
+        var address by remember { mutableStateOf("") }
+        key(session) {
+            val id = session?.let { it.address + "\n" + it.info.project } ?: "local"
+            var book by remember { mutableStateOf<ChatBook?>(null) }
+            var loadError by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(id) {
+                try { book = archive.load(id) }
+                catch (e: Exception) { loadError = e.message ?: "无法读取历史记录" }
+            }
+            val data = book
+            if (data != null) {
+                ProjectScreen(session?.remote ?: files, dark, session, address, data,
+                    persist = { if (loadError == null) archive.save(id, it) }, switchSession = { next ->
+                        if (next != null) address = next.address
+                        session = next
+                    }, connect = connect)
+            } else if (loadError != null) {
+                Column(Modifier.safeDrawingPadding().padding(24.dp)) {
+                    Text("历史记录读取失败 · $loadError")
+                    Action("返回本机", session != null) { session = null }
+                    Action("以临时会话打开") { book = ChatBook() }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun ProjectScreen(files: ProjectFiles, dark: Boolean) {
-    var page by remember { mutableStateOf(Page.Editor) }
+private fun ProjectScreen(
+    files: ProjectFiles, dark: Boolean, session: Session?, address: String, initial: ChatBook,
+    persist: suspend (ChatBook) -> Unit, switchSession: (Session?) -> Unit,
+    connect: (String, String) -> RemoteProject
+) {
+    var page by remember { mutableStateOf(if (session == null) Page.Editor else Page.Files) }
     var names by remember { mutableStateOf(emptyList<String>()) }
     var name by remember { mutableStateOf("") }
     var active by remember { mutableStateOf<Document?>(null) }
     val drafts = remember { mutableStateMapOf<String, Document>() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var transcript by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf("") }
+    var endpoint by remember { mutableStateOf(address) }
+    var token by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val colors = MiuixTheme.colorScheme
@@ -86,39 +120,74 @@ private fun ProjectScreen(files: ProjectFiles, dark: Boolean) {
         switch(Page.Editor)
     }
 
+    suspend fun refresh() {
+        val paths = withContext(Dispatchers.Default) { files.list() }
+        val doc = active
+        names = paths
+        if (doc != null && !doc.dirty) {
+            val next = if (doc.name in paths) withContext(Dispatchers.Default) { files.read(doc.name) } else null
+            if (!doc.dirty && active === doc && next != doc.text) {
+                drafts.remove(doc.name)
+                active = next?.let { Document(doc.name, it).also { current -> drafts[doc.name] = current } }
+            }
+        }
+    }
+
+    val chat = remember {
+        MobileChat(session?.remote, session?.info, initial, { drafts[it]?.dirty == true }, ::refresh)
+    }
+    val dirty = drafts.values.any { it.dirty }
+    val available = !busy && !chat.active
+    LaunchedEffect(chat) {
+        snapshotFlow { chat.book }.conflate().collect { book ->
+            try { persist(book) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "历史记录保存失败" }
+            delay(350)
+        }
+    }
+
     LaunchedEffect(files) {
         launchFileAction {
-            names = withContext(Dispatchers.Default) {
-                files.list().ifEmpty {
-                    files.save("Main.kt", "fun main() {\n    println(\"Hello, AIDE!\")\n}\n", null)
-                    listOf("Main.kt")
+            if (session != null) {
+                refresh()
+            } else {
+                names = withContext(Dispatchers.Default) {
+                    files.list().ifEmpty {
+                        files.save("Main.kt", "fun main() {\n    println(\"Hello, AIDE!\")\n}\n", null)
+                        listOf("Main.kt")
+                    }
                 }
+                open(names.firstOrNull { it == "Main.kt" } ?: names.first())
             }
-            open(names.firstOrNull { it == "Main.kt" } ?: names.first())
         }
     }
 
     Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding()
         .padding(horizontal = WorkbenchGutter), verticalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
         val doc = active
-        WorkbenchToolbar(leading = {
+        if (page != Page.Chat) WorkbenchToolbar(leading = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(buildAnnotatedString {
                     withStyle(SpanStyle(color = colors.primary)) { append("A") }
                     append("IDE")
                 }, fontWeight = FontWeight.Bold, style = styles.title2)
                 Spacer(Modifier.width(12.dp))
-                Text(if (page == Page.Files) "本机项目" else doc?.name.orEmpty(),
+                Text(if (page == Page.Files || page == Page.Git) session?.info?.name ?: "本机项目" else doc?.name.orEmpty(),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = styles.body1)
             }
         }, actions = {
             if (doc != null && page == Page.Editor) {
-                Action(if (doc.dirty) "保存" else "已保存", doc.dirty && !busy, primary = true) {
+                Action(if (doc.dirty) "保存" else "已保存", doc.dirty && available, primary = true) {
                     launchFileAction { doc.save(files) }
                 }
             } else if (page == Page.Files) {
-                Action("刷新", !busy) {
-                    launchFileAction { names = withContext(Dispatchers.Default) { files.list() } }
+                Action("刷新", available) {
+                    launchFileAction { refresh() }
+                }
+            } else if (page == Page.Git && session != null) {
+                Action("断开", available && !dirty) {
+                    launchFileAction { persist(chat.book); switchSession(null) }
                 }
             }
         })
@@ -127,10 +196,37 @@ private fun ProjectScreen(files: ProjectFiles, dark: Boolean) {
                 color = if (dark) Color(0xffffb4aa) else Color(0xffb3261e), style = styles.body2)
         }
         when {
+            page == Page.Git && session == null -> {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
+                    Text("连接远程工作区", style = styles.title2)
+                    Text("在同一仓库编辑文件、管理 Git 和运行任务。本机文件不会自动上传。",
+                        style = styles.body2, color = colors.onBackgroundVariant)
+                    TextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), label = "HTTPS 服务地址", singleLine = true)
+                    TextField(token, { token = it }, Modifier.fillMaxWidth(), label = "连接令牌 · 仅本次会话",
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true)
+                    if (dirty) Text("请先保存本机文件", style = styles.body2)
+                    Action("连接", available && !dirty && endpoint.isNotBlank() && token.isNotEmpty(), true) {
+                        focus.clearFocus()
+                        val url = endpoint
+                        val secret = token
+                        launchFileAction {
+                            val project = connect(url, secret)
+                            val info = project.info()
+                            persist(chat.book)
+                            token = ""
+                            switchSession(Session(project, info, bridgeAddress(url)))
+                        }
+                    }
+                }
+            }
+            page == Page.Git && session != null -> MobileGit(session.remote, !available, dirty, ::launchFileAction,
+                ::refresh) { path -> launchFileAction { open(path) } }
+            page == Page.Chat -> MobileConversation(chat, doc, scope)
             page == Page.Files -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextField(name, { name = it }, Modifier.weight(1f), label = "文件名", singleLine = true)
-                    Action("新建", !busy && validFilename(name) && name !in names, primary = true) {
+                    Action("新建", available && (if (session == null) validFilename(name) else name.split("/").all(::validFilename)) && name !in names, primary = true) {
                         val filename = name
                         launchFileAction {
                             withContext(Dispatchers.Default) { files.save(filename, "", null) }
@@ -156,50 +252,21 @@ private fun ProjectScreen(files: ProjectFiles, dark: Boolean) {
                 Text(if (busy) "正在打开项目…" else "请在文件页打开一个文件")
             }
             page == Page.Editor -> key(doc) {
-                EditorPanel(doc, dark) { query ->
-                    command = "/find " + query.take(128)
+                EditorPanel(doc, dark) { from, until ->
+                    chat.attach(Reference(attachmentLabel(doc.name, doc.text, from, until, true),
+                        doc.text.substring(from, until).take(12000)))
                     switch(Page.Chat)
                 }
             }
-            else -> {
-                val rows = remember { ConversationRows() }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(rows.read(transcript, false), key = { it.offset }) { row ->
-                        val user = row.role == "你"
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
-                            Card(Modifier.fillMaxWidth(if (user) .8f else .95f), insideMargin = PaddingValues(14.dp)) {
-                                Text(if (user) "你" else "AIDE · 本地", color = colors.primary, style = styles.footnote1)
-                                SelectionContainer { Text(row.body, style = styles.body1) }
-                            }
-                        }
-                    }
-                }
-                Text("本地命令 · 未连接模型", color = colors.onBackgroundVariant, style = styles.footnote1)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action("文件信息") { command = "/file" }
-                    Action("查找") { command = "/find " }
-                    Action("清空", transcript.isNotEmpty()) { transcript = "" }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextField(command, { command = it.take(512) }, Modifier.weight(1f), label = "输入命令", singleLine = true)
-                    Action("发送", command.isNotBlank(), primary = true) {
-                        val text = command.trim()
-                        val reply = localReply(doc, text)
-                        val turn = "你 · " + encodeChatLine(text) + "\n\n助手 · " + encodeChatLine(reply)
-                        transcript = if (transcript.isEmpty()) turn else transcript + "\n\n" + turn
-                        command = ""
-                    }
-                }
-            }
         }
+        ApprovalSheet(chat.review)
         TabRow(Page.entries.map { it.title }, page.ordinal, { switch(Page.entries[it]) },
             modifier = Modifier.padding(bottom = 8.dp))
     }
 }
 
 @Composable
-private fun ColumnScope.EditorPanel(doc: Document, dark: Boolean, search: (String) -> Unit) {
+private fun ColumnScope.EditorPanel(doc: Document, dark: Boolean, search: (Int, Int) -> Unit) {
     var query by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
@@ -239,14 +306,7 @@ private fun ColumnScope.EditorPanel(doc: Document, dark: Boolean, search: (Strin
             Action("重做", doc.history.canRedo(doc.text)) { doc.redo() }
             Action(if (showSearch) "收起" else "查找") { showSearch = !showSearch }
             Action("缩进", click = indent)
-            if (!selection.collapsed) Action("引用选区") { search(doc.text.substring(selection.min, selection.max)) }
+            if (!selection.collapsed) Action("引用选区") { search(selection.min, selection.max) }
         }
     }
-}
-
-@Composable
-private fun Action(text: String, enabled: Boolean = true, primary: Boolean = false, click: () -> Unit) {
-    TextButton(text, click, enabled = enabled, minHeight = 44.dp, minWidth = 48.dp,
-        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-        colors = if (primary) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors())
 }

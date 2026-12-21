@@ -1,0 +1,94 @@
+import json
+from pathlib import Path
+import secrets
+import tempfile
+import threading
+import time
+import unittest
+from urllib import request, error
+
+from bridge import make_server
+from fixture import create, TOKEN
+
+
+class TestBridge(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name) / "repo"
+        root.mkdir()
+        cls.bridge = create(root)
+        cls.http = make_server(cls.bridge, TOKEN, 0)
+        threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown()
+        cls.http.server_close()
+        cls.tmp.cleanup()
+
+    def post(self, op, token=TOKEN, **data):
+        req = request.Request(f"http://127.0.0.1:{self.http.server_port}/v1/{op}",
+                              json.dumps(data).encode(), {"Authorization": "Bearer " + token})
+        try:
+            with request.urlopen(req, timeout=10) as response:
+                return json.load(response)
+        except error.HTTPError as exc:
+            exc.close()
+            raise
+
+    def wait(self, ticket):
+        for _ in range(150):
+            job = self.post("poll", id=ticket)
+            if job["state"] != "running":
+                return job
+            time.sleep(.05)
+        self.fail("job timeout")
+
+    def test_capabilities_and_files(self):
+        with self.assertRaises(error.HTTPError) as denied:
+            self.post("info", token="wrong")
+        self.assertEqual(denied.exception.code, 401)
+        for path in ("../outside", ".git/config", "/etc/passwd", ".env", "a/../../escape", "x\\.git"):
+            with self.assertRaises(error.HTTPError):
+                self.post("save", path=path, text="bad")
+        path = "Main.kt"
+        source = self.post("read", path=path)["text"]
+        self.post("save", path=path, text="edited", previous=source)
+        with self.assertRaises(error.HTTPError):
+            self.post("save", path=path, text="overwrite", previous=source)
+        self.post("save", path=path, text=source, previous="edited")
+
+    def test_git(self):
+        name = "src/示例.kt"
+        self.post("save", path=name, text="fun example() {}")
+        self.assertIn("+fun example", self.post("diff", path=name)["text"])
+        self.post("git", action="stage", value=name)
+        self.assertEqual("新增", self.post("status")["changes"][0]["index"])
+        self.post("git", action="commit", value="add example")
+        self.post("git", action="push", value="origin")
+        self.post("git", action="branch", value="work")
+        self.post("save", path="Wip.kt", text="draft")
+        stash = self.post("git", action="stash", value="test")["stashes"][0][0]
+        self.post("git", action="switch", value="main")
+        self.post("git", action="apply", value=stash)
+        self.assertEqual("draft", self.post("read", path="Wip.kt")["text"])
+
+    def test_jobs(self):
+        with self.assertRaises(error.HTTPError):
+            self.post("task", id=secrets.token_hex(16), task="arbitrary")
+        for task, result in [("test", "done"), ("fail", "failed"), ("long", "stopped")]:
+            ticket = secrets.token_hex(16)
+            self.post("task", id=ticket, task=task)
+            if task == "long":
+                self.post("cancel", id=ticket)
+            self.assertEqual(self.wait(ticket)["state"], result)
+
+    def test_streaming(self):
+        ticket = secrets.token_hex(16)
+        self.post("chat", id=ticket, model="fixture-model", messages=[{"role": "user", "content": "hi"}])
+        self.assertEqual(self.wait(ticket)["text"], "first answer 2")
+
+
+if __name__ == "__main__":
+    unittest.main()
