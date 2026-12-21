@@ -2,19 +2,55 @@
 
 # AIDE
 
-**Android 手机上的多工具链 IDE，带可选的编程助手。**
+**在 Android 和 iPhone 上写代码、查看差异，与编程助手一起完成项目。**
 
-在同一个工作区里读代码、看 Git 差异、运行项目，把构建产物交给系统安装器。需要助手时，可以把正在编辑的几行代码连同文件名和行号带进对话。
+Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑、直连模型和远程开发，Git、构建任务与交互式终端由你自己的开发主机提供。
 
-[![下载 AIDE 2.2.0](https://img.shields.io/badge/下载_APK-2.2.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.0/AIDE-v2.2.0-release.apk)
-![Android 10+](https://img.shields.io/badge/Android-10%2B-365d46?style=flat-square)
-![Kotlin](https://img.shields.io/badge/Kotlin-Compose-6549a5?style=flat-square&logo=kotlin&logoColor=white)
+[![下载 Android APK](https://img.shields.io/badge/Android_APK-2.2.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.0/AIDE-v2.2.0-release.apk)
+[![下载 iOS IPA · 需要重签](https://img.shields.io/badge/iOS_IPA-2.2.0_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.0/AIDE-v2.2.0-ios-arm64-resign.ipa)
+![KMP](https://img.shields.io/badge/Kotlin-Multiplatform-6549a5?style=flat-square&logo=kotlin&logoColor=white)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-**2.2.0 更新包（versionCode 9）沿用正式签名，支持从 2.1.1、2.1.0 或 2.0.1 覆盖升级。** 从 2.0.0 迁移时，请先将项目、未提交的修改、所需配置和对话另存到应用目录以外，并核对备份。原签名版本无法直接覆盖安装。卸载旧版会删除应用数据及应用专属目录，设备密钥库中的签名密钥也可能丢失。仍依赖旧密钥的用户请暂时保留旧版。
+[下载与校验](https://github.com/ALKYH/AIDE/releases/tag/v2.2.0) · [iOS 安装和源码编译](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) · [远程开发主机](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/remote/README.md) · [工具链方案](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
-[2.2.0 更新说明与校验文件](https://github.com/ALKYH/AIDE/releases/tag/v2.2.0) · [工具链方案示例](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
+</div>
+
+## 选择安装包
+
+| 平台 | 安装方式 | 在哪里运行项目 |
+| --- | --- | --- |
+| Android 10+ | 下载 Release 中的 `AIDE-v2.2.0-release.apk`，确认签名后安装 | 手机本地工具链或 Termux |
+| iPhone · iOS 16+ | 下载 ARM64 预览版 `AIDE-v2.2.0-ios-arm64-resign.ipa`，用自己的 Apple 开发签名和匹配的描述文件重签后安装 | 连接个人开发主机执行任务 |
+| Apple Silicon Mac | 下载 [最近成功的模拟器构建](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp+is%3Asuccess) 的 `AIDE-iOS-Simulator`，解压后把 AIDE.app 拖入模拟器 | 可直连本机运行的开发服务 |
+
+> [!WARNING]
+> **Android 覆盖安装前请检查证书。** 当前 Release 中的 APK 均使用 v1.2.0 和 v2.0.0 的证书。此前下载的 v2.0.1 至 v2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。请先导出项目、配置、对话和重要文件并验证备份。卸载会清除应用数据，设备密钥库中的密钥可能无法恢复。仍依赖旧密钥时请保留原安装。
+
+<details>
+<summary>核对 Android 签名和安装包完整性</summary>
+
+在 Android SDK Build Tools 中运行 `apksigner verify --print-certs AIDE-v2.2.0-release.apk`。当前发布证书的 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。各版本文件的 SHA-256 见对应 Release 的校验文件或说明。iOS 包请在重签前校验。
+
+</details>
+
+## iOS 2.2.0 开发预览
+
+<p align="center">
+  <img src="docs/images/ios-220-editor.png" width="30%" alt="iOS 本机 Kotlin 编辑器">
+  <img src="docs/images/ios-220-chat.png" width="30%" alt="iOS 对话与模型配置入口">
+  <img src="docs/images/ios-220-permissions.png" width="30%" alt="iOS 文件工具权限和草稿设置">
+</p>
+
+- **先在本机写代码。** 首次打开会创建 `Main.kt`。在「文件」中交换文本，用编辑器查找、替换和保存，选中代码后可直接在工作区助手里提问。iOS 26 上的底栏与终端采用原生 Liquid Glass，早期系统使用磨砂材质。
+- **直接与模型对话。** 点「配置模型服务」，填写兼容 Chat Completions 的地址，获取模型列表或手填模型 ID。测试连接并保存后即可发问。支持流式回复、补充、停止、历史分支和按轮撤销。文件读写、Git 和任务调用需要逐次批准。
+- **连接已有仓库。** 在「设置 → 开发环境」连接自己的主机，查看提交图、暂存和提交、切换分支、拉取与推送。在「产出」运行主机配置的任务。独立授权后，顶栏终端可交互操作远程 Bash。构建产物保留在主机上。
+
+iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp)。[共享层和模拟器测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/runs/50805103627)
+
+## Android 2.2.0
+
+<div align="center">
 
 <a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">
   <img src="docs/images/aide-intro.jpg" width="800" alt="下载 AIDE 产品介绍视频，从打开 GitHub 仓库到在手机上构建和安装 APK">
@@ -26,7 +62,7 @@
 
 </div>
 
-## 2.2.0 新功能
+### 2.2.0 新功能
 
 - **工具详情与终端**　点右上角终端图标查看当前工具、运行时间、参数摘要和日志。切换到「终端命令」可在项目目录里运行手动命令。在「管理环境」下载或导入[内置 Termux Bash](docs/termux-bash.md)。支持 ARM64 和 x86_64。完整包管理、JDK、Gradle 和独立工具链继续使用外部 Termux。
 - **工具安全审查**　在「设置 → 工具安全审查」选择敏感操作审批、逐次审批或只读模式。可为单个工具设置禁止或每次询问，并限制敏感文件、路径和命令片段。审批仅对当前请求有效，关闭弹窗视为拒绝。审查记录只保留时间、工具和决定。命令片段匹配不能隔离脚本，执行前仍要核对命令及权限。
@@ -39,7 +75,7 @@
   <img src="docs/images/v220-approve.png" width="30%" alt="内置终端命令的单次审批">
 </p>
 
-## 从一个项目开始
+## 在 Android 上从一个项目开始
 
 1. 在 Android 10 或更高版本安装 AIDE。首次引导中选择工作区目录；运行和安装应用时，再按提示启用所需权限。
 2. 点顶栏的项目名，新建项目、打开最近项目，或输入 GitHub 仓库地址。进入「工作区」，从文件树打开源码。切至 Git 面板即可查看工作区变更，点文件在编辑器中对照红绿 diff。
@@ -105,7 +141,7 @@
 - **APK 工程**。从 APK 文件或已安装应用导入项目，编辑资源与 Smali，再回编译、签名、安装和运行。JADX、Apktool 等下载组件在设置中维护。
 - **个性化**。界面采用 Miuix 组件，提供液态玻璃、MD3 和经典 MD 风格，以及动态取色、强调色、触感与图标说明等开关。[界面性能实测](docs/ui-performance-audit.md)
 
-## 从源码构建
+## 从源码构建 Android 版
 
 默认构建生成按需下载 Codex 的 APK。构建机还需提供 Python 3.11+ 的 `python` 命令。首次构建将获取并校验 Termux 的 Bash 入口程序，缓存位于 Gradle 用户目录的 `aide-termux`。项目使用 Gradle Wrapper 9.7.1、AGP 9.5.3、Android SDK 37.2 和 Build Tools 37.0.0，已在 JDK 25 下验证。设置 `ANDROID_HOME`，或在本地 `local.properties` 中指定 `sdk.dir`。
 
@@ -134,6 +170,6 @@ Rust 构建脚本使用锁定的上游版本。已有 Codex 仓库可通过 `-Pc
 
 ## 贡献与许可
 
-界面改动遵循项目的 Miuix [开发约定](AGENTS.md)。反馈问题时请附 Android 版本、项目类型和复现步骤，并从日志中移除密钥与私有仓库凭据。
+界面改动遵循项目的 Miuix [开发约定](AGENTS.md)。反馈问题时请附系统版本、安装包来源、项目类型和复现步骤，并从日志中移除密钥与私有仓库凭据。
 
 AIDE 原创代码采用 **Apache License 2.0**，附带署名和第三方组件说明。[LICENSE](LICENSE) · [NOTICE](NOTICE)
