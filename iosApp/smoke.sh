@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 app="$1"
+check="$(mktemp -d)/check-frame"
+xcrun swiftc "$(dirname "$0")/check-frame.swift" -o "$check"
 read -r type runtime <<< "$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 runtimes = json.load(sys.stdin)["devices"]
@@ -30,6 +32,18 @@ launch() {
   done
   return 1
 }
+capture_editor() {
+  local frame="$1"
+  for attempt in {1..30}; do
+    sleep 3
+    kill -0 "$pid"
+    if xcrun simctl io "$device" screenshot "$frame" && "$check" "$frame"; then
+      return 0
+    fi
+  done
+  echo "Editor did not become visible" >&2
+  return 1
+}
 echo "Opening the sample workspace"
 pid="$(launch)"
 for attempt in {1..30}; do
@@ -37,14 +51,10 @@ for attempt in {1..30}; do
   sleep 1
 done
 grep 'Hello, AIDE!' "$data/Documents/AIDE/Main.kt"
-sleep 3
-kill -0 "$pid"
-xcrun simctl io "$device" screenshot ios-start.png
+capture_editor ios-start.png
 xcrun simctl terminate "$device" "$bundle"
 echo 'fun main() = println("Reopen")' > "$data/Documents/AIDE/Main.kt"
 echo "Reopening the edited file"
 pid="$(launch)"
-sleep 5
-kill -0 "$pid"
+capture_editor ios-reopen.png
 grep 'Reopen' "$data/Documents/AIDE/Main.kt"
-xcrun simctl io "$device" screenshot ios-reopen.png

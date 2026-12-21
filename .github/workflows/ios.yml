@@ -38,7 +38,7 @@ jobs:
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
           ditto -c -k --keepParent build/apple/Build/Products/Debug-iphonesimulator/AIDE.app AIDE-simulator.zip
       - name: Launch on iPhone Simulator and reopen local workspace
-        timeout-minutes: 7
+        timeout-minutes: 14
         run: bash iosApp/smoke.sh build/apple/Build/Products/Debug-iphonesimulator/AIDE.app
       - uses: actions/upload-artifact@v4
         if: always()
