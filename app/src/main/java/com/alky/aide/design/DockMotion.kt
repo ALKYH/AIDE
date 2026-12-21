@@ -1,3 +1,5 @@
+@file:JvmName("AndroidDockEffects")
+
 package com.alky.aide
 
 import android.graphics.RuntimeShader

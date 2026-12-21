@@ -10,8 +10,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 9
-        versionName = "2.2.0"
+        versionCode = 10
+        versionName = "2.2.2"
     }
     packaging.jniLibs.keepDebugSymbols += "**/libaidebash.so"
     packaging.jniLibs.useLegacyPackaging = true
@@ -62,6 +62,9 @@ if (providers.gradleProperty("withCodex").orNull == "true") {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     implementation(project(":shared"))
     implementation("androidx.core:core-splashscreen:1.2.0")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")

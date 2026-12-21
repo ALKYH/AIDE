@@ -3,7 +3,8 @@ package com.alky.aide
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -12,6 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier) {
     val actions=LocalTimeline.current
@@ -20,9 +23,9 @@ import androidx.compose.ui.unit.dp
     val rows=remember(cache,transcript,recent){cache.read(transcript,recent)}
     val thread=actions?.data?.thread
     var toolDetails by rememberSaveable(thread){mutableStateOf<String?>(null)}
-    if(actions!=null)toolDetails?.let {id->
-        key(id){ToolOutputDialog(id,actions.data,actions.pendingCall==id){toolDetails=null}}
-    }
+    var viewportPx by remember {mutableIntStateOf(0)}
+    val viewport=with(LocalDensity.current){viewportPx.toDp()}
+    fun toggleTool(id:String){toolDetails=if(toolDetails==id)null else id}
     val marker=LocalReplyReveal.current
     val stream=marker?.takeIf {it.live && it.thread==thread && it.offset>=transcript.length}
     val draft=stream?.partial?.collectAsState()
@@ -50,7 +53,7 @@ import androidx.compose.ui.unit.dp
             val layout=list.layoutInfo
             val last=layout.visibleItemsInfo.lastOrNull()
             val index=layout.totalItemsCount-1
-            if(!follow || list.isScrollInProgress || last==null || index<0) null
+            if(toolDetails!=null || !follow || list.isScrollInProgress || last==null || index<0) null
             else index to if(last.index<index)null else
                 (last.offset+last.size-layout.viewportEndOffset).coerceAtLeast(0)
         }.collect {target->
@@ -67,9 +70,9 @@ import androidx.compose.ui.unit.dp
             Column {
                 when(role) {
                     "你" -> {
-                        Row(Modifier.fillMaxWidth().padding(start=38.dp,top=12.dp,bottom=8.dp),horizontalArrangement=Arrangement.End){
-                            Surface(shape=RoundedCornerShape(20.dp,20.dp,6.dp,20.dp),color=MaterialTheme.colorScheme.secondaryContainer){
-                                Box(Modifier.padding(horizontal=15.dp,vertical=10.dp)){AssistantReply(body,renderer)}
+                        Row(Modifier.fillMaxWidth().padding(start=32.dp,top=12.dp,bottom=9.dp),horizontalArrangement=Arrangement.End){
+                            Surface(shape=RoundedCornerShape(21.dp,21.dp,12.dp,21.dp),color=MaterialTheme.colorScheme.primaryContainer.copy(alpha=.55f)){
+                                Box(Modifier.padding(horizontal=16.dp,vertical=11.dp)){AssistantReply(body,renderer,compact=true)}
                             }
                         }
                         if(actions!=null && (!actions.busy || currentUser!=offset)){
@@ -88,20 +91,26 @@ import androidx.compose.ui.unit.dp
                             when(record.optString("name")){
                                 askUserTool -> if(state!="running")QuestionReceipt(record.optString("prompt"),record.optString("detail"))
                                 planTool,codexPlanTool -> if(showTools && state!="ok" && state!="running")
-                                    ToolActivityCard(id,actions.data,record,false){toolDetails=id}
+                                    ToolActivityCard(id,actions.data,record,false,toolDetails==id,viewport){toggleTool(id)}
                                 else -> if(showTools || actions.pendingCall==id)
-                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id){toolDetails=id}
+                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
                             }
                         }
                     } else if(showTools) {
-                        var expanded by rememberSaveable(body){mutableStateOf(false)}
-                        Column(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);expanded=!expanded}.padding(vertical=6.dp)){
+                        val legacyId="legacy-$offset"
+                        val expanded=toolDetails==legacyId
+                        Column(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);toggleTool(legacyId)}.padding(vertical=6.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){Glyph("term",15);Text("  "+body.substringBefore(" · "),style=MaterialTheme.typography.labelMedium);Glyph(if(expanded)"down" else "right",14)}
-                            if(expanded)SelectionContainer {Text(body.substringAfter(" · "),style=MaterialTheme.typography.bodySmall)}
+                            if(expanded)FollowingLog(body.substringAfter(" · "),Modifier.height((viewport*2/3-32.dp).coerceAtLeast(32.dp)),followInitially=false)
                         }
                     }
-                    else -> Column(Modifier.fillMaxWidth().padding(vertical=10.dp)){
-                        Row(verticalAlignment=Alignment.CenterVertically){Glyph("chat",16,tint=MaterialTheme.colorScheme.primary);Text("  AIDE",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
+                    else -> Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=10.dp)){
+                        Row(Modifier.padding(bottom=7.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Glyph("chat",14,tint=MaterialTheme.colorScheme.primary)
+                            Text("AIDE",style=chatLabel().copy(fontWeight=FontWeight.Bold,letterSpacing=.85.sp),
+                                color=MaterialTheme.colorScheme.primary)
+                        }
                         val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
                         if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset})
                     }
@@ -122,7 +131,7 @@ import androidx.compose.ui.unit.dp
                         Box(Modifier.weight(1f)){
                             if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
                                 Glyph("diff",16);Spacer(Modifier.width(6.dp))
-                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false))
+                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
                                 Glyph(if(expanded)"up" else "down",14)
                             }
                         }
@@ -139,13 +148,13 @@ import androidx.compose.ui.unit.dp
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), state=list) {
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}, state=list) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
                 message(visibleRows[i])
             }
         }
     if(!follow)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
-        WorkbenchButton({follow=true},emphasis=WorkbenchEmphasis.Secondary){
+        WorkbenchButton({toolDetails=null;follow=true},emphasis=WorkbenchEmphasis.Secondary){
             Glyph("down",15);Text("回到最新")
         }
     }

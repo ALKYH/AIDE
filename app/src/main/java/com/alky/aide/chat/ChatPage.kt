@@ -52,24 +52,24 @@ val studioSkills=listOf(
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
         val colors=MaterialTheme.colorScheme
         Spacer(Modifier.height(WorkbenchGap))
-        Box(Modifier.size(58.dp).background(colors.primaryContainer,RoundedCornerShape(20.dp)),
-            contentAlignment=Alignment.Center){Glyph("skill",30,tint=colors.onPrimaryContainer)}
+        Box(Modifier.size(52.dp).background(colors.primaryContainer,RoundedCornerShape(20.dp)),
+            contentAlignment=Alignment.Center){Glyph("skill",26,tint=colors.onPrimaryContainer)}
         Spacer(Modifier.height(18.dp))
-        Text("今天想做什么？",style=MaterialTheme.typography.headlineMedium)
+        Text("今天想做什么？",style=chatTitle())
         Spacer(Modifier.height(20.dp))
         Column(Modifier.widthIn(max=360.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             fun pick(prompt:String){edit(prompt)}
             WorkbenchButton({pick(kotlinRunPrompt)},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
-                Glyph("code",18);Spacer(Modifier.width(WorkbenchGap));Text(kotlinRunPrompt)
+                Glyph("code",18);Spacer(Modifier.width(WorkbenchGap));Text(kotlinRunPrompt,style=chatBody(),maxLines=2)
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                 WorkbenchButton({pick("查看发布配置")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                    Glyph("release",16);Spacer(Modifier.width(6.dp));Text("检查发布")
+                    Glyph("release",16);Spacer(Modifier.width(6.dp));Text("检查发布",style=chatLabel())
                 }
                 if(c?.allowsQuestions==true)WorkbenchButton({pick("/clarify ")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                    Glyph("chat",16);Spacer(Modifier.width(6.dp));Text("澄清需求")
+                    Glyph("chat",16);Spacer(Modifier.width(6.dp));Text("澄清需求",style=chatLabel())
                 }else WorkbenchButton({pick("/test")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                    Glyph("check",16);Spacer(Modifier.width(6.dp));Text("项目测试")
+                    Glyph("check",16);Spacer(Modifier.width(6.dp));Text("项目测试",style=chatLabel())
                 }
             }
         }
@@ -81,8 +81,8 @@ val studioSkills=listOf(
     }
     if(installer!=null)WorkbenchButton(installer){Glyph("release",16);Text("  再次安装")}
     if(building || busy)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-    AidePanel(Modifier.fillMaxWidth()){
-        Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
+    AidePanel(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp)){
+        Column(Modifier.fillMaxWidth().padding(horizontal=11.dp,vertical=8.dp)){
             if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)
             if(c!=null)ChatAttachments(c)
             if(!busy && c!=null)ChatActionSuggestions(c,input,edit,168.dp)
@@ -90,17 +90,17 @@ val studioSkills=listOf(
             if(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review")
                 Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             val draft=rememberSpeechDraft(input,edit)
-            BasicTextField(draft.field,draft.change,Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=10.dp).semantics {contentDescription="消息"},
-                maxLines=5,textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
+            BasicTextField(draft.field,draft.change,Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=10.dp).semantics {contentDescription="消息"},
+                maxLines=5,textStyle=chatBody().copy(color=MaterialTheme.colorScheme.onSurface),
                 cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox={inner->Box{if(input.isEmpty())Text(if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
+                decorationBox={inner->Box{if(input.isEmpty())Text(if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",style=chatBody(),color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 if(!busy && c!=null)ActionIcon("plus","添加上下文与操作"){actionsOpen=true}
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
                     Box{
                         var modelMenu by remember {mutableStateOf(false)}
                         WorkbenchButton({modelMenu=true},enabled=!busy){
-                            Text(model,Modifier.widthIn(max=144.dp),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(model,Modifier.widthIn(max=124.dp),style=chatLabel(),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             Glyph("down",14)
                         }
                         WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
@@ -110,7 +110,7 @@ val studioSkills=listOf(
                     if(c!=null)EffortPicker(c,!busy)
                     Box{
                         var modeMenu by remember {mutableStateOf(false)}
-                        WorkbenchButton({modeMenu=true},enabled=!busy){Text(mode.title);Glyph("down",14)}
+                        WorkbenchButton({modeMenu=true},enabled=!busy){Text(mode.title,style=chatLabel());Glyph("down",14)}
                         WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
                             WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
                         })

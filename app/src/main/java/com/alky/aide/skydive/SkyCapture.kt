@@ -14,6 +14,8 @@ import android.media.projection.MediaProjection
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
+import android.media.Image
 import android.util.Base64
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +33,35 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
     private var display:VirtualDisplay?=null
     private class Frame(val mask:Rect,val appTop:Int,val keyboardTop:Int,val result:CompletableDeferred<String> = CompletableDeferred())
     private val pending=AtomicReference<Frame?>()
+    // Only a coarse luminance grid survives between frames. Never encode or queue
+    // unsolicited buffers. The approved observation supplies the reference and masks.
+    private class Grid(val mask:Rect,val top:Int,val bottom:Int,val samples:IntArray)
+    private val reference=AtomicReference<Grid?>()
+    val changed get()=reference.get()?.let {it.samples.isEmpty()}==true
+    fun pause(){reference.set(null)}
+    private var nextSample=0L
+    private fun sample(plane:Image.Plane,mask:Rect,top:Int,bottom:Int):IntArray {
+        val pixels=plane.buffer
+        val stride=plane.rowStride
+        return IntArray(40*64){i->
+            val x=i%40*12+6
+            val y=i/40*800/64+6
+            if(y !in top until bottom || mask.contains(x*w/480,y*h/800))0
+            else {
+                val pos=y*height/800*stride+x*4
+                ((pixels[pos].toInt() and 255)+2*(pixels[pos+1].toInt() and 255)+(pixels[pos+2].toInt() and 255))/4
+            }
+        }
+    }
+    private fun track(image:Image){
+        val ref=reference.get() ?: return
+        val now=SystemClock.elapsedRealtime()
+        if(ref.samples.isEmpty() || now<nextSample)return
+        nextSample=now+90
+        val values=sample(image.planes.first(),ref.mask,ref.top,ref.bottom)
+        if(values.indices.count {k->kotlin.math.abs(values[k]-ref.samples[k])>38}>=110)
+            reference.compareAndSet(ref,Grid(ref.mask,ref.top,ref.bottom,IntArray(0)))
+    }
     private val callback=object:MediaProjection.Callback(){
         override fun onStop()=stop()
         override fun onCapturedContentResize(width:Int,height:Int){
@@ -42,10 +73,20 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
         reader.setOnImageAvailableListener({source->
             val img=runCatching {source.acquireLatestImage()}.getOrNull() ?: return@setOnImageAvailableListener
             img.use {
-                val request=pending.getAndSet(null) ?: return@use
+                val request=pending.getAndSet(null)
+                if(request==null){
+                    runCatching {track(it)}
+                    return@use
+                }
                 try {
                     val plane=it.planes.first()
                     check(plane.pixelStride==4 && it.width==width && it.height==height)
+                    val mask=Rect(request.mask).apply {inset(-w/40,-h/40)}
+                    val top=maxOf(41,request.appTop)
+                    val bottom=minOf(753,request.keyboardTop)
+                    val grid=Grid(mask,top,bottom,sample(plane,mask,top,bottom))
+                    reference.set(grid)
+                    if(!request.result.isActive)reference.compareAndSet(grid,null)
                     val bitmap=createBitmap(plane.rowStride/4,height)
                     val output=createBitmap(480,800)
                     try {
@@ -76,9 +117,10 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
             // Invalidate the masked status area so static screens also produce a new buffer.
             overlay.state("读取画面")
             return withTimeout(4500){request.result.await()}
-        } finally {pending.compareAndSet(request,null)}
+        } finally {request.result.cancel();pending.compareAndSet(request,null)}
     }
     fun close(){
+        pause()
         pending.getAndSet(null)?.result?.cancel()
         projection.unregisterCallback(callback)
         display?.release()

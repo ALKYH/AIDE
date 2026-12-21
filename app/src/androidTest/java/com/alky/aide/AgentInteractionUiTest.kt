@@ -3,12 +3,14 @@ package com.alky.aide
 import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.view.descendants
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -100,6 +102,80 @@ class AgentInteractionUiTest {
             assertTrue(ChatTimeline(store).readPlan("beta").isEmpty())
             timeline.savePlan("alpha",emptyList())
             assertTrue(timeline.readPlan("alpha").isEmpty())
+        }finally {context.deleteSharedPreferences(key)}
+    }
+
+    @Test fun markdownUsesChatScaleAndKeepsBothGutters(){
+        val transcript="你 · 检查一下构建结果\n\n助手 · ## 构建检查\n\n**编译通过**，已生成 `app-debug.apk`。\n\n"+
+            "- [x] 编译 Kotlin 源码\n- [ ] 在设备上安装\n\n> 先核对目标设备，再运行安装命令。\n\n"+
+            "```kotlin\nval build = \"debug\"\n```\n\n| 模块 | 状态 |\n| --- | --- |\n| app | 通过 |"
+        show {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()){
+                Column(Modifier.safeDrawingPadding().padding(horizontal=chatGutter(),vertical=8.dp),
+                    verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    ChatPage(transcript,"",{},{},false,false,"Realtime",listOf("Realtime"),{},{},true,null,
+                        mode=AgentMode.EXECUTE,chooseMode={},goal="",continueGoal={},finishGoal={},stop=null)
+                }
+            }
+        }.use {scenario->
+            var ready=false
+            ui.waitUntil(8000){
+                scenario.onActivity {activity->
+                    val view=(activity.window.decorView as android.view.ViewGroup).descendants.filterIsInstance<android.widget.TextView>()
+                        .firstOrNull {it.text.contains("编译通过") && it.width>0}
+                    if(view!=null){
+                        val xy=IntArray(2)
+                        view.getLocationInWindow(xy)
+                        val screen=activity.window.decorView.width
+                        assertTrue(kotlin.math.abs(xy[0]-(screen-xy[0]-view.width))<=2)
+                        assertEquals(with(ui.density){14.sp.toPx()},view.textSize,1f)
+                        ready=true
+                    }
+                }
+                ready
+            }
+            ui.waitForIdle()
+            if(InstrumentationRegistry.getArguments().getString("chatCapture")=="1"){
+                val bitmap=ui.onRoot().captureToImage().asAndroidBitmap()
+                val dir=InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+                java.io.File(dir,"chat-preview.png").outputStream().use {
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+                }
+            }
+        }
+    }
+
+    @Test fun toolCardExpandsAndScrollsInline(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="inline-test-"+java.util.UUID.randomUUID()
+        val timeline=ChatTimeline(context.getSharedPreferences(key,0))
+        val id=timeline.startCall("read_file",JSONObject().put("path","main.kt"),"turn")
+        var height=0
+        var expanded by mutableStateOf(false)
+        try {
+            show {
+                Box(Modifier.onSizeChanged {height=it.height}){
+                    ToolActivityCard(id,timeline,toolRecord(timeline,id),false,expanded,450.dp){expanded=!expanded}
+                }
+            }.use {
+                ui.onNodeWithText("执行中").performClick()
+                ui.waitForIdle()
+                ui.onNode(isDialog()).assertDoesNotExist()
+                val expected=with(ui.density){308.dp.roundToPx()}
+                assertTrue("height=$height expected=$expected",kotlin.math.abs(ui.runOnIdle {height}-expected)<=2)
+                ui.runOnIdle {timeline.finishCall(id,"failed","测试错误",(1..120).joinToString("\n"){"line $it"})}
+                ui.onNodeWithText("失败").assertIsDisplayed()
+                val log=ui.onNode(hasScrollAction(),useUnmergedTree=true)
+                log.assertIsDisplayed().performTouchInput {swipeDown()}
+                val range=log.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                assertTrue(range.maxValue()>0f)
+                log.performTouchInput {swipeUp()}
+                ui.waitForIdle()
+                assertTrue(range.value()>0f)
+                ui.onNodeWithText("失败").performClick()
+                ui.waitForIdle()
+                assertTrue(ui.runOnIdle {height}<expected)
+            }
         }finally {context.deleteSharedPreferences(key)}
     }
 

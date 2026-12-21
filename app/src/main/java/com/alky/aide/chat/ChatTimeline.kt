@@ -61,6 +61,11 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         prefs.edit {putString("call.$id",record.toString())}
         return id
     }
+    fun phoneProgress(id:String,progress:String){
+        val record=tool(id)
+        if(record.optString("name")==phoneTool && record.optString("state")=="running")
+            prefs.edit {putString("call.$id",record.put("detail",progress).toString())}
+    }
     fun finishCall(id:String,state:String,detail:String,tail:String=""){
         val record=tool(id)
         if(record.optString("state")!="running")return

@@ -34,7 +34,7 @@ internal object DeviceAccess {
     internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
         check(brokerReady()){brokerStatus()}
         val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))
-            .processNameSuffix("project_device").daemon(false).version(5)
+            .processNameSuffix("project_device").daemon(false).version(6)
         var connection:ServiceConnection?=null
         try {
             val binder=withContext(Dispatchers.Main.immediate) {

@@ -19,6 +19,53 @@ class SkyApiTest {
                 .put("function",JSONObject().put("name",name).put("arguments",args))))
     private fun image(id:String,c:String)=SkyReceipt("",SkyFrame(id,"/9j/"+c.repeat(48),"untrusted"),true).toolResult(id)
     private val history=JSONArray().put(msg("user","Tap one")).put(request("first")).put(image("first","A"))
+    @Test fun realtimeOnlyIncludesCurrentFrameAndAllowedTools(){
+        val url=skyRealtimeUrl("https://example.com/service/v1/responses","gpt-realtime")
+        assertEquals("https://example.com/service/v1/realtime?model=gpt-realtime",url.toString())
+        for(bad in listOf("http://localhost","https://key@example.com","https://example.com?token=1"))
+            assertTrue(runCatching {skyRealtimeUrl(bad,"rt")}.isFailure)
+        expireSkyFrame(history,"Tap one")
+        history.put(request("second")).put(image("second","B"))
+        val payload=skyRealtimeRequest(history,tools).getJSONObject("response")
+        assertEquals("none",payload.getString("conversation"))
+        assertEquals(2,payload.getJSONArray("tools").length())
+        assertFalse(payload.toString().contains("AAAAAAAAA"))
+        assertTrue(payload.toString().contains("BBBBBBBBB"))
+        assertEquals(1,Regex("input_image").findAll(payload.toString()).count())
+        assertTrue(runCatching {skyRealtimeRequest(history,tools+"run_shell")}.isFailure)
+    }
+    @Test fun realtimeRejectsIncompleteAndParallelActions(){
+        val action=JSONObject().put("type","function_call").put("name",observe).put("call_id","abc").put("arguments","{}")
+        val output=JSONArray().put(action)
+        val response=JSONObject().put("status","incomplete").put("output",output)
+        assertTrue(runCatching {skyRealtimeAnswer(response)}.isFailure)
+        response.put("status","completed")
+        assertEquals(observe,skyCall(skyRealtimeAnswer(response),tools)?.name)
+        output.put(action)
+        assertTrue(runCatching {skyCall(skyRealtimeAnswer(response),tools)}.isFailure)
+    }
+    @Test fun exactLocalCommandsRejectAmbiguityAndDestructiveActions(){
+        val quick=checkNotNull(SkyQuickTap.parse("点击 Count 3 次"))
+        assertEquals(3,quick.count)
+        val frame=SkyFrame("ticket","", "button [10,24,120,60] COUNT")
+        val args=checkNotNull(quick.resolve(frame))
+        assertEquals("ticket",args.getString("frame"))
+        assertEquals(65,args.getInt("x"))
+        assertNull(quick.resolve(frame.copy(controls=frame.controls+"\n"+frame.controls)))
+        assertNull(SkyQuickTap.parse("点击 删除")!!.resolve(frame.copy(controls="button [10,24,120,60] 删除")))
+        assertNull(SkyQuickTap.parse("点击 Count 8 次"))
+        assertNull(SkyQuickTap.parse("不要点击 Count"))
+    }
+    @Test fun speechGateIgnoresSilenceAndIsolatedSpikesAndFiresOnlyOnce(){
+        val gate=SpeechOnset()
+        val signal=ByteArray(640){if(it%2==0)0 else (if(it%40<20)5 else -5).toByte()}
+        val quiet=ByteArray(640)
+        assertFalse(gate.feed(signal,640))
+        assertFalse(gate.feed(quiet,640))
+        repeat(2){assertFalse(gate.feed(signal,640))}
+        assertTrue(gate.feed(signal,640))
+        assertFalse(gate.feed(signal,640))
+    }
     @Test fun firstChatRequestCarriesTaskTicketAndImageWithoutObserveRoundTrip(){
         val frame=SkyFrame("ticket","/9j/"+"A".repeat(48),"button [1,2,3,4] 7")
         val initial=skyInitialRequest("点击 7",frame)
@@ -59,6 +106,27 @@ class SkyApiTest {
         assertFalse(envelope.toString().contains("aideSkyJpeg"))
         assertFalse(envelope.toString().contains("aideToolSucceeded"))
         assertEquals("first",envelope.getJSONArray("messages").getJSONObject(2).getString("tool_call_id"))
+    }
+    @Test fun releasesConsumedFramesButRetainsToolProtocol(){
+        val h=JSONArray().put(msg("system","device")).put(skyInitialRequest("job",SkyFrame("a","/9j/abc","private")))
+        expireSkyFrame(h,"job")
+        assertFalse(h.toString().contains("private"))
+        assertEquals("job",h.getJSONObject(1).getString("content"))
+        expireSkyFrame(history,"task")
+        assertFalse(history.toString().contains("aideSkyJpeg"))
+        assertFalse(history.toString().contains("untrusted"))
+        history.put(request("second")).put(image("second","B"))
+        val items=skyChatRequest("vision",history,tools).getJSONArray("messages")
+        assertEquals("first",items.getJSONObject(2).getString("tool_call_id"))
+        assertTrue(JSONObject(items.getJSONObject(2).getString("content")).getBoolean("changed"))
+        assertTrue(items.toString().contains("B".repeat(40)))
+    }
+    @Test fun lowEffortOnlyWhenRequested(){
+        assertFalse(skyChatRequest("vision",history,tools).has("reasoning_effort"))
+        assertEquals("low",skyChatRequest("vision",history,tools,true).getString("reasoning_effort"))
+        assertNull(skyCodexSession(false).effort)
+        assertEquals("low",skyCodexSession(true).effort)
+        assertFalse(skyCodexSession(true).persistent)
     }
     @Test fun onlyOneLiveImage(){
         history.put(request("second",tap,"""{"frame":"first","x":45,"y":65}""")).put(image("second","B"))

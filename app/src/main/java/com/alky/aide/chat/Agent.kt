@@ -92,7 +92,7 @@ interface TurnEngine : java.io.Closeable {
     override fun close() {}
 }
 
-class Agent(val endpoint:String,val model:String,val token:String,
+class Agent(val endpoint:String,val model:String,val token:String,private val phoneLowEffort:Boolean=false,
     private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) : TurnEngine {
     private fun open(address: String): HttpsURLConnection =
         connect(URL(address)).apply {
@@ -156,7 +156,7 @@ class Agent(val endpoint:String,val model:String,val token:String,
             conn.requestMethod="POST"; conn.doOutput=true
             conn.setRequestProperty("Content-Type","application/json")
             val payload=if(allowed.any {name->SkyTool.entries.any {it.wire==name}}){
-                skyChatRequest(model,history,allowed)
+                skyChatRequest(model,history,allowed,phoneLowEffort)
             } else {
                 val enabled=agentToolDefinitions(allowed)
                 JSONObject().put("model",model).put("messages",history).also {
