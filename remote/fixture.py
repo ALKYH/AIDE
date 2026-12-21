@@ -15,9 +15,28 @@ TOKEN = "test-only-on-ephemeral-worktree"
 
 
 class Model(BaseHTTPRequestHandler):
+    def respond(self, result):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+    def do_GET(self):
+        if self.path != "/v1/models" or self.headers.get("Authorization") != "Bearer fixture-key":
+            return self.send_error(401)
+        self.respond({"data": [{"id": "fixture-model"}, {"id": "fixture-other"}]})
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = request["messages"]
+        if self.path != "/v1/chat/completions":
+            return self.send_error(404)
+        if request["model"] == "fixture-other" and self.headers.get("Authorization") != "Bearer fixture-key":
+            return self.send_error(401)
+        if not request["stream"]:
+            summary = [len(messages), request.get("temperature"), request.get("max_tokens"),
+                       [item["function"]["name"] for item in request.get("tools", [])]]
+            return self.respond({"choices": [{"message": {"content": json.dumps(summary)}, "finish_reason": "stop"}]})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -30,6 +49,14 @@ class Model(BaseHTTPRequestHandler):
         last = messages[-1]["content"]
         if messages[-1]["role"] == "tool":
             send({"content": "tool result: " + last})
+        elif last == "partial-test":
+            send({"content": "partial"})
+            return
+        elif last.startswith("direct-read"):
+            send({"tool_calls": [{"index": 0, "id": "read-a", "function": {
+                "name": "read_", "arguments": '{"path":'}}]})
+            send({"tool_calls": [{"index": 0, "function": {
+                "name": "file", "arguments": '"Main.kt"}'}}]})
         elif last.startswith("tool-test"):
             send({"tool_calls": [{"index": 0, "id": "test-id", "function": {
                 "name": "run_task", "arguments": '{"task":"test"}'}}]})
@@ -52,7 +79,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def create(root, shell_token=None):
+def create(root, shell_token=None, model_port=0):
     def git(*argv):
         subprocess.run(["git", *argv], cwd=root, capture_output=True, check=True)
     git("init", "-b", "main")
@@ -63,7 +90,7 @@ def create(root, shell_token=None):
     git("commit", "-m", "initial")
     git("init", "--bare", str(root.parent / "origin.git"))
     git("remote", "add", "origin", str(root.parent / "origin.git"))
-    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    model = ThreadingHTTPServer(("127.0.0.1", model_port), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     return Bridge(root, dict(project="fixture", models=["fixture-model"],
         endpoint=f"http://127.0.0.1:{model.server_port}/v1/chat/completions",
@@ -79,7 +106,7 @@ if __name__ == "__main__":
         root.mkdir()
         test = "--test" in sys.argv
         shell_key = "test-terminal-only-ephemeral-session" if test else os.environ.get("AIDE_SHELL_TOKEN")
-        server = make_server(create(root, shell_key), os.environ.get("AIDE_TOKEN", TOKEN) if not test else TOKEN, 18765)
+        server = make_server(create(root, shell_key, 18766), os.environ.get("AIDE_TOKEN", TOKEN) if not test else TOKEN, 18765)
         print("Disposable project and model endpoint ready", flush=True)
         if "--test" in sys.argv:
             threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -8,6 +8,82 @@ class BridgeIntegrationTest {
     private val address = "http://127.0.0.1:18765"
     private val remote = appleRemote(address, "test-only-on-ephemeral-worktree")
 
+    @Test fun directChatWithoutDevelopmentHost() = runBlocking {
+        val url = "http://127.0.0.1:18766/v1"
+        val profile = DirectProfile(modelEndpoint(url), "fixture-other", needsKey = true)
+        val models = AppleModelHttp.models(url, "fixture-key")
+        assertEquals(listOf("fixture-model", "fixture-other"), models)
+        assertFails { AppleModelHttp.models(url, "wrong") }
+        val services = MobileServices(AppleModelHttp, object : SecretStore {
+            override fun read(slot: String, endpoint: String) = ""
+            override fun save(slot: String, endpoint: String, secret: String) = secret.isEmpty()
+        })
+        val fs = okio.FileSystem.SYSTEM
+        val root = okio.FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "aide-direct-${kotlin.random.Random.nextLong()}"
+        val files = AppleProjectFiles(root)
+        val chat = MobileChat(null, null, ChatBook(), { false }) {}
+        chat.services = services
+        chat.localFiles = files
+        chat.use("direct", profile)
+        suspend fun idle() = withTimeout(12000) { while (chat.active) delay(20) }
+        fun ask(text: String) {
+            chat.draft(text)
+            chat.send(this, null)
+        }
+        try {
+            files.save("Main.kt", "val value = 42", null)
+            ask("hi")
+            assertEquals("hi", chat.thread.draft)
+            assertTrue(chat.thread.turns.isEmpty())
+            services.set("model", profile.endpoint, "fixture-key", false)
+            ask("hi")
+            withTimeout(6000) { while (chat.active && chat.thread.turns.last().answer != "first ") delay(15) }
+            assertTrue(chat.active)
+            chat.draft("more")
+            chat.supplement()
+            idle()
+            assertEquals(listOf("more"), chat.thread.turns.last().supplements)
+            assertTrue(chat.thread.turns.last().answer.endsWith("first answer 4"))
+            ask("direct-read")
+            withTimeout(6000) { while (chat.active && chat.review == null) delay(20) }
+            requireNotNull(chat.review).decision.complete(true)
+            idle()
+            assertTrue("val value = 42" in chat.thread.turns.last().answer)
+            chat.configure(chat.options.copy(read = false))
+            ask("direct-read")
+            idle()
+            assertTrue(chat.thread.turns.last().receipts.single().failed)
+            chat.configure(chat.options.copy(context = 0, instruction = "test", tools = false,
+                stream = false, maxTokens = 512, temperature = 0.2))
+            ask("plain")
+            idle()
+            assertEquals("[3, 0.2, 512, []]", chat.thread.turns.last().answer)
+            chat.configure(ChatOptions())
+            ask("partial-test")
+            idle()
+            assertTrue(chat.thread.turns.last().error.isNotEmpty())
+            ask("cancel")
+            chat.stop()
+            idle()
+            assertEquals("已停止", chat.thread.turns.last().error)
+            ask("create-test")
+            withTimeout(6000) { while (chat.active && chat.review == null) delay(20) }
+            requireNotNull(chat.review).decision.complete(true)
+            idle()
+            assertEquals("class Created", files.read("Created.kt"))
+            chat.undo(this, chat.thread.turns.lastIndex)
+            withTimeout(6000) { while (chat.active && chat.review == null) delay(20) }
+            requireNotNull(chat.review).decision.complete(true)
+            idle()
+            assertFalse("Created.kt" in files.list())
+            val archive = AppleArchive(root / "private")
+            archive.save("test", chat.book)
+            assertEquals(chat.book, archive.load("test"))
+        } finally {
+            fs.deleteRecursively(root)
+        }
+    }
+
     @Test fun interactiveTerminal() = runBlocking {
         assertTrue(remote.info().terminal)
         val shell = remote.terminal()

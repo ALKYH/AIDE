@@ -129,6 +129,15 @@ class TestBridge(unittest.TestCase):
         self.post("task", id=ticket, task="java")
         self.assertIn("RUN_OK", self.wait(ticket)["text"])
 
+    def test_chat_configuration(self):
+        ticket = secrets.token_hex(16)
+        self.post("chat", id=ticket, model="fixture-model", stream=False, allowed=["read_file"],
+                  temperature=0.2, max_tokens=512, messages=[{"role": "user", "content": "hi"}])
+        self.assertEqual(json.loads(self.wait(ticket)["text"]), [2, 0.2, 512, ["read_file"]])
+        ticket = secrets.token_hex(16)
+        self.post("chat", id=ticket, model="fixture-model", messages=[{"role": "user", "content": "partial-test"}])
+        self.assertEqual(self.wait(ticket)["state"], "failed")
+
     def test_streaming(self):
         ticket = secrets.token_hex(16)
         self.post("chat", id=ticket, model="fixture-model", messages=[{"role": "user", "content": "hi"}])

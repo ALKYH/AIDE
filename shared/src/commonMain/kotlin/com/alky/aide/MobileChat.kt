@@ -25,6 +25,8 @@ internal data class ChatTurn(
     val error: String = "",
     val undone: Boolean = false,
     val steps: List<String> = emptyList(),
+    val provider: String = "",
+    val model: String = "",
 ) {
     fun prompt() = question + (reference?.let { "\n\n引用 · ${it.label}\n${it.code}" } ?: "")
     fun history() = listOf(
@@ -48,7 +50,14 @@ internal data class ChatThread(
 internal data class ChatBook(
     val threads: List<ChatThread> = listOf(ChatThread()),
     val model: String = "",
-)
+    val source: String = "auto",
+    val directEndpoint: String = "",
+    val directModel: String = "",
+    val options: ChatOptions = ChatOptions(),
+    val task: String = "",
+) {
+    fun forStorage() = if (options.drafts) this else copy(threads = threads.map { it.copy(draft = "", reference = null) })
+}
 
 internal data class Clarification(val question: String, val response: CompletableDeferred<String>)
 internal data class Review(val title: String, val detail: String, val decision: CompletableDeferred<Boolean>)
@@ -63,6 +72,23 @@ internal class MobileChat(
     var book by mutableStateOf(initial.copy(model = initial.model.takeIf { it in info?.models.orEmpty() }
         ?: info?.models?.firstOrNull().orEmpty()))
         private set
+    var services: MobileServices? = null
+    var localFiles: ProjectFiles? = null
+    var profile by mutableStateOf(DirectProfile())
+    val options get() = book.options
+    val source get() = when (book.source) {
+        "direct" -> "direct"
+        "local" -> "local"
+        else -> if (info?.models.isNullOrEmpty()) "local" else "host"
+    }
+    val models get() = when (source) {
+        "direct" -> if (profile.endpoint == book.directEndpoint) profile.models else emptyList()
+        "host" -> info?.models.orEmpty()
+        else -> emptyList()
+    }
+    val selected get() = if (source == "direct") book.directModel.takeIf { it in models }
+        ?: models.firstOrNull().orEmpty() else if (source == "host") book.model else ""
+    val provider get() = if (source == "direct") profile.endpoint else source
     val thread get() = book.threads.first()
     var active by mutableStateOf(false)
         private set
@@ -86,7 +112,40 @@ internal class MobileChat(
     }
     fun draft(text: String) = update(thread.copy(draft = text.take(16000)))
     fun attach(ref: Reference?) = update(thread.copy(reference = ref))
-    fun model(name: String) { if (!active && name in info?.models.orEmpty()) book = book.copy(model = name) }
+    fun model(name: String) {
+        if (active || name !in models) return
+        book = if (source == "direct") book.copy(directModel = name) else book.copy(model = name)
+    }
+
+    fun use(source: String, config: DirectProfile = profile) {
+        if (active) return
+        profile = config
+        book = if (source == "direct") book.copy(source = source, directEndpoint = config.endpoint, directModel = config.model)
+            else book.copy(source = source)
+        notice = ""
+    }
+
+    fun configure(next: ChatOptions) { if (!active) book = book.copy(options = next) }
+    fun task(next: String) { if (next in info?.tasks.orEmpty()) book = book.copy(task = next) }
+    fun clearHistory() { if (!active) book = book.copy(threads = listOf(ChatThread())) }
+
+    suspend fun testHost(name: String) {
+        val probe = listOf(params("role" to "user", "content" to "Reply OK."))
+        val result = checkNotNull(remote).completion(chatRequest(name, probe, options.copy(instruction = ""),
+            emptySet(), emptyList(), false)) {}
+        require(result.value("text").isNotBlank()) { "模型未返回文本" }
+    }
+
+    fun retry(scope: CoroutineScope, doc: Document?, turn: ChatTurn) {
+        if (active) return
+        val pending = thread.draft
+        val reference = thread.reference
+        draft((listOf(turn.question) + turn.supplements).joinToString("\n"))
+        attach(turn.reference)
+        send(scope, doc)
+        draft(pending)
+        attach(reference)
+    }
 
     fun select(index: Int) {
         if (active) return
@@ -119,7 +178,13 @@ internal class MobileChat(
     }
 
     private suspend fun call(name: String, args: JsonObject, manual: Boolean = false): String {
-        val project = checkNotNull(remote) { "请先在 Git 页连接远程工作区" }
+        val project = remote ?: localFiles
+        val available = options.allowed(remote != null, !info?.tasks.isNullOrEmpty())
+        if (!manual && name !in available) {
+            val rejection = Receipt("已拦截 · $name", "助手权限未开启", failed = true)
+            revise { it.copy(receipts = it.receipts + rejection) }
+            return rejection.text
+        }
         val path = args.value("path")
         val task = args.value("task")
         val caption = when (name) {
@@ -162,18 +227,18 @@ internal class MobileChat(
             }
             live = receipt
             val output = when (name) {
-                "list_files" -> project.list().joinToString("\n")
-                "read_file" -> project.read(path)
-                "git_status" -> project.git().changes.joinToString("\n") { "${it.path} · ${it.index.orEmpty()} ${it.worktree.orEmpty()}" }
-                "git_diff" -> project.diff(path)
+                "list_files" -> withContext(Dispatchers.Default) { checkNotNull(project).list().joinToString("\n") }
+                "read_file" -> withContext(Dispatchers.Default) { checkNotNull(project).read(path) }
+                "git_status" -> checkNotNull(remote).git().changes.joinToString("\n") { "${it.path} · ${it.index.orEmpty()} ${it.worktree.orEmpty()}" }
+                "git_diff" -> checkNotNull(remote).diff(path)
                 "run_task" -> {
                     changed = true
-                    project.execute(task) { live = receipt.copy(text = it) }.ifEmpty { "任务完成" }
+                    checkNotNull(remote).execute(task) { live = receipt.copy(text = it) }.ifEmpty { "任务完成" }
                 }
                 "create_file" -> {
                     check(!dirty(path)) { "文件存在未保存编辑" }
                     val text = args.getValue("text").jsonPrimitive.content
-                    project.save(path, text, null)
+                    withContext(Dispatchers.Default) { checkNotNull(project).save(path, text, null) }
                     changed = true
                     revise { it.copy(edits = it.edits + FileEdit(path, "", text, created = true)) }
                     "已新建 $path"
@@ -182,14 +247,14 @@ internal class MobileChat(
                     check(!dirty(path)) { "文件存在未保存编辑" }
                     val before = args.value("before")
                     val after = args.getValue("after").jsonPrimitive.content
-                    val source = project.read(path)
+                    val source = withContext(Dispatchers.Default) { checkNotNull(project).read(path) }
                     require(before.isNotEmpty() && source.indexOf(before) >= 0 &&
                         source.indexOf(before) == source.lastIndexOf(before)) { "原文缺失或不唯一" }
                     val next = source.replaceFirst(before, after)
                     val edits = thread.turns.last().edits
                     val first = edits.firstOrNull { it.path == path }
                     check(first == null || first.after == source) { "文件已被其他操作更改" }
-                    project.save(path, next, source)
+                    withContext(Dispatchers.Default) { checkNotNull(project).save(path, next, source) }
                     changed = true
                     revise { it.copy(edits = edits.filterNot { e -> e.path == path } +
                         FileEdit(path, first?.before ?: source, next, first?.created == true)) }
@@ -212,16 +277,24 @@ internal class MobileChat(
         }
     }
 
-    private suspend fun converse(project: RemoteProject, turn: ChatTurn) {
-        check(book.model.isNotBlank()) { "请先在服务端配置模型" }
+    private suspend fun converse(turn: ChatTurn) {
+        val direct = source == "direct"
+        val config = profile
+        val preferences = options
+        val allowed = preferences.allowed(remote != null, !info?.tasks.isNullOrEmpty())
+        val service = services
+        val key = if (direct) checkNotNull(service).secret("model", config.endpoint, config.rememberKey) else ""
         val messages = thread.turns.dropLast(1).filter { !it.undone && it.error.isBlank() &&
-            !it.question.startsWith("/") }.takeLast(16).flatMap { it.history() }.toMutableList()
+            !it.question.startsWith("/") && (it.provider == turn.provider ||
+                it.provider.isEmpty() && !direct) }.takeLast(preferences.context).flatMap { it.history() }.toMutableList()
         messages.add(params("role" to "user", "content" to turn.prompt()))
-        repeat(10) {
+        repeat(preferences.requests) {
             val prefix = thread.turns.last().answer.let { if (it.isEmpty()) it else it + "\n\n" }
-            val result = project.chat(book.model, messages) { text ->
-                revise { it.copy(answer = prefix + text) }
-            }
+            val payload = chatRequest(turn.model, messages, preferences, allowed, info?.tasks.orEmpty(), direct)
+            fun partial(text: String) { revise { it.copy(answer = prefix + text) } }
+            val result = if (direct) checkNotNull(service).http.reply(config, key, payload, ::partial)
+                else checkNotNull(remote).completion(payload, ::partial)
+            partial(result.value("text"))
             val calls = result["calls"]?.jsonArray.orEmpty()
             messages.add(buildJsonObject {
                 put("role", "assistant")
@@ -233,7 +306,7 @@ internal class MobileChat(
                 val output = call(fn.value("name"), Json.parseToJsonElement(fn.value("arguments")).jsonObject)
                 messages.add(params("role" to "tool", "tool_call_id" to entry.jsonObject.value("id"), "content" to output))
             }
-            if (queued.isNotBlank()) {
+            if (queued.isNotBlank() && it + 1 < preferences.requests) {
                 val extra = queued
                 messages.add(params("role" to "user", "content" to extra))
                 revise { it.copy(supplements = it.supplements + extra) }
@@ -277,18 +350,29 @@ internal class MobileChat(
     fun send(scope: CoroutineScope, document: Document?) {
         val question = thread.draft.trim()
         if (active || question.isEmpty()) return
-        val turn = ChatTurn(question, thread.reference)
+        val command = question == "/file" || question.startsWith("/find ") ||
+            (remote != null && (question == "/git" || question.startsWith("/run ")))
+        if (!command && selected.isEmpty()) {
+            notice = "请先配置模型服务，已保留草稿"
+            return
+        }
+        if (!command && source == "direct" && profile.needsKey &&
+            services?.secret("model", profile.endpoint, profile.rememberKey).isNullOrEmpty()) {
+            notice = "请在模型服务中重新输入 API 密钥，已保留草稿"
+            return
+        }
+        val turn = ChatTurn(question, thread.reference, provider = if (command) "command" else provider, model = if (command) "" else selected)
         update(ChatThread(thread.turns + turn.copy(error = "执行中断")))
         run(scope) {
             try {
                 when {
-                    question.startsWith("/run ") -> call("run_task", params("task" to question.drop(5).trim()), true)
-                    question == "/git" -> call("git_status", params(), true)
-                    question.startsWith("/") || remote == null -> {
+                    command && question.startsWith("/run ") -> call("run_task", params("task" to question.drop(5).trim()), true)
+                    command && question == "/git" -> call("git_status", params(), true)
+                    command -> {
                         val text = document?.let { localReply(it, question) } ?: "请打开一个文件"
                         revise { it.copy(answer = text) }
                     }
-                    else -> converse(remote, turn)
+                    else -> converse(turn)
                 }
                 revise { it.copy(error = "") }
             } catch (e: CancellationException) {
@@ -305,14 +389,16 @@ internal class MobileChat(
         if (turn.undone) return@run
         try {
             if (turn.edits.isNotEmpty()) {
-                val project = checkNotNull(remote) { "请先在 Git 页连接远程工作区" }
+                val project = checkNotNull(remote ?: localFiles) { "请先打开工作区" }
                 if (!approve("撤销本轮文件修改", turn.edits.joinToString("\n") { if (it.created) "删除新建文件 · " + it.path else "恢复 · " + it.path })) return@run
                 for (edit in turn.edits) {
-                    check(!dirty(edit.path) && project.read(edit.path) == edit.after) { "文件已变化，拒绝覆盖 ${edit.path}" }
+                    check(!dirty(edit.path) && withContext(Dispatchers.Default) { project.read(edit.path) } == edit.after) { "文件已变化，拒绝覆盖 ${edit.path}" }
                 }
                 for (edit in turn.edits) {
-                    if (edit.created) project.removeCreated(edit)
-                    else project.save(edit.path, edit.before, edit.after)
+                    withContext(Dispatchers.Default) {
+                        if (edit.created) project.removeCreated(edit)
+                        else project.save(edit.path, edit.before, edit.after)
+                    }
                     changed = true
                     val turns = thread.turns.toMutableList()
                     turns[index] = turns[index].copy(edits = turns[index].edits - edit)

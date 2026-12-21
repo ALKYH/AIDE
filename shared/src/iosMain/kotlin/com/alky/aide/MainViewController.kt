@@ -18,10 +18,14 @@ fun MainViewController(documents: String, initialPage: String, widgets: AppleWid
         runCatching { Json.decodeFromString<MobilePreferences>(it) }.getOrNull()
     } ?: MobilePreferences()
     val surfaces = AppleSurfaces(widgets)
+    val services = MobileServices(AppleModelHttp, object : SecretStore {
+        override fun read(slot: String, endpoint: String) = widgets.readSecret(slot, endpoint)
+        override fun save(slot: String, endpoint: String, secret: String) = widgets.saveSecret(slot, endpoint, secret)
+    })
     val fixture = if (fixtureToken.isNotEmpty() && initialPage == "Terminal")
         appleRemote("http://127.0.0.1:18765", fixtureToken) else null
     return ComposeUIViewController {
-        androidx.compose.runtime.CompositionLocalProvider(LocalMobileSurfaces provides surfaces) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalMobileSurfaces provides surfaces, LocalServices provides services) {
             MobileWorkbench(files, archive, ::appleRemote, initialPage, preferences, fixture) {
                 defaults.setObject(Json.encodeToString(MobilePreferences.serializer(), it), forKey = key)
             }
@@ -58,6 +62,12 @@ internal class AppleProjectFiles(private val root: Path) : ProjectFiles {
         return fs.read(path) {
             readByteArray().decodeToString(throwOnInvalidSequence = true)
         }.also { require('\u0000' !in it) { "无法编辑二进制文件" } }
+    }
+
+    override suspend fun removeCreated(edit: FileEdit) {
+        require(edit.created)
+        check(read(edit.path) == edit.after) { "文件已修改，无法撤销创建" }
+        fs.delete(root / edit.path, mustExist = true)
     }
 
     override suspend fun save(name: String, text: String, previous: String?) {

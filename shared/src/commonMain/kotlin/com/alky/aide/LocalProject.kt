@@ -13,6 +13,7 @@ internal interface ProjectFiles {
     suspend fun list(): List<String>
     suspend fun read(name: String): String
     suspend fun save(name: String, text: String, previous: String?)
+    suspend fun removeCreated(edit: FileEdit)
 }
 
 internal class Document(val name: String, initial: String) {

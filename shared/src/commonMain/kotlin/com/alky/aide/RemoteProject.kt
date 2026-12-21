@@ -12,7 +12,7 @@ internal fun params(vararg values: Pair<String, String?>) = buildJsonObject {
     values.forEach { (key, value) -> if (value != null) put(key, value) }
 }
 
-internal fun JsonObject.value(key: String) = get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
+internal fun JsonObject.value(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonObject.array(key: String) = getValue(key).jsonArray
 private fun JsonArray.strings() = map { it.jsonPrimitive.content }
 
@@ -42,7 +42,7 @@ internal class RemoteProject(private val transport: BridgeTransport) : ProjectFi
         transport.post("save", params("path" to name, "text" to text, "previous" to previous))
     }
 
-    suspend fun removeCreated(edit: FileEdit) {
+    override suspend fun removeCreated(edit: FileEdit) {
         require(edit.created)
         transport.post("removeCreated", params("path" to edit.path, "previous" to edit.after))
     }
@@ -76,6 +76,8 @@ internal class RemoteProject(private val transport: BridgeTransport) : ProjectFi
 
     suspend fun chat(model: String, messages: List<JsonObject>, output: (String) -> Unit): JsonObject =
         job("chat", buildJsonObject { put("model", model); put("messages", JsonArray(messages)) }, output)
+
+    suspend fun completion(payload: JsonObject, output: (String) -> Unit) = job("chat", payload, output)
 
     // Use a client-generated ID so cancellation does not depend on the start response.
     private suspend fun job(op: String, payload: JsonObject, output: (String) -> Unit): JsonObject {

@@ -1,5 +1,6 @@
 import AideShared
 import UIKit
+import Security
 
 // Keep effects alive throughout gestures. Only the geometry changes per frame.
 final class GlassSurface: UIVisualEffectView {
@@ -85,6 +86,39 @@ final class StudioWidgets: NSObject, AppleWidgets {
     private weak var host: UIViewController?
     private var panel: TerminalPanel?
     init(host: UIViewController) { self.host = host; super.init() }
+
+    private func identity(_ slot: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.alky.aide.connections",
+         kSecAttrAccount as String: slot]
+    }
+
+    func readSecret(slot: String, endpoint: String) -> String {
+        var query = identity(slot)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let bytes = item as? Data,
+              let entry = try? JSONDecoder().decode([String: String].self, from: bytes),
+              entry["endpoint"] == endpoint else { return "" }
+        return entry["secret"] ?? ""
+    }
+
+    func saveSecret(slot: String, endpoint: String, secret: String) -> Bool {
+        var query = identity(slot)
+        if secret.isEmpty {
+            let code = SecItemDelete(query as CFDictionary)
+            return code == errSecSuccess || code == errSecItemNotFound
+        }
+        guard let bytes = try? JSONEncoder().encode(["endpoint": endpoint, "secret": secret]) else { return false }
+        let update: [String: Any] = [kSecValueData as String: bytes,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let code = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if code != errSecItemNotFound { return code == errSecSuccess }
+        query.merge(update) { _, new in new }
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+    }
 
     func makeGlass() -> UIView { GlassDock(frame: .zero) }
     func positionGlass(view: UIView, fraction: Double, count: Int32, sx: Double, sy: Double, dark: Bool) {
