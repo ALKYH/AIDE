@@ -45,7 +45,7 @@ class Session:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, geometry)
             os.set_blocking(self.master, False)
             env = dict(clean_env(), TERM="xterm-256color", COLORTERM="truecolor",
-                       HISTFILE="/dev/null", PS1=r"\w \$ ")
+                       BASH_SILENCE_DEPRECATION_WARNING="1", HISTFILE="/dev/null", PS1=r"\W \$ ")
             self.proc = subprocess.Popen([sys.executable, "-I", "-c", _CHILD],
                 cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
         except BaseException:

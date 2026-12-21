@@ -67,7 +67,8 @@ class TestBridge(unittest.TestCase):
             service.dispatch("terminalOpen", dict(key=key, cols=80, rows=24))
         service.dispatch("terminalWrite", dict(ticket, bytes=base64.b64encode(b"test -t 0 && echo PTY-$((5+7))\n").decode()))
         output = b""
-        for _ in range(10):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
             reply = service.dispatch("terminalRead", ticket)
             output += base64.b64decode(reply.get("bytes", ""))
             if b"PTY-12" in output or not reply or reply.get("end"):
