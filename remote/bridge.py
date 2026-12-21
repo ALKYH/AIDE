@@ -13,6 +13,7 @@ import time
 from urllib import request, parse
 from urllib.error import HTTPError
 
+from terminal import Terminals
 from workspace import Workspace, clean_env, require
 
 
@@ -163,8 +164,9 @@ class Job:
 
 
 class Bridge:
-    def __init__(self, root, config):
+    def __init__(self, root, config, shell_token=None):
         self.ws = Workspace(root)
+        self.terminals = Terminals(self.ws.root, shell_token)
         self.config = config
         self.jobs = {}
         self.lock = threading.Lock()
@@ -181,7 +183,9 @@ class Bridge:
         ws = self.ws
         if op == "info":
             return dict(name=ws.root.name, models=self.config["models"], tasks=list(self.config["tasks"]),
-                        project=self.config["project"])
+                        project=self.config["project"], terminal=bool(self.terminals.token))
+        if op.startswith("terminal"):
+            return self.terminals.dispatch(op, data)
         if op in ("poll", "cancel", "task", "chat"):
             with self.lock:
                 job_id = data["id"]
@@ -238,6 +242,13 @@ class Bridge:
 def make_server(bridge, token, port):
     require(len(token) >= 24 and token.isascii(), "请配置至少 24 位的随机 AIDE_TOKEN")
 
+    require(token != bridge.terminals.token, "项目和终端必须使用不同令牌")
+
+    class Server(ThreadingHTTPServer):
+        def server_close(self):
+            bridge.terminals.close()
+            super().server_close()
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -269,7 +280,7 @@ def make_server(bridge, token, port):
                 return self.reply(400, {"error": "请求失败 · " + type(e).__name__})
             self.reply(200, value)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return Server(("127.0.0.1", port), Handler)
 
 
 if __name__ == "__main__":
@@ -279,5 +290,6 @@ if __name__ == "__main__":
     cli.add_argument("--port", type=int, default=8765)
     args = cli.parse_args()
     with open(args.config, encoding="utf-8") as file:
-        service = Bridge(args.root, json.load(file))
-    make_server(service, os.environ["AIDE_TOKEN"], args.port).serve_forever()
+        service = Bridge(args.root, json.load(file), os.environ.get("AIDE_SHELL_TOKEN"))
+    with make_server(service, os.environ["AIDE_TOKEN"], args.port) as server:
+        server.serve_forever()

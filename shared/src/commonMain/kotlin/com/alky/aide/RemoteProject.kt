@@ -24,15 +24,17 @@ internal fun bridgeAddress(raw: String): String {
     return url
 }
 
-internal data class ServiceInfo(val project: String, val name: String, val models: List<String>, val tasks: List<String>)
+internal data class ServiceInfo(val project: String, val name: String, val models: List<String>, val tasks: List<String>, val terminal: Boolean = false)
 
 internal class RemoteProject(private val transport: BridgeTransport) : ProjectFiles {
     suspend fun info(): ServiceInfo {
         val data = transport.post("info", params())
         val project = data.value("project")
         require(project.isNotBlank()) { "服务端缺少项目 ID" }
-        return ServiceInfo(project, data.value("name"), data.array("models").strings(), data.array("tasks").strings())
+        return ServiceInfo(project, data.value("name"), data.array("models").strings(), data.array("tasks").strings(), data.value("terminal") == "true")
     }
+
+    fun terminal() = RemoteTerminal(transport)
 
     override suspend fun list() = transport.post("files", params()).array("files").strings()
     override suspend fun read(name: String) = transport.post("read", params("path" to name)).getValue("text").jsonPrimitive.content

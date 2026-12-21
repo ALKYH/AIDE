@@ -2,10 +2,44 @@ package com.alky.aide
 
 import kotlinx.coroutines.*
 import kotlin.test.*
+import kotlin.io.encoding.Base64
 
 class BridgeIntegrationTest {
     private val address = "http://127.0.0.1:18765"
     private val remote = appleRemote(address, "test-only-on-ephemeral-worktree")
+
+    @Test fun interactiveTerminal() = runBlocking {
+        assertTrue(remote.info().terminal)
+        val shell = remote.terminal()
+        suspend fun send(text: String) = assertTrue(shell.input(Base64.encode(text.encodeToByteArray())))
+        val transcript = StringBuilder()
+        withTimeout(30000) {
+            val done = async {
+                shell.run("test-terminal-only-ephemeral-session", 80, 24, {
+                    assertTrue(shell.resize(93, 29))
+                }) { transcript.append(Base64.decode(it).decodeToString()) }
+            }
+            suspend fun see(marker: String) {
+                while (!transcript.contains(marker)) {
+                    if (done.isCompleted) fail("early shell exit " + done.await() + " " + transcript)
+                    delay(25)
+                }
+            }
+            send("stty -echo; stty size; x=42; read -p 'number: ' n; echo sum=$((x+n))\n")
+            see("29 93")
+            see("number: ")
+            send("8\n")
+            see("sum=50")
+            send("echo interruptible; sleep 30\n")
+            see("interruptible")
+            send("\u0003")
+            delay(250)
+            send("echo alive-\$x; exit 0\n")
+            see("alive-42")
+            done.await()
+        }
+        Unit
+    }
 
     @Test fun remoteDevelopmentLoop() = runBlocking {
         assertFails { appleRemote(address, "bad-test-only-on-ephemeral-worktree").info() }

@@ -1,4 +1,6 @@
 import json
+import os
+import base64
 from pathlib import Path
 import secrets
 import tempfile
@@ -8,6 +10,7 @@ import unittest
 from urllib import request, error
 
 from bridge import make_server
+from terminal import Terminals
 from fixture import create, TOKEN
 
 
@@ -44,6 +47,36 @@ class TestBridge(unittest.TestCase):
                 return job
             time.sleep(.05)
         self.fail("job timeout")
+
+    def test_shell_requires_explicit_opt_in(self):
+        self.assertFalse(self.post("info")["terminal"])
+        with self.assertRaises(error.HTTPError):
+            self.post("terminalOpen", key=TOKEN, cols=80, rows=24)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX PTY")
+    def test_terminal_lifetime(self):
+        key = secrets.token_urlsafe(32)
+        service = Terminals(self.bridge.ws.root, key)
+        self.addCleanup(service.close)
+        with self.assertRaises(ValueError):
+            service.dispatch("terminalOpen", dict(key=TOKEN))
+        ticket = service.dispatch("terminalOpen", dict(key=key, cols=80, rows=24))
+        with self.assertRaises(ValueError):
+            service.dispatch("terminalWrite", dict(id="wrong", bytes="YQ=="))
+        with self.assertRaises(ValueError):
+            service.dispatch("terminalOpen", dict(key=key, cols=80, rows=24))
+        service.dispatch("terminalWrite", dict(ticket, bytes=base64.b64encode(b"test -t 0 && echo PTY-$((5+7))\n").decode()))
+        output = b""
+        for _ in range(10):
+            reply = service.dispatch("terminalRead", ticket)
+            output += base64.b64decode(reply.get("bytes", ""))
+            if b"PTY-12" in output or not reply or reply.get("end"):
+                break
+        self.assertIn(b"PTY-12", output)
+        service.dispatch("terminalClose", ticket)
+        self.assertIsNotNone(service.current.proc.poll())
+        with self.assertRaises(ValueError):
+            service.dispatch("terminalWrite", dict(ticket, bytes="YQ=="))
 
     def test_capabilities_and_files(self):
         with self.assertRaises(error.HTTPError) as denied:

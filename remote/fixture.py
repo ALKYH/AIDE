@@ -1,5 +1,6 @@
 """Disposable integration fixture for macOS CI. Only the model provider is simulated."""
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
@@ -51,7 +52,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def create(root):
+def create(root, shell_token=None):
     def git(*argv):
         subprocess.run(["git", *argv], cwd=root, capture_output=True, check=True)
     git("init", "-b", "main")
@@ -69,14 +70,16 @@ def create(root):
         tasks={"java": ["java", "Hello.java"],
                "test": [sys.executable, "-c", "print('TEST_OK')"],
                "fail": [sys.executable, "-c", "print('FAIL');raise SystemExit(3)"],
-               "long": [sys.executable, "-c", "import time;print('started',flush=True);time.sleep(30)"]}))
+               "long": [sys.executable, "-c", "import time;print('started',flush=True);time.sleep(30)"]}), shell_token)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory) / "workspace"
         root.mkdir()
-        server = make_server(create(root), TOKEN, 18765)
+        test = "--test" in sys.argv
+        shell_key = "test-terminal-only-ephemeral-session" if test else os.environ.get("AIDE_SHELL_TOKEN")
+        server = make_server(create(root, shell_key), os.environ.get("AIDE_TOKEN", TOKEN) if not test else TOKEN, 18765)
         print("Disposable project and model endpoint ready", flush=True)
         if "--test" in sys.argv:
             threading.Thread(target=server.serve_forever, daemon=True).start()
