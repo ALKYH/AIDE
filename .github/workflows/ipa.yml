@@ -1,0 +1,32 @@
+name: AIDE iPhone IPA
+on:
+  push:
+    tags: ['ios-v*']
+    branches: [port/ios-kmp]
+    paths: ['iosApp/package-ipa.sh', '.github/workflows/ipa.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build and verify the arm64 device package
+        run: |
+          command -v xcodegen || brew install xcodegen
+          bash iosApp/package-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIDE-iOS-Device
+          path: build/ipa/*
+          if-no-files-found: error
+          retention-days: 14
