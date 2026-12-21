@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.conflate
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal interface ConversationArchive {
@@ -44,7 +45,8 @@ internal fun MobileWorkbench(
         dark, if (dark) Color(0xff8bd7b5) else Color(0xff14674f),
         if (dark) Color(0xff003827) else Color.White,
         if (dark) Color(0xff21533f) else Color(0xffceefdf),
-        if (dark) Color(0xffceefdf) else Color(0xff003827)
+        if (dark) Color(0xffceefdf) else Color(0xff113e2e),
+        secondaryText = if (dark) Color(0xffbdccc2) else Color(0xff51635b)
     ) {
         var session by remember { mutableStateOf<Session?>(null) }
         var address by remember { mutableStateOf("") }
@@ -191,7 +193,9 @@ private fun ProjectScreen(
     val doc = active
     val title = session?.info?.name ?: "我的项目"
     val tasks = session?.info?.tasks.orEmpty()
-    val fileList = remember(names, drafts.keys.toList()) { indexDirectory((names + drafts.keys).toSet()) }
+    val known = remember(names) { names.toSet() }
+    val extra = drafts.keys.filterNot { it in known }
+    val fileList = remember(known, extra) { indexDirectory(known + extra) }
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(doc?.name) { doc?.let { expanded = expanded + directoryParents(it.name) } }
     fun settingsPage(next: String) { settings = next; switch(Page.Settings) }
@@ -223,8 +227,9 @@ private fun ProjectScreen(
             } else Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("在同一仓库编辑文件、管理 Git 和运行任务。本机文件不会自动上传。",
                     style = styles.body2, color = colors.onBackgroundVariant)
-                TextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), label = "HTTPS 服务地址", singleLine = true)
-                TextField(token, { token = it }, Modifier.fillMaxWidth(), label = "连接令牌 · 仅本次会话",
+                val fields = TextFieldDefaults.textFieldColors(labelColor = colors.onBackgroundVariant)
+                TextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), label = "HTTPS 服务地址", colors = fields, singleLine = true)
+                TextField(token, { token = it }, Modifier.fillMaxWidth(), label = "连接令牌 · 仅本次会话", colors = fields,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true)
                 Action("连接", available && !dirty && endpoint.isNotBlank() && token.isNotEmpty(), true) {
                     focus.clearFocus()
@@ -274,7 +279,21 @@ private fun ProjectScreen(
             }
         }, trailing = {
             if (page == Page.Chat) MobileIcon("history", "对话历史", !chat.active) { showPanel(Panel.History) }
-            if (page.tab == 1) MobileIcon("more", "工作区操作") { showSheet("工作区操作") }
+            if (page.tab == 1) Box {
+                var menu by remember { mutableStateOf(false) }
+                MobileIcon("more", "工作区操作") { focus.clearFocus(); panel = null; menu = true }
+                WorkbenchMenu(menu, { menu = false }, buildList {
+                    add(WorkbenchChoice("项目文件") { switch(Page.Files) })
+                    add(WorkbenchChoice("Git") { diff = null; switch(Page.Git) })
+                    add(WorkbenchChoice("构建项目") { switch(Page.Output) })
+                    if (doc != null) {
+                        add(WorkbenchChoice("查找与替换") { switch(Page.Editor); showSearch = true })
+                        add(WorkbenchChoice(if (doc.dirty) "保存更改" else "已保存", enabled = doc.dirty && available) {
+                            launchFileAction { doc.save(files) }
+                        })
+                    }
+                }, alignEnd = true)
+            }
         }, terminal = {
             MobileIcon("term", "终端输出") { showSheet("终端输出") }
         }) { ProjectTitle(title, panel == Panel.Projects) { showPanel(Panel.Projects) } }
@@ -299,7 +318,11 @@ private fun ProjectScreen(
                                     ::runTask, { settingsPage("开发环境") }, { switch(Page.Chat) })
                                 Page.Files -> browser(false)
                                 Page.Git -> if (session == null) {
-                                    PreferencePage("Git", { switch(Page.Editor) }) { connection() }
+                                    WorkbenchToolbar({ Text("Git", style = styles.subtitle) }) {
+                                        MobileIcon("close", "返回工作区") { switch(if (doc == null) Page.Files else Page.Editor) }
+                                    }
+                                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
+                                        .padding(bottom = 56.dp)) { connection() }
                                 } else MobileGit(session.remote, !available, dirty, ::launchFileAction,
                                     ::refresh, diff, { diff = it }, { switch(if (doc == null) Page.Files else Page.Editor) }, ::chooseFile)
                                 Page.Editor -> if (doc == null) {
@@ -390,17 +413,6 @@ private fun ProjectScreen(
                             names = (names + filename).sorted()
                             name = ""
                             open(filename)
-                        }
-                    }
-                }
-                "工作区操作" -> {
-                    StudioLink("files", "项目文件") { switch(Page.Files) }
-                    StudioLink("graph", "Git") { diff = null; switch(Page.Git) }
-                    StudioLink("play", "构建项目") { switch(Page.Output) }
-                    if (doc != null) {
-                        StudioLink("search", "查找与替换") { switch(Page.Editor); showSearch = true }
-                        StudioLink("save", if (doc.dirty) "保存更改" else "已保存", enabled = doc.dirty && available) {
-                            sheet = ""; launchFileAction { doc.save(files) }
                         }
                     }
                 }

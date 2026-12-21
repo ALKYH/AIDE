@@ -17,12 +17,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.window.WindowListPopup
 
 @Composable internal fun WorkbenchTitleBar(title: String, actions: @Composable RowScope.() -> Unit) {
     SmallTopAppBar(title = title, color = Color.Transparent, titlePadding = WorkbenchGap,
@@ -63,23 +59,6 @@ internal val LocalButtonEmphasis=staticCompositionLocalOf {WorkbenchEmphasis.Qui
     IconButton(click, modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
         enabled = enabled, backgroundColor = background, minWidth = 48.dp, minHeight = 48.dp) {
         Glyph(icon, description = label, tint = tint)
-    }
-}
-
-internal data class WorkbenchChoice(val label: String, val enabled: Boolean = true,
-    val selected: Boolean = false, val activate: () -> Unit)
-
-@Composable internal fun WorkbenchMenu(
-    expanded: Boolean, dismiss: () -> Unit, choices: List<WorkbenchChoice>, alignEnd: Boolean = false,
-) {
-    WindowListPopup(show = expanded, onDismissRequest = dismiss,
-        alignment = if (alignEnd) PopupPositionProvider.Align.End else PopupPositionProvider.Align.Start) {
-        ListPopupColumn {
-            choices.forEachIndexed { index, choice ->
-                DropdownImpl(text = choice.label, optionSize = choices.size, isSelected = choice.selected,
-                    index = index, enabled = choice.enabled) { dismiss(); choice.activate() }
-            }
-        }
     }
 }
 

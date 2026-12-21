@@ -43,6 +43,25 @@ switch CommandLine.arguments.last ?? "Editor" {
 case "Chat": exit(logo > 15 && middle > 150 ? 0 : 1)
 case "Editor": exit(code > 30 && upper > 40 ? 0 : 1)
 case "Files": exit(upper > 70 ? 0 : 1)
-case "Git", "Output", "Settings": exit(upper > 100 && middle > 90 ? 0 : 1)
+case "Git":
+    // Two separated, full-width Miuix input surfaces with visible label text.
+    var fields = 0, rows = 0, labelInk = 0
+    for y in h / 5 ... h * 2 / 3 {
+        let i = (y * w + w * 3 / 4) * 4
+        let gray = Int(pixels[i])
+        if (230...245).contains(gray) && abs(gray - Int(pixels[i + 2])) < 4 {
+            rows += 1
+            for x in stride(from: w / 10, to: w / 2, by: 3) {
+                if pixels[(y * w + x) * 4] < 150 { labelInk += 1 }
+            }
+        } else {
+            if rows > h / 32 && labelInk > 40 { fields += 1 }
+            rows = 0
+            labelInk = 0
+        }
+    }
+    print("Visible connection fields \(fields)")
+    exit(upper > 100 && fields == 2 ? 0 : 1)
+case "Output", "Settings": exit(upper > 100 && middle > 90 ? 0 : 1)
 default: exit(1)
 }
