@@ -8,7 +8,7 @@ import okio.Path
 import okio.Path.Companion.toPath
 import platform.UIKit.UIViewController
 
-fun MainViewController(documents: String, initialPage: String): UIViewController {
+fun MainViewController(documents: String, initialPage: String, widgets: AppleWidgets, fixtureToken: String): UIViewController {
     val files = AppleProjectFiles(documents.toPath() / "AIDE")
     val support = requireNotNull(documents.toPath().parent) / "Library" / "Application Support" / "AIDE"
     val archive = AppleArchive(support)
@@ -17,9 +17,14 @@ fun MainViewController(documents: String, initialPage: String): UIViewController
     val preferences = defaults.stringForKey(key)?.let {
         runCatching { Json.decodeFromString<MobilePreferences>(it) }.getOrNull()
     } ?: MobilePreferences()
+    val surfaces = AppleSurfaces(widgets)
+    val fixture = if (fixtureToken.isNotEmpty() && initialPage == "Terminal")
+        appleRemote("http://127.0.0.1:18765", fixtureToken) else null
     return ComposeUIViewController {
-        MobileWorkbench(files, archive, ::appleRemote, initialPage, preferences) {
-            defaults.setObject(Json.encodeToString(MobilePreferences.serializer(), it), forKey = key)
+        androidx.compose.runtime.CompositionLocalProvider(LocalMobileSurfaces provides surfaces) {
+            MobileWorkbench(files, archive, ::appleRemote, initialPage, preferences, fixture) {
+                defaults.setObject(Json.encodeToString(MobilePreferences.serializer(), it), forKey = key)
+            }
         }
     }
 }

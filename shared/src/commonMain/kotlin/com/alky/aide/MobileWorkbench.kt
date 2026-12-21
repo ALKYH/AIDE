@@ -33,7 +33,7 @@ private data class Session(val remote: RemoteProject, val info: ServiceInfo, val
 @Composable
 internal fun MobileWorkbench(
     files: ProjectFiles, archive: ConversationArchive, connect: (String, String) -> RemoteProject, initialPage: String,
-    initialPreferences: MobilePreferences, savePreferences: (MobilePreferences) -> Unit
+    initialPreferences: MobilePreferences, fixture: RemoteProject? = null, savePreferences: (MobilePreferences) -> Unit
 ) {
     var prefs by remember { mutableStateOf(initialPreferences) }
     val dark = when (prefs.theme) {
@@ -50,6 +50,9 @@ internal fun MobileWorkbench(
     ) {
         var session by remember { mutableStateOf<Session?>(null) }
         var address by remember { mutableStateOf("") }
+        LaunchedEffect(fixture) {
+            if (fixture != null) session = Session(fixture, fixture.info(), "http://127.0.0.1:18765")
+        }
         key(session) {
             val id = session?.let { it.address + "\n" + it.info.project } ?: "local"
             var book by remember { mutableStateOf<ChatBook?>(null) }
@@ -89,6 +92,8 @@ private fun ProjectScreen(
     var workspace by remember { mutableStateOf(start.takeIf { it.tab == 1 } ?: Page.Editor) }
     var git by remember { mutableStateOf(start == Page.Git) }
     var panel by remember { mutableStateOf<Panel?>(null) }
+    val surfaces = LocalMobileSurfaces.current
+    var terminalOpen by remember { mutableStateOf(initialPage == "Terminal" && session != null) }
     var sheet by remember { mutableStateOf("") }
     var settings by remember { mutableStateOf("") }
     var showSearch by remember { mutableStateOf(false) }
@@ -221,6 +226,8 @@ private fun ProjectScreen(
         StudioSection("远程工作区") {
             if (session != null) {
                 BasicComponent(title = title, summary = session.address)
+                BasicComponent(title = "交互式 Shell", summary = if (session.info.terminal)
+                    "主机已启用 · 从右上角终端连接" else "主机未启用 · 需要独立的 AIDE_SHELL_TOKEN")
                 BasicComponent(title = "断开并返回本机", enabled = available && !dirty, onClick = {
                     launchFileAction { persist(chat.book); switchSession(null) }
                 })
@@ -295,7 +302,16 @@ private fun ProjectScreen(
                 }, alignEnd = true)
             }
         }, terminal = {
-            MobileIcon("term", "终端输出") { showSheet("终端输出") }
+            Box(contentAlignment = Alignment.Center) {
+                Spacer(Modifier.size(35.dp).background(colors.primary.copy(.09f),
+                    androidx.compose.foundation.shape.RoundedCornerShape(13.dp)))
+                MobileIcon("term", "工具详情与终端") {
+                    if (surfaces == null) showSheet("终端输出")
+                    else { focus.clearFocus(); panel = null; assistant = false; terminalOpen = !terminalOpen }
+                }
+                if (chat.active) Spacer(Modifier.align(Alignment.TopEnd).padding(6.dp).size(9.dp)
+                    .background(colors.primary, CircleShape))
+            }
         }) { ProjectTitle(title, panel == Panel.Projects) { showPanel(Panel.Projects) } }
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -424,6 +440,12 @@ private fun ProjectScreen(
                 "远程任务" -> tasks.forEach { entry -> BasicComponent(title = entry, onClick = { task = entry; sheet = "" }) }
             }
         }
+    }
+    if (terminalOpen && surfaces != null) {
+        surfaces.Terminal(session?.remote, chat, title, dark, {
+            terminalOpen = false
+            if (session != null && !busy && !chat.active) refreshFiles()
+        }, { terminalOpen = false; settingsPage("开发环境") }, { terminalOpen = false; switch(Page.Output) })
     }
     ApprovalSheet(chat.review)
     QuestionSheet(chat.question)

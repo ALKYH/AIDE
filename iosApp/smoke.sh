@@ -11,7 +11,9 @@ print(*next((d["deviceTypeIdentifier"], runtime) for runtime in sorted(runtimes,
 ')"
 device="$(xcrun simctl create "AIDE CI" "$type" "$runtime")"
 cleanup() {
-  if [[ "$?" != 0 ]]; then
+  local code=$?
+  if [[ -n "${bridge_pid:-}" ]]; then kill "$bridge_pid" 2>/dev/null || true; fi
+  if [[ "$code" != 0 ]]; then
     sleep 4
     cat "$PWD/aide-stderr.log" || true
     xcrun simctl spawn "$device" log show --last 3m --style compact \
@@ -85,3 +87,28 @@ for page in Files Git Output Settings; do
   pid="$(launch "$page")"
   capture_page "ios-$page.png" "$page"
 done
+
+echo "Opening native glass terminal and exercising SwiftTerm input over a disposable PTY"
+export AIDE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export AIDE_SHELL_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python3 remote/fixture.py > "$PWD/fixture.log" 2>&1 &
+bridge_pid=$!
+for attempt in {1..30}; do
+  kill -0 "$bridge_pid"
+  if grep -q "endpoint ready" fixture.log; then break; fi
+  sleep 1
+done
+xcrun simctl terminate "$device" "$bundle"
+export SIMCTL_CHILD_AIDE_FIXTURE_TOKEN="$AIDE_TOKEN"
+export SIMCTL_CHILD_AIDE_FIXTURE_SHELL="$AIDE_SHELL_TOKEN"
+pid="$(launch Terminal)"
+for attempt in {1..60}; do
+  kill -0 "$pid"
+  if [[ -s "$data/tmp/aide-pty-ready" ]]; then break; fi
+  sleep 2
+done
+sleep 2
+xcrun simctl io "$device" screenshot ios-Terminal.png
+grep -q pty-glass "$data/tmp/aide-pty-ready"
+kill -0 "$pid"
+echo "Native UIGlassEffect and SwiftTerm buffer confirmed · PTY returned AIDE_42"

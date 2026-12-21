@@ -66,14 +66,14 @@ jobs:
   smoke:
     needs: ios
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v5
         with:
           name: AIDE-iOS-Simulator
-      - name: Launch on iPhone Simulator and reopen local workspace
-        timeout-minutes: 14
+      - name: Verify iPhone pages, native Liquid Glass and live PTY input
+        timeout-minutes: 22
         run: |
           ditto -x -k AIDE-simulator.zip .
           bash iosApp/smoke.sh AIDE.app

@@ -59,3 +59,7 @@ Java Native Access 5.18.1
 Apache License, Version 2.0. Also available under LGPL 2.1 or later.
 https://github.com/java-native-access/jna/tree/5.18.1
 License notice included at app/src/main/assets/licenses/jna.txt.
+
+SwiftTerm (iOS terminal emulator)
+https://github.com/migueldeicaza/SwiftTerm
+MIT license and copyright notices: iosApp/AIDE/SwiftTerm-LICENSE.txt

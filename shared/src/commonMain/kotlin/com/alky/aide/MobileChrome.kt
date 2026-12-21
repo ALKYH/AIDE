@@ -61,19 +61,21 @@ internal fun ProjectTitle(title: String, expanded: Boolean, toggle: () -> Unit) 
 internal fun MobileDock(tab: Int, labels: Boolean, navigate: (Int) -> Unit) {
     val c = MiuixTheme.colorScheme
     val height = if (labels) maxOf(60.dp, with(LocalDensity.current) { 16.sp.toDp() } + 42.dp) else 56.dp
+    val surfaces = LocalMobileSurfaces.current
     val base = if (c.background.luminance() > .5f) Color(0xfff9faf7) else Color(0xff202b24)
     val rim = Brush.linearGradient(listOf(Color.White.copy(.68f), c.onSurface.copy(.1f), Color.White.copy(.4f)))
     BoxWithConstraints(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 520.dp)
         .fillMaxWidth().height(height).shadow(5.dp, CircleShape).clip(CircleShape)
-        .background(base.copy(.90f)).border(1.dp, rim, CircleShape).padding(5.dp)) {
-        val cell = maxWidth / destinations.size
+        .background(base.copy(.90f)).border(1.dp, rim, CircleShape)) {
+        val cell = (maxWidth - 10.dp) / destinations.size
         val index = destinations.indexOfFirst { it.tab == tab }
         val (motion, drag) = rememberDockMotion(index, destinations.size) { navigate(destinations[it].tab) }
         val lens = remember(base, c.primary) {
             Brush.verticalGradient(listOf(lerp(base, c.primary, .14f), lerp(base, c.primary, .22f), lerp(base, c.primary, .36f)))
         }
-        Box(Modifier.fillMaxSize().then(drag)) {
-            Spacer(motion.layer(Modifier.width(cell).fillMaxHeight(), cell)
+        surfaces?.Glass(motion, destinations.size, c.background.luminance() < .5f)
+        Box(Modifier.fillMaxSize().padding(5.dp).then(drag)) {
+            if (surfaces == null) Spacer(motion.layer(Modifier.width(cell).fillMaxHeight(), cell)
                 .background(lens, CircleShape).border(1.dp, rim, CircleShape))
             Row(Modifier.fillMaxSize().selectableGroup()) {
                 destinations.forEach { item ->

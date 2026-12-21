@@ -2,11 +2,17 @@ name: AIDE
 options:
   deploymentTarget:
     iOS: '16.0'
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    revision: 8e7a1e154f470e19c709a00a8768df348ba5fc43
 targets:
   AIDE:
     type: application
     platform: iOS
     sources: [AIDE]
+    dependencies:
+      - package: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alky.aide
