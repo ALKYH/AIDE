@@ -20,7 +20,16 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
     private let help = UILabel()
     private let key = UITextField()
     private let connect = UIButton(type: .system)
+    private let screen = UIView()
+    private let controls = UIView()
+    private let shortcuts = UIScrollView()
     private let keys = UIStackView()
+    private let keyboard = UIButton(type: .system)
+    private let stop = UIButton(type: .system)
+    private let ctrl = UIButton(type: .system)
+    #if targetEnvironment(simulator)
+    private var sentProbe = false
+    #endif
     private let terminal = TerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 210),
                                         font: .monospacedSystemFont(ofSize: 13, weight: .regular))
     private var position = CGPoint(x: 0.5, y: 0.54)
@@ -46,7 +55,14 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         addSubview(bubble)
         bubble.layer.cornerRadius = 28
         let content = bubble.contentView
-        [handle, title, status, expand, close, tabs, log, output, form, terminal, keys].forEach(content.addSubview)
+        [handle, title, status, expand, close, tabs, log, output, form, screen, controls].forEach(content.addSubview)
+        screen.addSubview(terminal)
+        controls.addSubview(shortcuts)
+        controls.addSubview(keyboard)
+        controls.addSubview(stop)
+        shortcuts.addSubview(keys)
+        shortcuts.showsHorizontalScrollIndicator = false
+        shortcuts.alwaysBounceHorizontal = true
         handle.backgroundColor = .tertiaryLabel
         handle.layer.cornerRadius = 2
         title.font = .preferredFont(forTextStyle: .headline)
@@ -91,24 +107,31 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         connect.setTitle(enabled ? "连接终端" : "开发环境", for: .normal)
         connect.addTarget(self, action: #selector(start), for: .touchUpInside)
         terminal.terminalDelegate = self
-        terminal.layer.cornerRadius = 14
+        terminal.inputAccessoryView = nil
+        screen.layer.cornerRadius = 14
+        screen.layer.cornerCurve = .continuous
         terminal.clipsToBounds = true
         terminal.nativeBackgroundColor = UIColor(red: 0.055, green: 0.085, blue: 0.076, alpha: 1)
+        screen.backgroundColor = terminal.nativeBackgroundColor
         terminal.nativeForegroundColor = UIColor(white: 0.94, alpha: 1)
         keys.distribution = .fillEqually
+        ctrl.setTitle("Ctrl", for: .normal)
+        ctrl.layer.cornerRadius = 10
+        ctrl.addTarget(self, action: #selector(toggleControl), for: .touchUpInside)
+        NotificationCenter.default.addObserver(self, selector: #selector(syncControl),
+            name: .terminalViewControlModifierReset, object: terminal)
         for (label, bytes) in [("Esc", "\u{1b}"), ("Tab", "\t"), ("^C", "\u{3}"), ("^D", "\u{4}"),
-                               ("↑", "\u{1b}[A"), ("↓", "\u{1b}[B")] {
+                               ("↑", "\u{1b}[A"), ("↓", "\u{1b}[B"),
+                               ("←", "\u{1b}[D"), ("→", "\u{1b}[C"), ("^Z", "\u{1a}"), ("^L", "\u{c}")] {
             let button = UIButton(type: .system)
             button.setTitle(label, for: .normal)
+            if label.starts(with: "^") { button.accessibilityLabel = "Control " + String(label.dropFirst()) }
             button.addAction(UIAction { [weak self] _ in self?.sendBytes(Data(bytes.utf8)) }, for: .touchUpInside)
             keys.addArrangedSubview(button)
         }
-        let keyboard = UIButton(type: .system)
+        keys.insertArrangedSubview(ctrl, at: 2)
         icon(keyboard, "keyboard", "切换键盘", #selector(toggleKeyboard))
-        keys.addArrangedSubview(keyboard)
-        let stop = UIButton(type: .system)
         icon(stop, "power", "断开终端", #selector(stopSession))
-        keys.addArrangedSubview(stop)
         let drag = UIPanGestureRecognizer(target: self, action: #selector(movePanel(_:)))
         drag.delegate = self
         content.addGestureRecognizer(drag)
@@ -154,9 +177,15 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         form.contentSize = CGSize(width: content.width, height: connect.frame.maxY + 8)
         let console = CGRect(x: content.minX, y: content.minY, width: content.width, height: max(32, content.height - 44))
         log.frame = console
-        terminal.frame = console
+        screen.frame = console
+        terminal.frame = screen.bounds.insetBy(dx: 9, dy: 8)
         output.frame = CGRect(x: 12, y: console.maxY, width: content.width, height: 44)
-        keys.frame = output.frame
+        controls.frame = output.frame
+        shortcuts.frame = CGRect(x: 0, y: 0, width: max(1, content.width - 88), height: 44)
+        keyboard.frame = CGRect(x: shortcuts.frame.maxX, y: 0, width: 44, height: 44)
+        stop.frame = CGRect(x: keyboard.frame.maxX, y: 0, width: 44, height: 44)
+        keys.frame = CGRect(x: 0, y: 0, width: max(shortcuts.bounds.width, CGFloat(keys.arrangedSubviews.count * 44)), height: 44)
+        shortcuts.contentSize = keys.bounds.size
     }
 
     func present(in host: UIView) {
@@ -217,8 +246,8 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         output.isHidden = shellShown
         let console = live || phase == "ended"
         form.isHidden = !shellShown || console
-        terminal.isHidden = !shellShown || !console
-        keys.isHidden = !shellShown || !live
+        screen.isHidden = !shellShown || !console
+        controls.isHidden = !shellShown || !live
         connect.isEnabled = phase != "starting"
         key.isEnabled = phase != "starting"
         if shellShown && phase == "ended" {
@@ -251,15 +280,10 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         if live {
             terminal.feed(text: "\u{1b}c")
             terminal.isUserInteractionEnabled = true
-            if shellShown { terminal.becomeFirstResponder() }
-            #if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.environment["AIDE_FIXTURE_SHELL"] != nil {
-                terminal.insertText("echo AIDE_$((6*7))")
-                terminal.insertText("\n")
-            }
-            #endif
+            if shellShown { _ = terminal.becomeFirstResponder() }
         } else if phase == "ended" {
-            terminal.resignFirstResponder()
+            _ = terminal.resignFirstResponder()
+            terminal.controlModifier = false
             terminal.isUserInteractionEnabled = false
             terminal.feed(text: "\r\n" + message + "\r\n")
         }
@@ -269,10 +293,16 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         guard let bytes = Data(base64Encoded: encoded) else { return }
         terminal.feed(byteArray: Array(bytes)[...])
         #if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.environment["AIDE_FIXTURE_SHELL"] != nil,
-           String(decoding: terminal.getTerminal().getBufferAsData(), as: UTF8.self).contains("AIDE_42") {
+        guard ProcessInfo.processInfo.environment["AIDE_FIXTURE_SHELL"] != nil else { return }
+        let rendered = String(decoding: terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+        if !sentProbe && (rendered.contains("workspace $") || rendered.contains("workspace #")) {
+            sentProbe = true
+            terminal.insertText("echo AIDE_$((6*7))")
+            terminal.insertText("\n")
+        }
+        if rendered.contains("AIDE_42") {
             let flag = FileManager.default.temporaryDirectory.appendingPathComponent("aide-pty-ready")
-            if #available(iOS 26.0, *), bubble.effect is UIGlassEffect {
+            if #available(iOS 26.0, *), bubble.effect is UIGlassEffect, GlassDock.renderedNativeGlass {
                 try? Data("pty-glass".utf8).write(to: flag, options: .atomic)
             }
         }
@@ -293,8 +323,19 @@ final class TerminalPanel: UIView, TerminalViewDelegate, UIGestureRecognizerDele
         UIView.animate(withDuration: 0.22) { self.layoutIfNeeded() }
     }
 
+    @objc private func toggleControl() {
+        terminal.controlModifier.toggle()
+        syncControl()
+        _ = terminal.becomeFirstResponder()
+    }
+
+    @objc private func syncControl() {
+        ctrl.backgroundColor = terminal.controlModifier ? tintColor.withAlphaComponent(0.18) : .clear
+        ctrl.accessibilityValue = terminal.controlModifier ? "开启" : "关闭"
+    }
+
     @objc private func toggleKeyboard() {
-        if terminal.isFirstResponder { terminal.resignFirstResponder() } else { terminal.becomeFirstResponder() }
+        if terminal.isFirstResponder { _ = terminal.resignFirstResponder() } else { _ = terminal.becomeFirstResponder() }
     }
     @objc private func dismiss() { actions.dismiss() }
     @objc private func stopSession() { actions.disconnect() }

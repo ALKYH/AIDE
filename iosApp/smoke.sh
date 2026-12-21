@@ -111,4 +111,4 @@ sleep 2
 xcrun simctl io "$device" screenshot ios-Terminal.png
 grep -q pty-glass "$data/tmp/aide-pty-ready"
 kill -0 "$pid"
-echo "Native UIGlassEffect and SwiftTerm buffer confirmed · PTY returned AIDE_42"
+echo "Native UIGlassEffect on dock, lens, panel and SwiftTerm buffer confirmed · PTY returned AIDE_42"

@@ -35,6 +35,9 @@ final class GlassSurface: UIVisualEffectView {
 }
 
 final class GlassDock: UIView {
+    #if targetEnvironment(simulator)
+    private(set) static var renderedNativeGlass = false
+    #endif
     private let base = GlassSurface()
     private let lens = GlassSurface(accent: true)
     private var position: CGFloat = 0
@@ -66,6 +69,11 @@ final class GlassDock: UIView {
         base.layer.cornerRadius = bounds.height / 2
         let track = bounds.insetBy(dx: 5, dy: 5)
         guard track.width > 0, track.height > 0 else { return }
+        #if targetEnvironment(simulator)
+        if #available(iOS 26.0, *), window != nil, base.effect is UIGlassEffect, lens.effect is UIGlassEffect {
+            Self.renderedNativeGlass = true
+        }
+        #endif
         let cell = track.width / cells
         lens.bounds = CGRect(x: 0, y: 0, width: cell * stretch.width, height: track.height * stretch.height)
         lens.layer.cornerRadius = lens.bounds.height / 2
