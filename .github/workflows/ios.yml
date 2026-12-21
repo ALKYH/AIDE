@@ -15,12 +15,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: false
       - name: Compile for device and link simulator framework
@@ -29,3 +29,24 @@ jobs:
           ./gradlew -PiosOnly :shared:compileKotlinIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64
       - name: Run shared tests on iOS
         run: ./gradlew -PiosOnly :shared:iosSimulatorArm64Test
+      - name: Build SwiftUI host
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate --spec iosApp/project.yml
+          xcodebuild -project iosApp/AIDE.xcodeproj -scheme AIDE -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/apple \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+      - name: Launch on iPhone Simulator and reopen local workspace
+        run: |
+          app=build/apple/Build/Products/Debug-iphonesimulator/AIDE.app
+          bash iosApp/smoke.sh "$app"
+          ditto -c -k --keepParent "$app" AIDE-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AIDE-iOS-Simulator
+          path: |
+            AIDE-simulator.zip
+            ios-*.png
+            shared/build/test-results/iosSimulatorArm64Test/*.xml
+          retention-days: 7

@@ -13,7 +13,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 
@@ -52,7 +51,7 @@ fun CodePane(
         val starts=IntArray(source.count {it=='\n'}+1)
         var next=1
         source.forEachIndexed {i,c->if(c=='\n')starts[next++]=i+1}
-        starts
+        starts.asList()
     }
     val scroll=key(path){rememberScrollState()}
     val pulse=remember(path){Animatable(0f)}

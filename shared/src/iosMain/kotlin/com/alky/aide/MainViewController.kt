@@ -1,0 +1,64 @@
+package com.alky.aide
+
+import androidx.compose.ui.window.ComposeUIViewController
+import okio.FileSystem
+import okio.Path
+import okio.Path.Companion.toPath
+import platform.UIKit.UIViewController
+
+fun MainViewController(documents: String): UIViewController {
+    val files = AppleProjectFiles(documents.toPath() / "AIDE")
+    return ComposeUIViewController { MobileWorkbench(files) }
+}
+
+internal class AppleProjectFiles(private val root: Path) : ProjectFiles {
+    private val fs = FileSystem.SYSTEM
+
+    private fun checkRoot() {
+        fs.createDirectories(root)
+        val info = fs.metadata(root)
+        check(info.isDirectory && info.symlinkTarget == null) { "工作区目录无效" }
+    }
+
+    override fun list(): List<String> {
+        checkRoot()
+        return fs.list(root).filter { path ->
+            validFilename(path.name) && fs.metadataOrNull(path)?.let {
+                it.isRegularFile && it.symlinkTarget == null
+            } == true
+        }.map { it.name }.sorted()
+    }
+
+    override fun read(name: String): String {
+        require(validFilename(name))
+        checkRoot()
+        val path = root / name
+        val info = fs.metadata(path)
+        require(info.isRegularFile && info.symlinkTarget == null && (info.size ?: 0) <= maxFileBytes) {
+            "仅支持 256 KiB 以内的文本文件"
+        }
+        return fs.read(path) {
+            readByteArray().decodeToString(throwOnInvalidSequence = true)
+        }.also { require('\u0000' !in it) { "无法编辑二进制文件" } }
+    }
+
+    override fun save(name: String, text: String, previous: String?) {
+        require(validFilename(name))
+        checkRoot()
+        val path = root / name
+        val bytes = text.encodeToByteArray()
+        require(bytes.size <= maxFileBytes) { "文件超过 256 KiB，未保存" }
+        if (previous == null) {
+            fs.write(path, mustCreate = true) { write(bytes) }
+            return
+        }
+        val staging = root / ".save-${kotlin.random.Random.nextLong()}"
+        try {
+            fs.write(staging, mustCreate = true) { write(bytes) }
+            check(read(name) == previous) { "磁盘内容已变化，请新建文件保存副本" }
+            fs.atomicMove(staging, path)
+        } finally {
+            fs.delete(staging, mustExist = false)
+        }
+    }
+}

@@ -21,21 +21,13 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.darkColorScheme
-import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 internal val LocalSettingsUi=staticCompositionLocalOf {false}
 
 @Composable internal fun AideMiuixTheme(content:@Composable ()->Unit){
     val scheme=MaterialTheme.colorScheme
-    val colors=remember(scheme){
-        val base=if(scheme.surface.luminance()>.5f)lightColorScheme() else darkColorScheme()
-        base.copy(primary=scheme.primary,onPrimary=scheme.onPrimary,primaryVariant=scheme.primary,
-            primaryContainer=scheme.primary,onPrimaryContainer=scheme.onPrimary,
-            tertiaryContainer=scheme.primaryContainer,onTertiaryContainer=scheme.onPrimaryContainer,
-            onBackgroundVariant=scheme.onSurfaceVariant)
-    }
-    MiuixTheme(colors=colors,content=content)
+    AideMiuixTheme(scheme.surface.luminance() <= .5f, scheme.primary, scheme.onPrimary,
+        scheme.primaryContainer, scheme.onPrimaryContainer, scheme.onSurfaceVariant, content)
 }
 
 @Composable internal fun MiuixPanelStyle(content:@Composable ()->Unit){

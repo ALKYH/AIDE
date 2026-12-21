@@ -25,6 +25,7 @@ kotlin {
             api("org.jetbrains.compose.foundation:foundation:1.12.0")
             implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
         }
+        iosMain.dependencies { implementation("com.squareup.okio:okio:3.15.0") }
         commonTest.dependencies { implementation(kotlin("test")) }
     }
 }
