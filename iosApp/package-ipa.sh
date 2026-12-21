@@ -17,8 +17,8 @@ version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/
 if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
   [[ "$GITHUB_REF_NAME" == "ios-v$version" ]]
 fi
-xcrun lipo -verify_arch arm64 "$app/AIDE"
-xcrun vtool -show-build "$app/AIDE" | grep -E 'platform +IOS$'
+xcrun lipo "$app/AIDE" -verify_arch arm64
+xcrun vtool -show-build "$app/AIDE"
 # SwiftTerm and the shared framework are statically linked.
 if [[ -d "$app/Frameworks" ]]; then
   for item in "$app"/Frameworks/*.framework "$app"/Frameworks/*.dylib; do
@@ -34,7 +34,7 @@ mkdir -p "$out"
 unzip -q "$stage/$package" -d "$stage/check"
 codesign --verify --deep --strict "$stage/check/Payload/AIDE.app"
 python3 - "$stage/$package" "$version" <<'PY'
-import sys, plistlib, zipfile
+import sys, plistlib, struct, zipfile
 with zipfile.ZipFile(sys.argv[1]) as ipa:
     root = "Payload/AIDE.app/"
     info = plistlib.loads(ipa.read(root + "Info.plist"))
@@ -44,6 +44,16 @@ with zipfile.ZipFile(sys.argv[1]) as ipa:
     assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
     assert root + "embedded.mobileprovision" not in ipa.namelist()
     assert ipa.getinfo(root + "AIDE").external_attr >> 16 & 0o111
+    binary = ipa.read(root + "AIDE")
+    assert struct.unpack_from("<II", binary) == (0xfeedfacf, 0x0100000c)
+    offset = 32
+    platforms = []
+    for _ in range(struct.unpack_from("<I", binary, 16)[0]):
+        cmd, size = struct.unpack_from("<II", binary, offset)
+        if cmd == 0x32:  # LC_BUILD_VERSION
+            platforms.append(struct.unpack_from("<I", binary, offset + 8)[0])
+        offset += size
+    assert platforms == [2], platforms  # PLATFORM_IOS, excluding Simulator
     print(info["CFBundleIdentifier"], info["MinimumOSVersion"], info["DTPlatformName"])
 PY
 cp "$stage/$package" "$out/"
