@@ -131,7 +131,7 @@ class SkydiveTest {
         )
         val out=StringWriter()
         val rpc=CodexRpc(replies.joinToString("\n").reader().buffered(),out.buffered(),"/work","model")
-        rpc.session=CodexSession(skydive=true)
+        rpc.session=skyCodexSession(true)
         val first=read().frame
         val history=JSONArray().put(msg("system","device")).put(skyInitialRequest("按 7",first))
         val result=rpc.step(history,turn.tools){}
@@ -140,7 +140,9 @@ class SkydiveTest {
         rpc.step(history.put(1,msg("user","按 7")).put(result).put(receipt.toolResult(call.id)),turn.tools){}
         assertEquals(1,device.applied)
         val sent=out.toString().lines().filter {it.isNotBlank()}.map(::JSONObject)
-        val input=sent.first {it.optString("method")=="turn/start"}.getJSONObject("params").getJSONArray("input")
+        val start=sent.first {it.optString("method")=="turn/start"}.getJSONObject("params")
+        assertEquals("low",start.getString("effort"))
+        val input=start.getJSONArray("input")
         assertEquals("按 7",input.getJSONObject(0).getString("text"))
         assertEquals("id1",JSONObject(input.getJSONObject(1).getString("text")).getString("frame"))
         assertEquals("image",input.getJSONObject(2).getString("type"))

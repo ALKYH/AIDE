@@ -81,9 +81,10 @@ internal object SkyDeviceRules {
     }
 
     // Coordinates in image space. A stationary, focused Activity can still be covered by an IME.
+    private val imeType=Regex("""\b(?:mType|type)=(?:ITYPE_IME|ime)\b""",RegexOption.IGNORE_CASE)
     fun keyboardTop(displays:String,windows:String,height:Int):Int {
         val sources=displays.lineSequence().filter {
-            it.contains(Regex("""\b(?:mType|type)=(?:ITYPE_IME|ime)\b""",RegexOption.IGNORE_CASE)) &&
+            it.contains(imeType) &&
                 it.contains("visible=true",ignoreCase=true)
         }.toList()
         val shown=windows.split("Window #").any {
@@ -139,13 +140,37 @@ internal object SkyDeviceRules {
     }
 }
 
-internal class SkyDeviceBridge {
+internal class SkyDeviceBridge(preferLive:Boolean=true) {
+    private val treeLock=Any()
+    private var useLive=preferLive
+    private var reader:SkyLiveTree?=null
+    internal val liveConnected get()=synchronized(treeLock){reader!=null}
+    private val epoch=java.util.concurrent.atomic.AtomicLong()
+
+    private fun hierarchy(pkg:String,w:Int,h:Int,generation:Long):String {
+        val live=synchronized(treeLock) {
+            check(!cancelled && generation==epoch.get()){"观察已中断"}
+            if(useLive && reader==null){
+                reader=SkyLiveTree.connect(pkg)
+                if(reader==null)useLive=false
+            }
+            reader
+        }
+        if(live!=null)return live.read(pkg,w,h)
+        return run(listOf("/system/bin/uiautomator","dump","--compressed","/dev/stdout"),10)
+    }
+
     private data class Snapshot(val caller:Int,val pkg:String,val uid:Int,val window:String,val w:Int,val h:Int,
         val controls:String,val editor:Boolean,val appTop:Int,val keyboardTop:Int,val digest:ByteArray,val id:String=UUID.randomUUID().toString(),val at:Long=SystemClock.elapsedRealtime())
     private val ticket=AtomicReference<Snapshot?>()
     @Volatile private var cancelled=false
     private val executing=AtomicReference<Snapshot?>()
-    fun interrupt(){ticket.set(null);executing.set(null)}
+    fun interrupt(){
+        epoch.incrementAndGet()
+        ticket.set(null)
+        executing.set(null)
+        synchronized(treeLock){reader?.close();reader=null}
+    }
     fun cancel(){cancelled=true;interrupt()}
 
     private fun run(args:List<String>,timeout:Long=4):String {
@@ -161,28 +186,40 @@ internal class SkyDeviceBridge {
                     check(out.length+n<=2_000_000){"窗口信息过大"}
                     out.append(buf,0,n)
                 }
+                // Timed Process.waitFor polls in coarse intervals on Android. Drain to EOF
+                // first and block on the child in this worker, bounded by FutureTask.get.
+                check(process.waitFor()==0){"系统未完成设备操作"}
                 out.toString()
             }
         }
         Thread(output,"sky-read").apply {isDaemon=true;start()}
         try {
-            check(process.waitFor(timeout,TimeUnit.SECONDS) && process.exitValue()==0){"系统未完成设备操作"}
-            return output.get(1,TimeUnit.SECONDS)
-        } finally {process.destroyForcibly()}
+            return output.get(timeout,TimeUnit.SECONDS)
+        } catch(e:java.util.concurrent.ExecutionException){
+            throw IllegalStateException("系统未完成设备操作",e.cause)
+        } catch(e:java.util.concurrent.TimeoutException){
+            error("设备操作超时")
+        } finally {
+            process.destroyForcibly()
+            output.cancel(true)
+        }
     }
     fun foreground(caller:Int)=SkyDeviceRules.foreground(run(listOf("/system/bin/dumpsys","window","displays")),caller)
     fun window(pkg:String,uid:Int,caller:Int):String {
         require(SkyDeviceRules.candidate(pkg,uid,caller)){"不支持此目标"}
         return SkyDeviceRules.focus(run(listOf("/system/bin/dumpsys","window","displays")),pkg,uid)
     }
-    private fun inspect(pkg:String,uid:Int,key:String,caller:Int):Snapshot {
+    private val space=Regex("\\s+")
+    private val number=Regex("""\d+""")
+    private val sensitiveLabel=Regex("验证码|支付密码|确认支付|确认转账|付款码|一次性口令|verification code|one.time password|confirm payment",RegexOption.IGNORE_CASE)
+    private fun inspect(pkg:String,uid:Int,key:String,caller:Int,generation:Long):Snapshot {
         require(SkyDeviceRules.candidate(pkg,uid,caller))
         val displays=run(listOf("/system/bin/dumpsys","window","displays"))
         check(SkyDeviceRules.focus(displays,pkg,uid)==key){"前台窗口已改变"}
         val windows=run(listOf("/system/bin/dumpsys","window","windows"))
         val (w,h,appTop,appBottom)=SkyDeviceRules.geometry(windows,key,pkg,uid)
         val keyboard=minOf(appBottom,SkyDeviceRules.keyboardTop(displays,windows,h))
-        val raw=run(listOf("/system/bin/uiautomator","dump","--compressed","/dev/stdout"),10)
+        val raw=hierarchy(pkg,w,h,generation)
         check(raw.contains("<hierarchy") && raw.contains("</hierarchy>")){"暂时无法读取控件，请关闭其他自动化工具"}
         val parser=Xml.newPullParser()
         val tree="<hierarchy"+raw.substringAfter("<hierarchy").substringBefore("</hierarchy>")+"</hierarchy>"
@@ -199,10 +236,10 @@ internal class SkyDeviceBridge {
             val role=attr("class").substringAfterLast('.')
             val edit=role.contains("EditText")
             if(edit && attr("focused")=="true")editor=true
-            val label=if(edit)"[input]" else attr("text").ifBlank {attr("content-desc")}.take(90).replace(Regex("\\s+")," ")
-            check(!Regex("验证码|支付密码|确认支付|确认转账|付款码|一次性口令|verification code|one.time password|confirm payment",RegexOption.IGNORE_CASE).containsMatchIn(label)){"敏感页面，已停止"}
+            val label=if(edit)"[input]" else attr("text").ifBlank {attr("content-desc")}.take(90).replace(space," ")
+            check(!sensitiveLabel.containsMatchIn(label)){"敏感页面，已停止"}
             if(lines.length>7800 || label.isBlank() && attr("clickable")!="true")continue
-            val (l,t,r,b)=Regex("""\d+""").findAll(attr("bounds")).map {it.value.toInt()}.toList().takeIf {it.size==4} ?: continue
+            val (l,t,r,b)=number.findAll(attr("bounds")).map {it.value.toInt()}.toList().takeIf {it.size==4} ?: continue
             if(r<=l || b<=t || r>w || b>h || b*800/h>keyboard || t*800/h<appTop)continue
             lines.append(if(attr("clickable")=="true")"button" else role).append(" [")
                 .append(l*480/w).append(',').append(t*800/h).append(',').append(r*480/w).append(',').append(b*800/h)
@@ -214,12 +251,18 @@ internal class SkyDeviceBridge {
         return Snapshot(caller,pkg,uid,key,w,h,lines.toString(),editor,appTop,keyboard,MessageDigest.getInstance("SHA-256").digest(tree.toByteArray()))
     }
     fun observe(pkg:String,uid:Int,window:String,caller:Int):String {
+        val generation=epoch.get()
         ticket.set(null)
-        val f=inspect(pkg,uid,window,caller)
+        val f=inspect(pkg,uid,window,caller,generation)
         ticket.set(f)
-        return JSONObject().put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.appTop).put("keyboardTop",f.keyboardTop).toString()
+        if(cancelled || generation!=epoch.get()){
+            ticket.compareAndSet(f,null)
+            error("观察已中断")
+        }
+        return JSONObject().put("live",liveConnected).put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.appTop).put("keyboardTop",f.keyboardTop).toString()
     }
     fun act(id:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String,caller:Int){
+        val generation=epoch.get()
         val f=ticket.get()
         check(f!=null && f.caller==caller && f.id==id && !cancelled){"操作凭据已失效"}
         if(op==1 || op==2)require(y>=f.appTop && (op!=2 || endY>=f.appTop)){"操作超出应用边界"}
@@ -227,15 +270,20 @@ internal class SkyDeviceBridge {
         check(executing.compareAndSet(null,f)){"已有动作正在执行"}
         try {
             check(ticket.compareAndSet(f,null)){"动作已中断"}
-            val live=inspect(f.pkg,f.uid,f.window,caller)
+            val live=inspect(f.pkg,f.uid,f.window,caller,generation)
             check(f.w==live.w && f.h==live.h && f.appTop==live.appTop && f.keyboardTop==live.keyboardTop &&
                 f.digest.contentEquals(live.digest) && f.editor==live.editor &&
                 SystemClock.elapsedRealtime()-f.at in 0..60000){"画面已变化，请重新观察"}
             if(op==3)check(live.editor){"请先聚焦普通文本输入框"}
             if(op==1)check(!SkyDeviceRules.restrictedTap(live.controls,x,y)){"请手动处理敏感操作"}
             check(window(f.pkg,f.uid,caller)==f.window){"前台应用已变化"}
-            check(!cancelled && executing.compareAndSet(f,null)){"动作已中断"}
+            val events=synchronized(treeLock){reader}
+            fun dispatch(){
+                check(!cancelled && generation==epoch.get() && executing.compareAndSet(f,null)){"动作已中断"}
+                check(run(args).isBlank()){"系统未确认设备操作"}
+            }
+            if(events!=null)events.dispatch(op,::dispatch)
+            else {dispatch();Thread.sleep(175)}
         } finally {executing.compareAndSet(f,null)}
-        check(run(args).isBlank()){"系统未确认设备操作"}
     }
 }

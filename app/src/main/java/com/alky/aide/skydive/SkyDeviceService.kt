@@ -25,6 +25,10 @@ private class DevicePort(
     val context:Context, val config:SkyLaunch, val api:IProjectDevice,
     val screen:Point, val capture:SkyCapture, val overlay:SkyOverlay
 ):SkydivePort {
+    private val trace=context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
+    fun timing(stage:String,start:Long){
+        if(trace)Log.d("SkyTiming","$stage ms="+(SystemClock.elapsedRealtime()-start))
+    }
     private val review=ToolReviewGate(context.getSharedPreferences("studio",Context.MODE_PRIVATE))
     private fun checkPolicy(tool:SkyTool){
         check(review.deviceAllowed(tool.wire,JSONObject())){"当前安全规则不允许此手机操作"}
@@ -110,10 +114,14 @@ private class DevicePort(
         currentCoroutineContext().ensureActive()
         val selected=checkNotNull(app)
         checkPolicy(SkyTool.Observe)
+        val start=SystemClock.elapsedRealtime()
         val frame=JSONObject(api.skyObserve(selected.pkg,selected.uid,window))
         check(frame.getInt("w")==screen.x && frame.getInt("h")==screen.y){"当前窗口与主屏尺寸不一致，请退出分屏或小窗"}
+        timing(if(frame.optBoolean("live"))"tree-live" else "tree-dump",start)
+        val captureStart=SystemClock.elapsedRealtime()
         val image=capture.jpeg(overlay,frame.getInt("appTop"),frame.getInt("keyboardTop"))
         guard()
+        timing("capture-and-guard",captureStart)
         val controls="Foreground package: "+selected.pkg+"\n"+frame.getString("controls")
         return SkyFrame(frame.getString("frame"),image,controls)
     }
@@ -136,10 +144,12 @@ private class DevicePort(
         guard()
         currentCoroutineContext().ensureActive()
         checkPolicy(action.op)
+        val start=SystemClock.elapsedRealtime()
         api.skyAct(action.frame,op,points["x"] ?: 0,points["y"] ?: 0,
             points["endX"] ?: 0,points["endY"] ?: 0,action.text)
-        // Allow the destination window to settle before sampling the foreground again.
-        delay(175)
+        timing("act-and-settle",start)
+        // The bridge waits for a target UI event or its bounded settling interval.
+        currentCoroutineContext().ensureActive()
     }
 }
 
@@ -157,15 +167,16 @@ private suspend fun deviceConversation(port:DevicePort,task:String):String {
     val history=JSONArray().put(msg("system","$instructions $policy $boundary"+
         " Only type ordinary ASCII. Never interact with account, payment, security or system settings."+
         " Do not send messages, post, delete data, submit forms or change permissions."+
-        " Give brief user-facing progress in Chinese. End with a clear result."))
+        " Prefer a direct tool call without narration. Only observe again if the supplied frame is stale or incomplete. Give a short final result in Chinese."))
     try {
         val first=turn.execute("local-start",SkyTool.Observe.wire,JSONObject()){error("观察不应执行输入")}
         history.put(skyInitialRequest(task,first.frame))
-        skyClient(port.context,config.engine,config.endpoint,config.model,config.key).use {client->
+        skyClient(port.context,config.engine,config.endpoint,config.model,config.key,config.lowEffort).use {client->
             repeat(20){step->
                 check(++port.requests<=20){"本轮已达到 20 次请求上限"}
                 turn.checkLive()
                 port.overlay.state("分析第 "+(step+1)+" 帧")
+                val requestStart=SystemClock.elapsedRealtime()
                 val answer=port.guarded {
                     coroutineScope {
                         val text=Channel<String>(Channel.CONFLATED)
@@ -174,8 +185,8 @@ private suspend fun deviceConversation(port:DevicePort,task:String):String {
                         finally {text.close();writer.cancelAndJoin()}
                     }
                 }
-                // The next request retains the task, never the original screenshot or controls.
-                if(step==0)history.put(1,msg("user",task))
+                port.timing("model-and-guards",requestStart)
+                expireSkyFrame(history,task)
                 val call=skyCall(answer,turn.tools)
                 val reply=(answer.opt("content") as? String).orEmpty().trim()
                 if(call==null){
@@ -192,7 +203,7 @@ private suspend fun deviceConversation(port:DevicePort,task:String):String {
                 history.put(receipt.toolResult(call.id))
             }
         }
-    } finally {turn.stop()}
+    } finally {turn.stop();runCatching {port.api.skyInterrupt()}}
     error("操作结束")
 }
 

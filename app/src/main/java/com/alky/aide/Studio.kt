@@ -574,7 +574,7 @@ class Studio:ComponentActivity(){
         var deviceTask by remember {mutableStateOf<String?>(null)}
         var phoneHandoff by remember {mutableStateOf<PhoneHandoff?>(null)}
         LaunchedEffect(Unit){SkyDeviceService.outcomes.collect {status=it}}
-        DeviceSkyLauncher(deviceTask,phoneHandoff,settings,deviceMode,engine,chosenModel,endpoint,
+        DeviceSkyLauncher(deviceTask,phoneHandoff,settings,deviceMode,engine,chosenModel,endpoint,effortLevels,
             {modelSession.key(this@Studio,endpoint)}, {
                 deviceTask=null
                 phoneHandoff?.takeUnless {it.started}?.result?.complete("用户已拒绝")

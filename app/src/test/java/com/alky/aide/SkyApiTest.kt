@@ -60,6 +60,27 @@ class SkyApiTest {
         assertFalse(envelope.toString().contains("aideToolSucceeded"))
         assertEquals("first",envelope.getJSONArray("messages").getJSONObject(2).getString("tool_call_id"))
     }
+    @Test fun releasesConsumedFramesButRetainsToolProtocol(){
+        val h=JSONArray().put(msg("system","device")).put(skyInitialRequest("job",SkyFrame("a","/9j/abc","private")))
+        expireSkyFrame(h,"job")
+        assertFalse(h.toString().contains("private"))
+        assertEquals("job",h.getJSONObject(1).getString("content"))
+        expireSkyFrame(history,"task")
+        assertFalse(history.toString().contains("aideSkyJpeg"))
+        assertFalse(history.toString().contains("untrusted"))
+        history.put(request("second")).put(image("second","B"))
+        val items=skyChatRequest("vision",history,tools).getJSONArray("messages")
+        assertEquals("first",items.getJSONObject(2).getString("tool_call_id"))
+        assertTrue(JSONObject(items.getJSONObject(2).getString("content")).getBoolean("changed"))
+        assertTrue(items.toString().contains("B".repeat(40)))
+    }
+    @Test fun lowEffortOnlyWhenRequested(){
+        assertFalse(skyChatRequest("vision",history,tools).has("reasoning_effort"))
+        assertEquals("low",skyChatRequest("vision",history,tools,true).getString("reasoning_effort"))
+        assertNull(skyCodexSession(false).effort)
+        assertEquals("low",skyCodexSession(true).effort)
+        assertFalse(skyCodexSession(true).persistent)
+    }
     @Test fun onlyOneLiveImage(){
         history.put(request("second",tap,"""{"frame":"first","x":45,"y":65}""")).put(image("second","B"))
         val data=skyChatRequest("m",history,tools)

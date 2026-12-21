@@ -37,7 +37,7 @@ internal const val skyLocalEndpoint="http://127.0.0.1:19879/v1"
 internal data class SkyTarget(val label:String,val pkg:String,val uid:Int)
 internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:String,val model:String,val endpoint:String,
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
-    val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null)
+    val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false)
 
 internal class PhoneHandoff(val firstApp:String){
     val result=CompletableDeferred<String>()
@@ -91,7 +91,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
 }
 
 @Composable internal fun DeviceSkyLauncher(task:String?,handoff:PhoneHandoff?,settings:SharedPreferences,mode:DeviceMode,engine:ModelEngine,
-    model:String,endpoint:String,key:()->String,dismiss:()->Unit,started:()->Unit,
+    model:String,endpoint:String,effortLevels:List<String>,key:()->String,dismiss:()->Unit,started:()->Unit,
     configure:(String,String)->Unit){
     if(task==null)return
     val context=LocalContext.current
@@ -120,6 +120,10 @@ internal fun Context.skyTargets():List<SkyTarget> {
     val configured=model.isNotBlank() && model!=offlineModel && endpoint.isNotBlank()
     val provider=if(local)"本机测试 · 127.0.0.1" else if(configured)model+" · "+endpoint.toUri().host.orEmpty() else "未选择模型"
     val protocol=if(engine==ModelEngine.Codex)"Responses" else "Chat Completions"
+    val supportsLow=configured && !local && "low" in effortLevels
+    val speedKey=remember(engine,endpoint,model){"phone.low."+chatDigest("$engine:$endpoint:$model")}
+    var speed by pref(settings,speedKey,"off")
+    val lowEffort=supportsLow && speed=="on"
     var testing by remember {mutableStateOf(false)}
     var probe by remember(model,endpoint,engine){mutableStateOf("")}
     fun leave(page:String)=configure(request,page)
@@ -204,13 +208,18 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 else microphone.launch(Manifest.permission.RECORD_AUDIO)
             }
             if(!local && configured){
+                if(supportsLow)SettingsSwitch("优先响应速度",lowEffort,!testing && pending==null,
+                    summary="仅手机操作使用低推理强度，复杂任务可能需要更多尝试"){
+                    speed=if(it)"on" else "off"
+                    probe=""
+                }
                 SettingsAction(if(testing)"正在验证 API…" else "测试 API · $protocol",
                     provider+"\n"+probe.ifBlank {"仅发送测试图片，验证工具调用和图片回传"},!testing){
                     testing=true
                     probe=""
                     scope.launch {
                         try {
-                            checkSkyApi(context,engine,endpoint,model,key())
+                            checkSkyApi(context,engine,endpoint,model,key(),lowEffort)
                             probe="已通过工具调用与图片读数测试"
                         }catch(e:TimeoutCancellationException){probe="测试超时，请检查模型服务"}
                         catch(e:CancellationException){throw e}
@@ -247,7 +256,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 check(settings.getString("deviceMode",DeviceMode.STANDARD.name)==mode.name){"设备模式已改变，请重试"}
                 check(!voice || hasMicrophonePermission(context)){"请重新授权麦克风或关闭悬浮窗语音"}
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else model,
-                    if(local)skyLocalEndpoint else endpoint,token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,selected,handoff)
+                    if(local)skyLocalEndpoint else endpoint,token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,selected,handoff,lowEffort)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

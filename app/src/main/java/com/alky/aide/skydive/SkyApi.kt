@@ -21,13 +21,16 @@ internal fun skyServiceUrl(engine:ModelEngine,address:String)=when(engine){
     }
 }
 
-internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String):TurnEngine =
+internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false):TurnEngine =
     when(engine){
-        ModelEngine.Native->Agent(skyServiceUrl(engine,address),model,key)
+        ModelEngine.Native->Agent(skyServiceUrl(engine,address),model,key,phoneLowEffort=lowEffort)
         ModelEngine.Codex->CodexAgent(context,address,model,key).apply {
-            configure(CodexSession(skydive=true,projectKey=chatDigest("skydive-device")))
+            configure(skyCodexSession(lowEffort))
         }
     }
+
+internal fun skyCodexSession(lowEffort:Boolean)=CodexSession(skydive=true,projectKey=chatDigest("skydive-device"),
+    effort=if(lowEffort)"low" else null)
 
 internal data class SkyCall(val id:String,val name:String,val args:JSONObject)
 
@@ -60,9 +63,23 @@ internal fun skyInitialRequest(task:String,frame:SkyFrame):JSONObject {
     return JSONObject().put("role","user").put("content",parts)
 }
 
+// Discard consumed payloads immediately, including in the native client. Keep tool IDs
+// and the change flag so the next request still has a valid function-call history.
+internal fun expireSkyFrame(history:JSONArray,task:String){
+    val last=history.getJSONObject(history.length()-1)
+    if(last.optString("role")=="user"){
+        history.put(history.length()-1,msg("user",task))
+    }else{
+        check(last.getString("role")=="tool")
+        last.remove("aideSkyJpeg")
+        val changed=JSONObject(last.getString("content")).opt("changed") ?: JSONObject.NULL
+        last.put("content",JSONObject().put("expired",true).put("changed",changed).toString())
+    }
+}
+
 // Chat Completions only accepts text in tool messages. Send the latest JPEG in a
 // separate user content part, and never serialize private fields or previous images.
-internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>):JSONObject {
+internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,lowEffort:Boolean=false):JSONObject {
     val selected=SkyTool.entries.filter {it.wire in allowed}
     require(SkyTool.Observe in selected && selected.size==allowed.size){"手机工具不能与项目工具混用"}
     val tools=JSONArray()
@@ -126,13 +143,13 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>):
     }
     require(pending==null)
     return JSONObject().put("model",model).put("messages",messages).put("tools",tools)
-        .put("parallel_tool_calls",false)
+        .put("parallel_tool_calls",false).apply {if(lowEffort)put("reasoning_effort","low")}
 }
 
 internal const val skyProbeTask="AIDE vision check. Call skydive_observe once with {}. Read the two large digits in the image and reply with only those digits. No other tools."
 
 // Synthetic challenge, no projection, app inventory or Shizuku required.
-internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:String,model:String,key:String)
+internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false)
     =withContext(Dispatchers.IO){
     val digits=kotlin.random.Random.nextInt(10,100).toString()
     val bitmap=createBitmap(480,800)
@@ -147,7 +164,7 @@ internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:Stri
     }finally{bitmap.recycle()}
     val tools=setOf(SkyTool.Observe.wire)
     val history=JSONArray().put(msg("user",skyProbeTask))
-    skyClient(context,engine,address,model,key).use {client->
+    skyClient(context,engine,address,model,key,lowEffort).use {client->
         val answer=client.next(history,tools)
         val call=checkNotNull(skyCall(answer,tools)){"服务能回复，但模型没有调用观察工具"}
         val frame=SkyFrame(UUID.randomUUID().toString(),image,"")
