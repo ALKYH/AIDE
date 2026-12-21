@@ -74,9 +74,11 @@ internal class MobileServices(val http: ModelHttp, private val store: SecretStor
         return memory[slot]?.takeIf { it.first == endpoint }?.second
             ?: if (saved) store.read(slot, endpoint) else ""
     }
-    fun set(slot: String, endpoint: String, value: String, persist: Boolean) {
+    fun set(slot: String, endpoint: String, value: String, persist: Boolean, wasSaved: Boolean = false) {
         require(value.all { it.code in 33..126 }) { "密钥含无效字符" }
-        check(store.save(slot, endpoint, if (persist) value else "")) { "钥匙串更新失败，请解锁设备后重试" }
+        if (persist || wasSaved) {
+            check(store.save(slot, endpoint, if (persist) value else "")) { "钥匙串更新失败，请解锁设备后重试" }
+        }
         if (value.isEmpty()) memory.remove(slot) else memory[slot] = endpoint to value
     }
     fun forgetMemory(slot: String) { memory.remove(slot) }

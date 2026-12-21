@@ -112,3 +112,35 @@ xcrun simctl io "$device" screenshot ios-Terminal.png
 grep -q pty-glass "$data/tmp/aide-pty-ready"
 kill -0 "$pid"
 echo "Native UIGlassEffect on dock, lens, panel and SwiftTerm buffer confirmed · PTY returned AIDE_42"
+
+echo "Checking direct model discovery, probe, stream, saved selection and cross-launch history"
+for page in ChatProbe ChatResume ModelSettings ChatSettings ToolSettings; do
+  xcrun simctl terminate "$device" "$bundle"
+  pid="$(launch "$page")"
+  if [[ "$page" == *Settings ]]; then
+    capture_page "ios-$page.png" Settings
+    continue
+  fi
+  expected=2
+  if [[ "$page" == ChatResume ]]; then expected=4; fi
+  python3 - "$data/Library/Application Support/AIDE" "$expected" <<'PY'
+import hashlib, json, pathlib, sys, time
+archive = pathlib.Path(sys.argv[1]) / (hashlib.sha256(b"local").hexdigest() + ".json")
+for _ in range(60):
+    if archive.exists():
+        raw = archive.read_text()
+        assert "fixture-key" not in raw
+        data = json.loads(raw)
+        turns = data.get("threads", [{}])[0].get("turns", [])
+        if turns and turns[-1].get("answer") == "first answer " + sys.argv[2] and not turns[-1].get("error"):
+            assert data["source"] == "direct" and data["directModel"] == "fixture-model"
+            print("Confirmed model and message count", sys.argv[2])
+            break
+    time.sleep(1)
+else:
+    raise SystemExit("Missing completed chat reply")
+PY
+  sleep 3
+  kill -0 "$pid"
+  xcrun simctl io "$device" screenshot "ios-$page.png"
+done

@@ -29,13 +29,14 @@ import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 @Composable
 internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, scope: CoroutineScope,
-    connect: () -> Unit, compact: Boolean = false) {
+    connect: () -> Unit, modelSettings: () -> Unit, compact: Boolean = false) {
     var sheet by remember { mutableStateOf("") }
     val thread = chat.thread
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
     val focus = LocalFocusManager.current
     val tasks = chat.info?.tasks.orEmpty()
+    val task = chat.book.task.takeIf { it in tasks } ?: tasks.firstOrNull().orEmpty()
     val commands = buildList {
         add("/file" to "当前文件信息")
         add("/find " to "查找文件内容")
@@ -56,9 +57,12 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
             if (!more) follow = true
         }
     }
-    LaunchedEffect(turns.size, thread.title) { follow = true; if (turns.isNotEmpty()) state.scrollToItem(turns.lastIndex) }
+    LaunchedEffect(turns.size, turns.firstOrNull()?.question, chat.options.follow) {
+        follow = chat.options.follow
+        if (follow && turns.isNotEmpty()) state.scrollToItem(turns.lastIndex)
+    }
     LaunchedEffect(last?.answer, last?.receipts?.size, chat.live?.name, follow) {
-        if (follow && turns.isNotEmpty() && !state.isScrollInProgress) {
+        if (chat.options.follow && follow && turns.isNotEmpty() && !state.isScrollInProgress) {
             withFrameNanos { }
             val layout = state.layoutInfo
             val bottom = layout.visibleItemsInfo.lastOrNull { it.index == turns.lastIndex }
@@ -81,9 +85,14 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
             }
             Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
                 if (!compact) {
+                    if (chat.selected.isBlank()) Prompt("model", "配置模型服务", Modifier.fillMaxWidth(), modelSettings)
+                    else if (doc != null) Prompt("code", "解释当前文件", Modifier.fillMaxWidth()) {
+                        chat.attach(Reference(doc.name, doc.text.take(12000)))
+                        if (thread.draft.isBlank()) chat.draft("请解释这个文件的作用和主要逻辑。")
+                    }
                     if (chat.info == null) Prompt("cloud", "连接远程工作区", Modifier.fillMaxWidth(), connect)
-                    else if (tasks.isNotEmpty()) Prompt("play", "运行 · ${tasks.first()}", Modifier.fillMaxWidth()) {
-                        chat.draft("/run ${tasks.first()}")
+                    else if (tasks.isNotEmpty()) Prompt("play", "运行 · $task", Modifier.fillMaxWidth()) {
+                        chat.draft("/run $task")
                     } else Prompt("graph", "查看 Git 变更", Modifier.fillMaxWidth()) { chat.draft("/git") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
@@ -117,11 +126,13 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                         }
                     }
                 }
-                turn.receipts.forEachIndexed { i, receipt -> key(i, receipt.name) { ToolReceipt(receipt, false) } }
+                turn.receipts.forEachIndexed { i, receipt ->
+                    if (chat.options.receipts || receipt.failed) key(i, receipt.name) { ToolReceipt(receipt, false) }
+                }
                 if (running) chat.live?.let { ToolReceipt(it, true) }
                 if (turn.answer.isNotBlank()) {
-                    Text("AIDE", color = colors.primary, style = styles.footnote1)
-                    SelectionContainer { ReplyText(turn.answer) }
+                    Text(turn.model.ifBlank { "AIDE" }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary, style = styles.footnote1)
+                    SelectionContainer { if (chat.options.markdown) ReplyText(turn.answer) else Text(turn.answer) }
                 } else if (running && chat.live == null) Text("处理中…", style = styles.body2, color = colors.primary)
                 if (!chat.active) {
                     if (turn.error.isNotEmpty()) Text(turn.error, style = styles.body2, color = colors.onBackgroundVariant)
@@ -131,10 +142,9 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Action("从此轮分支") { chat.newThread(index) }
                         Action(if (turn.edits.isEmpty()) "撤回对话" else "撤销修改") { chat.undo(scope, index) }
-                        if (turn.error.isNotBlank()) Action("重试") {
-                            chat.draft(turn.question)
-                            chat.attach(turn.reference)
-                            submit()
+                        if (turn.error.isNotBlank()) {
+                            Action("重试") { focus.clearFocus(); chat.retry(scope, doc, turn) }
+                            if (turn.model.isNotBlank()) Action("检查模型") { modelSettings() }
                         }
                     }
                 }
@@ -172,9 +182,9 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!chat.active) MobileIcon("plus", "添加上下文与操作") { sheet = "上下文与操作" }
             Row(Modifier.weight(1f).clickable(enabled = !chat.active) {
-                if (chat.info == null) connect() else sheet = "模型服务"
+                if (chat.selected.isEmpty()) modelSettings() else sheet = "模型服务"
             }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.book.model.ifBlank { "本地命令" }, Modifier.weight(1f, fill = false).padding(start = 6.dp),
+                Text(chat.selected.ifBlank { "本地命令" }, Modifier.weight(1f, fill = false).padding(start = 6.dp),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary, style = styles.body2)
                 StudioGlyph("down", 14, tint = colors.primary)
             }
@@ -188,9 +198,9 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (sheet) {
                 "模型服务" -> {
-                    if (chat.info?.models.isNullOrEmpty()) item { Text("服务端未配置模型") }
-                    items(chat.info?.models.orEmpty()) { model ->
-                        Action(model, primary = chat.book.model == model) { chat.model(model); sheet = "" }
+                    item { StudioLink("settings", "管理模型服务") { sheet = ""; modelSettings() } }
+                    items(chat.models) { model ->
+                        Action(model, primary = chat.selected == model) { chat.model(model); sheet = "" }
                     }
                 }
                 "上下文与操作" -> {

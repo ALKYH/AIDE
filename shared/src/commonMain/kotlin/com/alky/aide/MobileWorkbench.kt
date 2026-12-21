@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.conflate
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
@@ -33,7 +34,9 @@ private data class Session(val remote: RemoteProject, val info: ServiceInfo, val
 @Composable
 internal fun MobileWorkbench(
     files: ProjectFiles, archive: ConversationArchive, connect: (String, String) -> RemoteProject, initialPage: String,
-    initialPreferences: MobilePreferences, fixture: RemoteProject? = null, savePreferences: (MobilePreferences) -> Unit
+    initialPreferences: MobilePreferences, fixture: RemoteProject? = null,
+    onLocalReady: (suspend (MobileChat, (DirectProfile) -> Unit) -> Unit)? = null,
+    savePreferences: (MobilePreferences) -> Unit
 ) {
     var prefs by remember { mutableStateOf(initialPreferences) }
     val dark = when (prefs.theme) {
@@ -49,7 +52,6 @@ internal fun MobileWorkbench(
         secondaryText = if (dark) Color(0xffbdccc2) else Color(0xff51635b)
     ) {
         var session by remember { mutableStateOf<Session?>(null) }
-        var address by remember { mutableStateOf("") }
         LaunchedEffect(fixture) {
             if (fixture != null) session = Session(fixture, fixture.info(), "http://127.0.0.1:18765")
         }
@@ -63,11 +65,10 @@ internal fun MobileWorkbench(
             }
             val data = book
             if (data != null) {
-                ProjectScreen(session?.remote ?: files, dark, session, address, data,
-                    persist = { if (loadError == null) archive.save(id, it) }, switchSession = { next ->
-                        if (next != null) address = next.address
+                ProjectScreen(session?.remote ?: files, dark, session, prefs.workspaceAddress, data,
+                    persist = { if (loadError == null) archive.save(id, it.forStorage()) }, switchSession = { next ->
                         session = next
-                    }, connect = connect, initialPage = initialPage, prefs = prefs,
+                    }, connect = connect, initialPage = initialPage, prefs = prefs, onLocalReady = onLocalReady,
                     update = { prefs = it; savePreferences(it) })
             } else if (loadError != null) {
                 Column(Modifier.safeDrawingPadding().padding(24.dp)) {
@@ -85,9 +86,21 @@ private fun ProjectScreen(
     files: ProjectFiles, dark: Boolean, session: Session?, address: String, initial: ChatBook,
     persist: suspend (ChatBook) -> Unit, switchSession: (Session?) -> Unit,
     connect: (String, String) -> RemoteProject, initialPage: String,
+    onLocalReady: (suspend (MobileChat, (DirectProfile) -> Unit) -> Unit)?,
     prefs: MobilePreferences, update: (MobilePreferences) -> Unit
 ) {
-    val start = if (session != null) Page.Files else Page.entries.find { it.name == initialPage } ?: Page.Chat
+    val launch = if (initialPage == "Default") prefs.launch else initialPage
+    val initialSettings = when (launch) {
+        "ModelSettings" -> "模型服务"
+        "ChatSettings" -> "对话偏好"
+        "ToolSettings" -> "助手权限与数据"
+        else -> ""
+    }
+    val start = when {
+        session != null -> Page.Files
+        initialSettings.isNotEmpty() -> Page.Settings
+        else -> Page.entries.find { it.name == launch } ?: Page.Chat
+    }
     var page by remember { mutableStateOf(start) }
     var workspace by remember { mutableStateOf(start.takeIf { it.tab == 1 } ?: Page.Editor) }
     var git by remember { mutableStateOf(start == Page.Git) }
@@ -95,9 +108,8 @@ private fun ProjectScreen(
     val surfaces = LocalMobileSurfaces.current
     var terminalOpen by remember { mutableStateOf(initialPage == "Terminal" && session != null) }
     var sheet by remember { mutableStateOf("") }
-    var settings by remember { mutableStateOf("") }
+    var settings by remember { mutableStateOf(initialSettings) }
     var showSearch by remember { mutableStateOf(false) }
-    var task by remember { mutableStateOf(session?.info?.tasks?.firstOrNull().orEmpty()) }
     var preview by remember { mutableStateOf<GitView?>(null) }
     var diff by remember { mutableStateOf<MobilePatch?>(null) }
     var assistant by remember { mutableStateOf(false) }
@@ -108,7 +120,9 @@ private fun ProjectScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var endpoint by remember { mutableStateOf(address) }
-    var token by remember { mutableStateOf("") }
+    val services = checkNotNull(LocalServices.current)
+    var rememberToken by remember { mutableStateOf(prefs.rememberWorkspace) }
+    var token by remember { mutableStateOf(if (session == null) services.secret("workspace", address, rememberToken) else "") }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val colors = MiuixTheme.colorScheme
@@ -166,12 +180,16 @@ private fun ProjectScreen(
     }
 
     val chat = remember {
-        MobileChat(session?.remote, session?.info, initial, { drafts[it]?.dirty == true }, ::refresh)
+        MobileChat(session?.remote, session?.info, initial, { drafts[it]?.dirty == true }, ::refresh).also {
+            it.services = services
+            it.localFiles = files
+            it.profile = prefs.direct
+        }
     }
     val dirty = drafts.values.any { it.dirty }
     val available = !busy && !chat.active
     LaunchedEffect(chat) {
-        snapshotFlow { chat.book }.conflate().collect { book ->
+        snapshotFlow { chat.book.forStorage() }.conflate().collect { book ->
             try { persist(book) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "历史记录保存失败" }
@@ -191,6 +209,7 @@ private fun ProjectScreen(
                     }
                 }
                 open(names.firstOrNull { it == "Main.kt" } ?: names.first(), navigate = false)
+                onLocalReady?.invoke(chat) { update(prefs.copy(direct = it)) }
             }
         }
     }
@@ -198,6 +217,7 @@ private fun ProjectScreen(
     val doc = active
     val title = session?.info?.name ?: "我的项目"
     val tasks = session?.info?.tasks.orEmpty()
+    val task = chat.book.task.takeIf { it in tasks } ?: tasks.firstOrNull().orEmpty()
     val known = remember(names) { names.toSet() }
     val extra = drafts.keys.filterNot { it in known }
     val fileList = remember(known, extra) { indexDirectory(known + extra) }
@@ -226,6 +246,16 @@ private fun ProjectScreen(
         StudioSection("远程工作区") {
             if (session != null) {
                 BasicComponent(title = title, summary = session.address)
+                if (tasks.isNotEmpty()) PreferenceChoice("默认构建任务", tasks, task, available, choose = chat::task)
+                BasicComponent(title = "可用模型", summary = session.info.models.joinToString("、").ifBlank { "主机未配置" })
+                BasicComponent(title = "刷新主机配置", enabled = available && !dirty, onClick = {
+                    launchFileAction {
+                        val latest = session.remote.info()
+                        check(latest.project == session.info.project) { "主机已更换项目，请重新连接" }
+                        persist(chat.book)
+                        switchSession(session.copy(info = latest))
+                    }
+                })
                 BasicComponent(title = "交互式 Shell", summary = if (session.info.terminal)
                     "主机已启用 · 从右上角终端连接" else "主机未启用 · 需要独立的 AIDE_SHELL_TOKEN")
                 BasicComponent(title = "断开并返回本机", enabled = available && !dirty, onClick = {
@@ -235,19 +265,34 @@ private fun ProjectScreen(
                 Text("在同一仓库编辑文件、管理 Git 和运行任务。本机文件不会自动上传。",
                     style = styles.body2, color = colors.onBackgroundVariant)
                 val fields = TextFieldDefaults.textFieldColors(labelColor = colors.onBackgroundVariant)
-                TextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), label = "HTTPS 服务地址", colors = fields, singleLine = true)
-                TextField(token, { token = it }, Modifier.fillMaxWidth(), label = "连接令牌 · 仅本次会话", colors = fields,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), singleLine = true)
+                TextField(endpoint, {
+                    if (endpoint != it) { endpoint = it; token = "" }
+                }, Modifier.fillMaxWidth(), label = "HTTPS 服务地址", colors = fields, enabled = available, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false))
+                SecretField(token, "连接令牌", available) { token = it }
+                SwitchPreference(rememberToken, { rememberToken = it }, "连接后将令牌存入钥匙串", enabled = available)
+                if (prefs.workspaceAddress.isNotBlank()) Action("忘记连接信息", available) {
+                    launchFileAction {
+                        services.set("workspace", "", "", false, prefs.rememberWorkspace)
+                        update(prefs.copy(workspaceAddress = "", rememberWorkspace = false))
+                        endpoint = ""; token = ""; rememberToken = false
+                    }
+                }
                 Action("连接", available && !dirty && endpoint.isNotBlank() && token.isNotEmpty(), true) {
                     focus.clearFocus()
-                    val url = endpoint
-                    val secret = token
+                    val url = endpoint.trim()
+                    val secret = token.trim()
                     launchFileAction {
                         val project = connect(url, secret)
                         val info = project.info()
                         persist(chat.book)
+                        val normalized = bridgeAddress(url)
+                        services.set("workspace", normalized, secret, rememberToken, prefs.rememberWorkspace)
+                        services.forgetMemory("workspace")
+                        update(prefs.copy(workspaceAddress = normalized, rememberWorkspace = rememberToken))
                         token = ""
-                        switchSession(Session(project, info, bridgeAddress(url)))
+                        switchSession(Session(project, info, normalized))
                     }
                 }
             }
@@ -327,10 +372,11 @@ private fun ProjectScreen(
                             vertical = 0.dp).padding(bottom = if (page.tab < 2) WorkbenchGap else 0.dp),
                             verticalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
                             when (page) {
-                                Page.Chat -> MobileConversation(chat, doc, scope, { settingsPage("开发环境") })
+                                Page.Chat -> MobileConversation(chat, doc, scope, { settingsPage("开发环境") }, { settingsPage("模型服务") })
                                 Page.Settings -> SettingsIndexMobile(settings, { settings = it }, prefs, update,
-                                    chat, { switch(Page.Files) }, { switch(Page.Chat); showPanel(Panel.History) }, connection)
-                                Page.Output -> OutputPage(chat, task, { task = it }, available, dirty,
+                                    chat, { switch(Page.Files) }, { switch(Page.Chat); showPanel(Panel.History) },
+                                    { settings = ""; switch(Page.Chat) }, connection)
+                                Page.Output -> OutputPage(chat, task, chat::task, available, dirty,
                                     ::runTask, { settingsPage("开发环境") }, { switch(Page.Chat) })
                                 Page.Files -> browser(false)
                                 Page.Git -> if (session == null) {
@@ -349,8 +395,7 @@ private fun ProjectScreen(
                                     EditorPanel(doc, dark, prefs, available, showSearch, { showSearch = false },
                                         { launchFileAction { doc.save(files) } }) { from, until ->
                                         val selected = doc.text.substring(from, until).take(12000)
-                                        if (session == null) chat.draft("/find " + selected.substringBefore('\n').take(256))
-                                        else chat.attach(Reference(attachmentLabel(doc.name, doc.text, from, until, true), selected))
+                                        chat.attach(Reference(attachmentLabel(doc.name, doc.text, from, until, true), selected))
                                         focus.clearFocus()
                                         assistant = true
                                     }
@@ -364,7 +409,7 @@ private fun ProjectScreen(
                     }
                 }
                 if (!keyboard) Box(Modifier.align(Alignment.CenterHorizontally)) {
-                    MobileDock(page.tab, prefs.labels) {
+                    MobileDock(page.tab, prefs.labels, prefs.nativeGlass) {
                         when (it) {
                             0 -> switch(Page.Chat)
                             1 -> switch(workspace)
@@ -411,7 +456,7 @@ private fun ProjectScreen(
                 Text(doc?.name ?: title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 MobileIcon("expand", "完整对话") { switch(Page.Chat) }
             }
-            MobileConversation(chat, doc, scope, { settingsPage("开发环境") }, compact = true)
+            MobileConversation(chat, doc, scope, { settingsPage("开发环境") }, { settingsPage("模型服务") }, compact = true)
         }
     }
     WindowBottomSheet(show = sheet.isNotEmpty(), title = sheet, onDismissRequest = { sheet = "" }) {
@@ -437,7 +482,7 @@ private fun ProjectScreen(
                     if (chat.active) Action("停止当前轮次") { chat.stop() }
                     StudioLink("play", "构建与发布") { switch(Page.Output) }
                 }
-                "远程任务" -> tasks.forEach { entry -> BasicComponent(title = entry, onClick = { task = entry; sheet = "" }) }
+                "远程任务" -> tasks.forEach { entry -> BasicComponent(title = entry, onClick = { chat.task(entry); sheet = "" }) }
             }
         }
     }

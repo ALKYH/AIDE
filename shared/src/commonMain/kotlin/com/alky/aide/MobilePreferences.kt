@@ -22,6 +22,11 @@ internal data class MobilePreferences(
     val numbers: Boolean = true,
     val font: Int = 14,
     val indent: Int = 4,
+    val nativeGlass: Boolean = true,
+    val launch: String = "Chat",
+    val direct: DirectProfile = DirectProfile(),
+    val workspaceAddress: String = "",
+    val rememberWorkspace: Boolean = false,
 )
 
 @Composable
@@ -39,10 +44,10 @@ internal fun PreferencePage(title: String, back: (() -> Unit)? = null, content: 
 @Composable
 internal fun SettingsIndexMobile(
     page: String, go: (String) -> Unit, prefs: MobilePreferences, update: (MobilePreferences) -> Unit,
-    chat: MobileChat, directory: () -> Unit, history: () -> Unit, connect: @Composable () -> Unit
+    chat: MobileChat, directory: () -> Unit, history: () -> Unit, conversation: () -> Unit, connect: @Composable () -> Unit
 ) {
     val info = chat.info
-    val model = chat.book.model
+    val model = chat.selected
     PreferencePage(page.ifEmpty { "设置" }, if (page.isEmpty()) null else ({ go("") })) {
         when (page) {
             "" -> {
@@ -56,6 +61,8 @@ internal fun SettingsIndexMobile(
                 }
                 StudioSection("对话与助手") {
                     StudioLink("model", "模型服务", model.ifEmpty { "本地命令" }) { go("模型服务") }
+                    StudioLink("chat", "对话偏好", "项目指令、上下文、生成与阅读") { go("对话偏好") }
+                    StudioLink("settings", "助手权限与数据", "工具授权、草稿与历史清理") { go("助手权限与数据") }
                     StudioLink("history", "对话历史", enabled = !chat.active, open = history)
                 }
                 StudioSection("应用信息") { StudioLink("info", "关于") { go("关于") } }
@@ -64,6 +71,11 @@ internal fun SettingsIndexMobile(
                 val modes = listOf("跟随系统", "浅色", "深色")
                 WindowDropdownPreference(items = modes, title = "主题", selectedIndex = modes.indexOf(prefs.theme),
                     onSelectedIndexChange = { update(prefs.copy(theme = modes[it])) })
+                val pages = mapOf("Chat" to "对话", "Editor" to "工作区", "Output" to "构建", "Settings" to "设置")
+                PreferenceChoice("启动页面", pages.keys.toList(), prefs.launch, label = { pages.getValue(it) }) {
+                    update(prefs.copy(launch = it))
+                }
+                SwitchPreference(prefs.nativeGlass, { update(prefs.copy(nativeGlass = it)) }, "原生玻璃底栏")
                 SwitchPreference(prefs.labels, { update(prefs.copy(labels = it)) }, "底栏文字")
             }
             "编辑器" -> StudioSection("代码编辑") {
@@ -76,12 +88,10 @@ internal fun SettingsIndexMobile(
                 SwitchPreference(prefs.numbers, { update(prefs.copy(numbers = it)) }, "行号")
             }
             "开发环境" -> connect()
-            "模型服务" -> StudioSection("当前项目") {
-                if (info == null) StudioLink("cloud", "连接远程工作区") { go("开发环境") }
-                else if (info.models.isEmpty()) BasicComponent(title = "主机尚未配置模型")
-                else WindowDropdownPreference(items = info.models, selectedIndex = info.models.indexOf(model),
-                    enabled = !chat.active, title = "当前模型", onSelectedIndexChange = { chat.model(info.models[it]) })
-            }
+            "模型服务" -> ModelPage(chat, prefs.direct, { update(prefs.copy(direct = it)) },
+                { go("开发环境") }, conversation)
+            "对话偏好" -> ConversationPreferences(chat, false)
+            "助手权限与数据" -> ConversationPreferences(chat, true)
             "关于" -> StudioSection("AIDE") {
                 BasicComponent(title = "AIDE for iOS", summary = "开发预览 · Kotlin Multiplatform")
                 BasicComponent(title = "开源许可", summary = "Apache License 2.0")

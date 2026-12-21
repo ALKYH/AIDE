@@ -8,10 +8,10 @@ private struct Workbench: UIViewControllerRepresentable {
         let host = UIViewController()
         let widgets = StudioWidgets(host: host)
         #if targetEnvironment(simulator)
-        let initialPage = ProcessInfo.processInfo.environment["AIDE_START_PAGE"] ?? "Chat"
+        let initialPage = ProcessInfo.processInfo.environment["AIDE_START_PAGE"] ?? "Default"
         let fixtureToken = ProcessInfo.processInfo.environment["AIDE_FIXTURE_TOKEN"] ?? ""
         #else
-        let initialPage = "Chat"
+        let initialPage = "Default"
         let fixtureToken = ""
         #endif
         let compose = MainViewControllerKt.MainViewController(documents: documents.path,

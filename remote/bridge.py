@@ -163,14 +163,17 @@ class Job:
                     complete = True
                     break
                 packet = json.loads(raw)
-                require("error" not in packet, "模型服务返回错误")
+                require(packet.get("error") is None, "模型服务返回错误")
                 for choice in packet.get("choices", [])[:1]:
                     delta = choice.get("delta") or choice.get("message") or {}
                     if choice.get("finish_reason") in ("length", "content_filter"):
                         raise ValueError("模型未完成回复，请检查输出上限与内容设置")
                     if "message" in choice:
                         complete = True
-                    self.append(delta.get("content") or "")
+                    content = delta.get("content") or ""
+                    if isinstance(content, list):
+                        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+                    self.append(content)
                     for index, part in enumerate(delta.get("tool_calls") or []):
                         item = calls.setdefault(part.get("index", index), {"id": "", "type": "function",
                                                                "function": {"name": "", "arguments": ""}})
@@ -207,7 +210,8 @@ class Bridge:
         ws = self.ws
         if op == "info":
             return dict(name=ws.root.name, models=self.config["models"], tasks=list(self.config["tasks"]),
-                        project=self.config["project"], terminal=bool(self.terminals.token))
+                        project=self.config["project"], terminal=bool(self.terminals.token),
+                        tools=bool(self.config.get("tools", True)))
         if op.startswith("terminal"):
             return self.terminals.dispatch(op, data)
         if op in ("poll", "cancel", "task", "chat"):

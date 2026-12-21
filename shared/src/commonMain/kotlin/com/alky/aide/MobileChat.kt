@@ -81,6 +81,9 @@ internal class MobileChat(
         "local" -> "local"
         else -> if (info?.models.isNullOrEmpty()) "local" else "host"
     }
+    val hostRestrictsTools get() = source == "host" && info?.modelTools == false
+    private fun allowedTools() = if (hostRestrictsTools) emptySet()
+        else options.allowed(remote != null, !info?.tasks.isNullOrEmpty())
     val models get() = when (source) {
         "direct" -> if (profile.endpoint == book.directEndpoint) profile.models else emptyList()
         "host" -> info?.models.orEmpty()
@@ -127,7 +130,12 @@ internal class MobileChat(
 
     fun configure(next: ChatOptions) { if (!active) book = book.copy(options = next) }
     fun task(next: String) { if (next in info?.tasks.orEmpty()) book = book.copy(task = next) }
-    fun clearHistory() { if (!active) book = book.copy(threads = listOf(ChatThread())) }
+    fun clearHistory() {
+        if (!active) {
+            book = book.copy(threads = listOf(ChatThread()))
+            notice = ""
+        }
+    }
 
     suspend fun testHost(name: String) {
         val probe = listOf(params("role" to "user", "content" to "Reply OK."))
@@ -179,7 +187,7 @@ internal class MobileChat(
 
     private suspend fun call(name: String, args: JsonObject, manual: Boolean = false): String {
         val project = remote ?: localFiles
-        val available = options.allowed(remote != null, !info?.tasks.isNullOrEmpty())
+        val available = allowedTools()
         if (!manual && name !in available) {
             val rejection = Receipt("已拦截 · $name", "助手权限未开启", failed = true)
             revise { it.copy(receipts = it.receipts + rejection) }
@@ -281,7 +289,7 @@ internal class MobileChat(
         val direct = source == "direct"
         val config = profile
         val preferences = options
-        val allowed = preferences.allowed(remote != null, !info?.tasks.isNullOrEmpty())
+        val allowed = allowedTools()
         val service = services
         val key = if (direct) checkNotNull(service).secret("model", config.endpoint, config.rememberKey) else ""
         val messages = thread.turns.dropLast(1).filter { !it.undone && it.error.isBlank() &&
@@ -352,6 +360,15 @@ internal class MobileChat(
         if (active || question.isEmpty()) return
         val command = question == "/file" || question.startsWith("/find ") ||
             (remote != null && (question == "/git" || question.startsWith("/run ")))
+        if (question == "/find" || question == "/run" || (!command && question.startsWith("/run ")) ||
+            (!command && question == "/git")) {
+            notice = when {
+                question == "/find" -> "请在 /find 后输入要查找的内容"
+                remote == null -> "请先连接远程工作区，已保留草稿"
+                else -> "请在 /run 后输入任务名"
+            }
+            return
+        }
         if (!command && selected.isEmpty()) {
             notice = "请先配置模型服务，已保留草稿"
             return

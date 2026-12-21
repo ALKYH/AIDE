@@ -58,10 +58,10 @@ internal fun ProjectTitle(title: String, expanded: Boolean, toggle: () -> Unit) 
 }
 
 @Composable
-internal fun MobileDock(tab: Int, labels: Boolean, navigate: (Int) -> Unit) {
+internal fun MobileDock(tab: Int, labels: Boolean, nativeGlass: Boolean, navigate: (Int) -> Unit) {
     val c = MiuixTheme.colorScheme
     val height = if (labels) maxOf(60.dp, with(LocalDensity.current) { 16.sp.toDp() } + 42.dp) else 56.dp
-    val surfaces = LocalMobileSurfaces.current
+    val surfaces = LocalMobileSurfaces.current.takeIf { nativeGlass }
     val base = if (c.background.luminance() > .5f) Color(0xfff9faf7) else Color(0xff202b24)
     val rim = Brush.linearGradient(listOf(Color.White.copy(.68f), c.onSurface.copy(.1f), Color.White.copy(.4f)))
     BoxWithConstraints(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 520.dp)

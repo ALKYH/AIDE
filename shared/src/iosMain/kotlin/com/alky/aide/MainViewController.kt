@@ -15,7 +15,7 @@ fun MainViewController(documents: String, initialPage: String, widgets: AppleWid
     val defaults = NSUserDefaults.standardUserDefaults
     val key = "aide.display.v1"
     val preferences = defaults.stringForKey(key)?.let {
-        runCatching { Json.decodeFromString<MobilePreferences>(it) }.getOrNull()
+        runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<MobilePreferences>(it) }.getOrNull()
     } ?: MobilePreferences()
     val surfaces = AppleSurfaces(widgets)
     val services = MobileServices(AppleModelHttp, object : SecretStore {
@@ -26,11 +26,34 @@ fun MainViewController(documents: String, initialPage: String, widgets: AppleWid
         appleRemote("http://127.0.0.1:18765", fixtureToken) else null
     return ComposeUIViewController {
         androidx.compose.runtime.CompositionLocalProvider(LocalMobileSurfaces provides surfaces, LocalServices provides services) {
-            MobileWorkbench(files, archive, ::appleRemote, initialPage, preferences, fixture) {
+            MobileWorkbench(files, archive, ::appleRemote, initialPage, preferences, fixture,
+                onLocalReady = if (fixtureToken.isNotBlank() && initialPage in listOf("ChatProbe", "ChatResume"))
+                    { chat, save -> exerciseChat(initialPage, chat, services, save) } else null
+            ) {
                 defaults.setObject(Json.encodeToString(MobilePreferences.serializer(), it), forKey = key)
             }
         }
     }
+}
+
+// The Swift host supplies the fixture launch arguments only on a simulator.
+private suspend fun exerciseChat(page: String, chat: MobileChat, services: MobileServices,
+    save: (DirectProfile) -> Unit) = kotlinx.coroutines.coroutineScope {
+    val endpoint = modelEndpoint("http://127.0.0.1:18766/v1")
+    if (page == "ChatProbe") {
+        check(chat.book == ChatBook() && chat.profile == DirectProfile())
+        val models = services.http.models(endpoint, "fixture-key")
+        val config = DirectProfile(endpoint, models.first(), models.drop(1))
+        testDirect(services, config, "", chat.options)
+        save(config)
+        chat.use("direct", config)
+        chat.draft("第一轮 · 测试流式回复")
+    } else {
+        check(chat.profile.endpoint == endpoint && chat.selected == "fixture-model")
+        check(chat.thread.turns.single().answer == "first answer 2")
+        chat.draft("第二轮 · 继续上次对话")
+    }
+    chat.send(this, null)
 }
 
 internal class AppleProjectFiles(private val root: Path) : ProjectFiles {

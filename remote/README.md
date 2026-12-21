@@ -33,7 +33,7 @@ python3 remote/bridge.py /absolute/path/to/checkout remote/config.json
 
 ## 模型和工具
 
-示例配置只提供 Git 和任务。启用模型时添加完整的流式 Chat Completions 地址、该服务支持的模型 ID，并通过服务器环境变量 `AIDE_MODEL_KEY` 提供密钥。示例如下。
+示例配置只提供 Git 和任务。启用模型时添加完整的 Chat Completions 地址、该服务支持的模型 ID，并通过服务器环境变量 `AIDE_MODEL_KEY` 提供密钥。示例如下。
 
 ```json
 {
@@ -49,7 +49,7 @@ python3 remote/bridge.py /absolute/path/to/checkout remote/config.json
 }
 ```
 
-服务支持 SSE 文本增量及 function tool_calls。模型不支持工具时把 `tools` 设为 `false`。模型可申请读取、列出、创建和精确替换文件，查看 Git 状态和差异，运行现有任务，更新清单或向用户提问。客户端对读写、Git 和执行逐次确认。工具输出和明确引用的代码会发给模型，授权前请检查敏感内容。停止会取消客户端轮次，主机上的模型请求可能等到下一个流事件或超时才释放。
+服务支持 SSE 文本增量、普通 JSON 回复及 function tool_calls。iOS「对话偏好」控制本次请求的流式模式、温度、输出上限与上下文。「助手权限与数据」只可缩小主机提供的工具范围。更改主机配置后重启服务，在手机「开发环境」刷新主机配置。若只需要本机文件对话，也可按 [iOS 说明](../iosApp/README.md)直连模型。模型不支持工具时把 `tools` 设为 `false`。模型可申请读取、列出、创建和精确替换文件，查看 Git 状态和差异，运行现有任务，更新清单或向用户提问。客户端对读写、Git 和执行逐次确认。工具输出和明确引用的代码会发给模型，授权前请检查敏感内容。停止会取消客户端轮次，主机上的模型请求可能等到下一个流事件或超时才释放。
 
 ## 运行边界
 
