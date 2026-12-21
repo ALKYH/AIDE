@@ -29,6 +29,31 @@ class SharedModelTest {
         assertEquals(first.length + 2, recent.first().undoOffset)
     }
 
+    @Test fun localSearchUsesTheLiveDocument() {
+        val doc = Document("Main.kt", "fun main() {}")
+        doc.edit("fun main() {\n    println(42)\n}")
+        assertTrue(localReply(doc, "/file").contains("未保存"))
+        assertTrue(localReply(doc, "/find PRINT").startsWith("2:5"))
+        doc.undo()
+        assertFalse(doc.dirty)
+        doc.redo()
+        assertTrue(doc.dirty)
+    }
+
+    @Test fun workspaceRejectsPathsAndHiddenFiles() {
+        assertTrue(validFilename("示例 01.kt"))
+        listOf("", ".", "..", ".env", "a/b", "../a", "x\\y", "a\nb", "a ", "a".repeat(97))
+            .forEach { assertFalse(validFilename(it), it) }
+    }
+
+    @Test fun highlighterKeepsOffsetsForCommentsAndEmoji() {
+        val source = androidx.compose.ui.text.AnnotatedString("/* 示例 */ val greeting = \"☕\"")
+        val result = highlight(source, dark = true)
+        assertEquals(source.text, result.text.text)
+        assertTrue(result.text.spanStyles.size >= 3)
+        assertEquals(5, result.offsetMapping.originalToTransformed(5))
+    }
+
     @Test fun planStatusAcrossBackends() {
         assertEquals(listOf(PlanStatus.Active, PlanStatus.Done), planSteps(
             listOf("in_progress · edit", "✓ · save")).map { it.status })
