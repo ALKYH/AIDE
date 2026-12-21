@@ -13,33 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-internal data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
-
-// Owned by the current project's timeline. Switching panels can reuse the same immutable rows.
-internal class ConversationRows {
-    private var previous:String?=null
-    private var all:List<ConversationRow> = emptyList()
-    private var recent:List<ConversationRow> = emptyList()
-
-    fun read(transcript:String,onlyRecent:Boolean):List<ConversationRow>{
-        if(previous!=transcript){
-            val messages=chatLines(transcript)
-            var turn:Int?=null
-            val ordered=messages.mapIndexed {index,(offset,message)->
-                val role=message.substringBefore(" · ")
-                if(role=="你")turn=offset
-                val end=index==messages.lastIndex || messages[index+1].text.startsWith("你 · ")
-                ConversationRow(offset,role,message.substringAfter(" · ",message),if(end)turn else null)
-            }
-            all=ordered.asReversed()
-            val lastUser=all.indexOfFirst {it.role=="你"}
-            recent=if(lastUser<0)all else all.subList(0,lastUser+1)
-            previous=transcript
-        }
-        return if(onlyRecent)recent else all
-    }
-}
-
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier) {
     val actions=LocalTimeline.current
     val touch=LocalTouch.current

@@ -9,33 +9,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-internal class EditHistory {
-    private val undo=ArrayDeque<String>()
-    private val redo=ArrayDeque<String>()
-    private var head:String?=null
-    fun canUndo(text:String)=head==text && undo.isNotEmpty()
-    fun canRedo(text:String)=head==text && redo.isNotEmpty()
-    fun record(before:String,after:String){
-        if(before==after)return
-        if(before!=head)undo.clear()
-        redo.clear()
-        undo.addLast(before)
-        var chars=undo.sumOf {it.length.toLong()}
-        while(undo.size>64 || (chars>2_000_000 && undo.size>1))chars-=undo.removeFirst().length
-        head=after
-    }
-    fun undo(text:String):String {
-        if(!canUndo(text))return text
-        redo.addLast(text)
-        return undo.removeLast().also {head=it}
-    }
-    fun redo(text:String):String {
-        if(!canRedo(text))return text
-        undo.addLast(text)
-        return redo.removeLast().also {head=it}
-    }
-}
-
 @Composable internal fun EditorCommandDialog(action:String,path:String,source:String,close:()->Unit,
     jump:(SourceIssue)->Unit,change:(String)->Unit){
     var query by rememberSaveable {mutableStateOf("")}

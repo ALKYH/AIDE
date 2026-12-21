@@ -62,6 +62,7 @@ if (providers.gradleProperty("withCodex").orNull == "true") {
 }
 
 dependencies {
+    implementation(project(":shared"))
     implementation("androidx.core:core-splashscreen:1.2.0")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.18.1@aar")

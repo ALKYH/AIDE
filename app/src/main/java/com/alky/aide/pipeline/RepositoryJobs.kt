@@ -7,7 +7,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.util.UUID
 
-internal data class SourceIssue(val path:String,val line:Int,val column:Int,val message:String)
+
 private val issuePattern=Regex("""(?:^|\s)(?:file://)?(.+?\.(?:kt|kts|java|xml)):(?:\s*\((\d+),\s*(\d+)\)|(\d+)(?::(\d+))?)\s*:?\s*(.*)$""")
 
 internal fun sourceIssue(text:String,root:String,exists:(String)->Boolean):SourceIssue? {

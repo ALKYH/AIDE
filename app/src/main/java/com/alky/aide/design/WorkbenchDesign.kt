@@ -24,20 +24,6 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.window.WindowListPopup
 
-internal val WorkbenchGutter = 14.dp
-internal val WorkbenchGap = 8.dp
-
-// Give actions their natural width before measuring a long project or file name.
-@Composable internal fun WorkbenchToolbar(
-    leading: @Composable () -> Unit,
-    actions: @Composable RowScope.() -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { leading() }
-        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
-    }
-}
-
 @Composable internal fun WorkbenchTitleBar(title: String, actions: @Composable RowScope.() -> Unit) {
     SmallTopAppBar(title = title, color = Color.Transparent, titlePadding = WorkbenchGap,
         actionIconPadding = 0.dp, navigationIconPadding = 0.dp,

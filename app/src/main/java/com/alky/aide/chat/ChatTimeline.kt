@@ -7,17 +7,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-internal val messageSeparator=Regex("\n\n(?=(?:你|助手|工具) · )")
-// Quote role-looking paragraphs inside Markdown without changing historical turn offsets.
-private val quotedRole=Regex("\n\n(?=\u2063*(?:你|助手|工具) · )")
-private val storedRole=Regex("\n\n\u2063(?=\u2063*(?:你|助手|工具) · )")
-internal fun encodeChatLine(text:String)=text.replace(quotedRole,"\n\n\u2063")
-internal data class ChatLine(val offset:Int,val text:String)
-internal fun chatLines(transcript:String):List<ChatLine>{
-    if(transcript.isEmpty())return emptyList()
-    var offset=0
-    return transcript.split(messageSeparator).map { line->ChatLine(offset,line.replace(storedRole,"\n\n")).also {offset+=line.length+2} }
-}
 // Keep a compact preview for the tool inspector. Never retain source, patch bodies,
 // arbitrary credentials, Python programs or dictated input as call arguments.
 internal fun toolArguments(arguments:JSONObject):String{

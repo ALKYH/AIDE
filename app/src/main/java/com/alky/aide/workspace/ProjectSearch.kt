@@ -12,38 +12,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
-internal fun findInText(path:String,source:String,query:String,limit:Int):List<SourceIssue> {
-    if(query.isEmpty())return emptyList()
-    val hits=mutableListOf<SourceIssue>()
-    for((lineIndex,line) in source.lineSequence().withIndex()) {
-        var start=0
-        while(hits.size<limit){
-            val at=line.indexOf(query,start,ignoreCase=true)
-            if(at<0)break
-            val preview=line.substring((at-35).coerceAtLeast(0),(at+query.length+70).coerceAtMost(line.length)).trim()
-            hits+=SourceIssue(path,lineIndex+1,at+1,preview)
-            start=at+query.length
-        }
-        if(hits.size==limit)break
-    }
-    return hits
-}
-
-internal fun replaceAt(source:String,line:Int,column:Int,before:String,after:String,ignoreCase:Boolean=false):String {
-    require(line>0 && column>0 && before.isNotEmpty()){"请输入有效行列和要替换的文本"}
-    var start=0
-    repeat(line-1){
-        val newline=source.indexOf('\n',start)
-        require(newline>=0){"行号已失效，请重新查找"}
-        start=newline+1
-    }
-    val end=source.indexOf('\n',start).let {if(it<0)source.length else it}
-    require(column-1<=end-start){"列号已失效，请重新查找"}
-    val at=start+column-1
-    require(source.regionMatches(at,before,0,before.length,ignoreCase)){"源码已变化，请重新查找"}
-    return source.replaceRange(at,at+before.length,after)
-}
-
 internal suspend fun Workspace.searchSource(query:String,limit:Int=100):List<SourceIssue> = withContext(Dispatchers.IO){
     require(query.isNotBlank() && query.length<=256){"请输入 1 至 256 个字符"}
     val hits=mutableListOf<SourceIssue>()

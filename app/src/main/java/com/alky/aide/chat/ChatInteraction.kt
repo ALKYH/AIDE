@@ -26,22 +26,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal enum class PlanStatus(val label:String){Pending("待处理"),Active("进行中"),Done("已完成")}
-internal data class PlanStep(val text:String,val status:PlanStatus)
-
-internal fun planSteps(lines:List<String>):List<PlanStep> = lines.take(32).mapNotNull {raw->
-    val line=raw.trimStart()
-    val mark=line.substringBefore(" · ","")
-    val status=when(mark){
-        "✓","已完成","completed" -> PlanStatus.Done
-        "进行中","inProgress","in_progress" -> PlanStatus.Active
-        "待处理","pending" -> PlanStatus.Pending
-        else -> return@mapNotNull if(line.isNotBlank())PlanStep(line.trimEnd(),PlanStatus.Pending) else null
-    }
-    val label=line.substringAfter(" · ").trim()
-    if(label.isEmpty())null else PlanStep(label,status)
-}
-
 @Composable internal fun ChatPlan(lines:List<String>,live:Boolean){
     val steps=remember(lines){planSteps(lines)}
     if(steps.isEmpty())return

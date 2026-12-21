@@ -1,0 +1,31 @@
+name: AIDE iOS
+on:
+  push:
+    branches: [port/ios-kmp]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Compile for device and link simulator framework
+        run: |
+          xcodebuild -version
+          ./gradlew -PiosOnly :shared:compileKotlinIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64
+      - name: Run shared tests on iOS
+        run: ./gradlew -PiosOnly :shared:iosSimulatorArm64Test

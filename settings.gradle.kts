@@ -12,4 +12,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "AIDE"
-include(":app", ":preview")
+include(":shared")
+if (!providers.gradleProperty("iosOnly").isPresent) include(":app", ":preview")
