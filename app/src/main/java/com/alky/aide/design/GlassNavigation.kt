@@ -41,10 +41,6 @@ import androidx.compose.ui.unit.sp
 // Scrollable pages consume this inside their scroll container so the last item clears the dock.
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 private val dockGap = 8.dp
-private data class Destination(val tab: Int, val label: String, val icon: String)
-private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"产出","release"),
-    Destination(0,"对话","chat"), Destination(3,"设置","settings"))
-
 @Composable private fun dockHeight():androidx.compose.ui.unit.Dp {
     val display=LocalDisplay.current
     val density=LocalDensity.current

@@ -5,9 +5,9 @@ private struct Workbench: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         #if targetEnvironment(simulator)
-        let initialPage = ProcessInfo.processInfo.environment["AIDE_START_PAGE"] ?? "Editor"
+        let initialPage = ProcessInfo.processInfo.environment["AIDE_START_PAGE"] ?? "Chat"
         #else
-        let initialPage = "Editor"
+        let initialPage = "Chat"
         #endif
         return MainViewControllerKt.MainViewController(documents: documents.path, initialPage: initialPage)
     }

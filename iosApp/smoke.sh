@@ -35,7 +35,12 @@ bundle=com.alky.aide
 data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 launch() {
   for attempt in {1..30}; do
-    if result="$(SIMCTL_CHILD_AIDE_START_PAGE="${1:-Editor}" xcrun simctl launch --stderr="$PWD/aide-stderr.log" "$device" "$bundle")"; then
+    if [[ -n "${1:-}" ]]; then
+      export SIMCTL_CHILD_AIDE_START_PAGE="$1"
+    else
+      unset SIMCTL_CHILD_AIDE_START_PAGE
+    fi
+    if result="$(xcrun simctl launch --stderr="$PWD/aide-stderr.log" "$device" "$bundle")"; then
       echo "$result" | awk '{print $NF}'
       return 0
     fi
@@ -64,14 +69,17 @@ for attempt in {1..30}; do
   sleep 1
 done
 grep 'Hello, AIDE!' "$data/Documents/AIDE/Main.kt"
+capture_page ios-Chat.png Chat
+xcrun simctl terminate "$device" "$bundle"
+pid="$(launch Editor)"
 capture_page ios-start.png
 xcrun simctl terminate "$device" "$bundle"
 echo 'fun main() = println("Reopen")' > "$data/Documents/AIDE/Main.kt"
 echo "Reopening the edited file"
-pid="$(launch)"
+pid="$(launch Editor)"
 capture_page ios-reopen.png
 grep 'Reopen' "$data/Documents/AIDE/Main.kt"
-for page in Git Chat; do
+for page in Files Git Output Settings; do
   xcrun simctl terminate "$device" "$bundle"
   echo "Opening $page"
   pid="$(launch "$page")"

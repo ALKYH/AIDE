@@ -82,12 +82,8 @@ private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<Termin
     }
 }
 
-@Composable internal fun SettingsSection(title:String,content:@Composable ColumnScope.()->Unit){
-    Column(Modifier.fillMaxWidth()){
-        SmallTitle(title,modifier=Modifier.semantics {heading()},insideMargin=PaddingValues(start=16.dp,end=16.dp,top=12.dp,bottom=7.dp))
-        Card(Modifier.fillMaxWidth(),content=content)
-    }
-}
+@Composable internal fun SettingsSection(title:String,content:@Composable ColumnScope.()->Unit) =
+    StudioSection(title,content)
 
 @Composable internal fun SettingsInfo(title:String,summary:String,icon:String?=null){
     top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,
@@ -110,10 +106,8 @@ private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<Termin
         verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
 }
 
-@Composable internal fun SettingsLink(icon:String,title:String,summary:String="",enabled:Boolean=true,open:()->Unit){
-    ArrowPreference(title=title,summary=summary.ifBlank {null},onClick=open,enabled=enabled,
-        startAction={Box(Modifier.padding(end=12.dp)){Glyph(icon,22,tint=MiuixTheme.colorScheme.onSurface)}})
-}
+@Composable internal fun SettingsLink(icon:String,title:String,summary:String="",enabled:Boolean=true,open:()->Unit) =
+    StudioLink(icon,title,summary,enabled,open)
 
 @Composable internal fun SettingsSwitch(title:String,checked:Boolean,enabled:Boolean=true,summary:String?=null,change:(Boolean)->Unit){
     val touch=LocalTouch.current

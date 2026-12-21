@@ -3,6 +3,24 @@ package com.alky.aide
 import kotlin.test.*
 
 class SharedModelTest {
+    @Test fun dockRoutesShareTheAndroidOrderAndIcons() {
+        assertEquals(listOf("工作区", "产出", "对话", "设置"), destinations.map { it.label })
+        assertEquals(listOf(Page.Editor, Page.Output, Page.Chat, Page.Settings).map { it.tab }, destinations.map { it.tab })
+        assertTrue(destinations.all { it.icon in glyphs })
+        assertEquals(Page.Editor.tab, Page.Files.tab)
+        assertEquals(Page.Editor.tab, Page.Git.tab)
+    }
+
+    @Test fun nestedFilesAndCollapsedSiblings() {
+        val tree = indexDirectory(setOf("a.kt", "src/app/Main.kt", "src/lib/Core.kt", "src/Z.kt"))
+        assertEquals(listOf("src", "a.kt"), tree.visible(emptySet()))
+        val parents = directoryParents("src/app/Main.kt")
+        assertEquals(listOf("src", "src/app"), parents)
+        assertEquals(listOf("src", "src/app", "src/app/Main.kt", "src/lib", "src/Z.kt", "a.kt"),
+            tree.visible(parents.toSet()))
+        assertTrue("src/Z.kt" in tree.lastChildren)
+    }
+
     @Test fun editAndUndoAtUtf16Column() {
         val source = "fun main() {\n    println(\"🍎 AIDE\")\n}"
         val hit = findInText("Main.kt", source, "aide", 1).single()

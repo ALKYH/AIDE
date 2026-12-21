@@ -39,32 +39,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal class DirectoryIndex(val sourceFiles:Set<String>,val folders:Set<String>,val paths:List<String>){
-    private val children=paths.groupBy {it.substringBeforeLast('/',"")}
-
-    val lastChildren=children.values.mapTo(hashSetOf()){it.last()}
-    fun childrenOf(path:String)=children[path].orEmpty()
-
-    fun visible(expanded:Set<String>):List<String> = buildList {
-        val pending=ArrayDeque(children[""].orEmpty().asReversed())
-        while(pending.isNotEmpty()){
-            val path=pending.removeLast()
-            add(path)
-            if(path in expanded)pending.addAll(children[path].orEmpty().asReversed())
-        }
-    }
-}
-
-private fun parents(path:String):List<String>{
-    val result=mutableListOf<String>()
-    var slash=path.indexOf('/')
-    while(slash>=0){
-        result.add(path.substring(0,slash))
-        slash=path.indexOf('/',slash+1)
-    }
-    return result
-}
-
 private fun readDirectory(ws:Workspace,previous:DirectoryIndex?):DirectoryIndex{
     val names=mutableSetOf<String>()
     val folders=mutableSetOf<String>()
@@ -73,16 +47,7 @@ private fun readDirectory(ws:Workspace,previous:DirectoryIndex?):DirectoryIndex{
         if(entry.isDirectory)folders.add(path) else if(entry.isFile)names.add(path)
     }
     if(previous!=null && names==previous.sourceFiles && folders==previous.folders)return previous
-    // Build the folder-first ordering key once per entry, outside composition.
-    val paths=(folders+names).map {path->
-        var prefix=""
-        val key=path.split('/').joinToString("/") {part->
-            prefix=if(prefix.isEmpty())part else "$prefix/$part"
-            (if(prefix in folders)"0" else "1")+part
-        }
-        key to path
-    }.sortedBy {it.first}.map {it.second}
-    return DirectoryIndex(names,folders,paths)
+    return indexDirectory(names, folders)
 }
 
 @Composable
@@ -131,7 +96,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
         val currentIndex by rememberUpdatedState(index)
         val currentTree by rememberUpdatedState(tree)
         val folders=index?.folders.orEmpty()
-        var visibleDirs by remember(ws,current){mutableStateOf(parents(current).toSet())}
+        var visibleDirs by remember(ws,current){mutableStateOf(directoryParents(current).toSet())}
         var query by rememberSaveable {mutableStateOf("")}
         var searching by rememberSaveable {mutableStateOf(false)}
         val searchFocus=remember {FocusRequester()}
@@ -305,7 +270,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                                         else {open(entry);close()}
                                     }.background(if(entry==current && files)MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                                         .heightIn(min=40.dp).padding(start=4.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
-                                        if(query.isBlank())TreeGuides(entry,index)
+                                        if(query.isBlank())TreeGuides(entry,index,MaterialTheme.colorScheme.onSurfaceVariant)
                                         Box(Modifier.width(16.dp),contentAlignment=Alignment.Center){
                                             if(folder && entry in visibleDirs && query.isBlank()){
                                                 val guide=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.42f)
@@ -323,7 +288,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                                                 change.index?.let {GitStatusMark(it,"暂存区")}
                                                 change.worktree?.let {GitStatusMark(it,"工作区")}
                                             }else if(tree?.tracked?.contains(entry)==true)GitStatusMark("已跟踪")
-                                            else if(tree?.ignored?.let {ignored->entry in ignored || parents(entry).any {it in ignored}}==true)GitStatusMark("已忽略")
+                                            else if(tree?.ignored?.let {ignored->entry in ignored || directoryParents(entry).any {it in ignored}}==true)GitStatusMark("已忽略")
                                         }
                                         if(entry==current && files)Glyph("check",16,tint=MaterialTheme.colorScheme.primary)
                                     }
@@ -336,24 +301,6 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
 
                 }
             }
-        }
-    }
-}
-
-
-@Composable private fun TreeGuides(path:String,index:DirectoryIndex?){
-    val chain=remember(path){(parents(path)+path).takeLast(8)}
-    val color=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.42f)
-    androidx.compose.foundation.Canvas(Modifier.width((chain.size*12).dp).height(40.dp)){
-        val step=12.dp.toPx()
-        val stroke=1.dp.toPx()
-        chain.forEachIndexed {i,part->
-            val x=(i+.5f)*step
-            val last=part in index?.lastChildren.orEmpty()
-            if(i==chain.lastIndex){
-                drawLine(color,Offset(x,0f),Offset(x,if(last)size.height/2 else size.height),stroke)
-                drawLine(color,Offset(x,size.height/2),Offset(size.width,size.height/2),stroke)
-            }else if(!last)drawLine(color,Offset(x,0f),Offset(x,size.height),stroke)
         }
     }
 }

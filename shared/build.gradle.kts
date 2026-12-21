@@ -26,6 +26,7 @@ kotlin {
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
             api("org.jetbrains.compose.foundation:foundation:1.12.0")
             implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
+            implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.4")
         }
         iosMain.dependencies {
             implementation("com.squareup.okio:okio:3.15.0")

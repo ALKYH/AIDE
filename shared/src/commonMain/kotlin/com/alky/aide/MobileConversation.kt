@@ -5,10 +5,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.*
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -22,9 +28,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 @Composable
-internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, scope: CoroutineScope) {
+internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, scope: CoroutineScope,
+    connect: () -> Unit, compact: Boolean = false) {
     var sheet by remember { mutableStateOf("") }
-    var remove by remember { mutableIntStateOf(-1) }
     val thread = chat.thread
     val colors = MiuixTheme.colorScheme
     val styles = MiuixTheme.textStyles
@@ -39,12 +45,6 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
     fun submit() {
         focus.clearFocus()
         if (chat.active) chat.supplement() else chat.send(scope, doc)
-    }
-    WorkbenchToolbar({
-        Text(chat.info?.name ?: "本地命令", maxLines = 1, overflow = TextOverflow.Ellipsis, style = styles.subtitle)
-    }) {
-        Action("历史", !chat.active) { sheet = "最近对话" }
-        Action("新对话", !chat.active) { chat.newThread() }
     }
     val state = rememberLazyListState()
     val turns = thread.turns
@@ -72,14 +72,25 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
     if (turns.isEmpty()) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text("今天想做什么？", style = styles.title2)
-            Spacer(Modifier.height(14.dp))
-            if (chat.info == null) {
-                Text("在 Git 页连接远程工作区后即可使用模型", color = colors.onBackgroundVariant, style = styles.footnote1)
-                Action("查看文件信息") { chat.draft("/file") }
-            } else {
-                Action("查看 Git 变更") { chat.draft("/git") }
-                for (task in tasks.take(2)) Action("运行 $task") { chat.draft("/run $task") }
+            if (!compact) {
+                Box(Modifier.size(58.dp).background(colors.tertiaryContainer, RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center) { StudioGlyph("skill", 30, tint = colors.onTertiaryContainer) }
+                Spacer(Modifier.height(18.dp))
+                Text("今天想做什么？", fontSize = 28.sp, lineHeight = 36.sp)
+                Spacer(Modifier.height(20.dp))
+            }
+            Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
+                if (!compact) {
+                    if (chat.info == null) Prompt("cloud", "连接远程工作区", Modifier.fillMaxWidth(), connect)
+                    else if (tasks.isNotEmpty()) Prompt("play", "运行 · ${tasks.first()}", Modifier.fillMaxWidth()) {
+                        chat.draft("/run ${tasks.first()}")
+                    } else Prompt("graph", "查看 Git 变更", Modifier.fillMaxWidth()) { chat.draft("/git") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(WorkbenchGap)) {
+                    Prompt("file", "文件信息", Modifier.weight(1f)) { chat.draft("/file") }
+                    if (chat.info != null && tasks.isNotEmpty()) Prompt("graph", "Git 变更", Modifier.weight(1f)) { chat.draft("/git") }
+                    else Prompt("search", "查找内容", Modifier.weight(1f)) { chat.draft("/find ") }
+                }
             }
         }
     } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -132,45 +143,50 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
     }
     if (chat.queued.isNotEmpty()) Text("待补充 · ${chat.queued}", maxLines = 1, style = styles.footnote1)
     if (chat.notice.isNotEmpty()) Text(chat.notice, Modifier.clickable { chat.notice = "" }, style = styles.body2)
-    thread.reference?.let { ref ->
-        Action("${ref.label.substringAfterLast('/')}  ×") { chat.attach(null) }
-    }
     val draft = thread.draft
     val suggestions = commands.filter { it.first.startsWith(draft, true) && it.first != draft }
-    if (draft.startsWith("/") && suggestions.isNotEmpty()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            suggestions.forEach { (command, title) -> Action(title) { chat.draft(command) } }
+    if (chat.active) top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
+    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+        thread.reference?.let { ref ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                StudioGlyph("file", 16)
+                Text(ref.label.substringAfterLast('/'), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                MobileIcon("close", "移除引用") { chat.attach(null) }
+            }
+        }
+        if (draft.startsWith("/") && suggestions.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                suggestions.forEach { (command, title) -> Action(title) { chat.draft(command) } }
+            }
+        }
+        BasicTextField(draft, chat::draft, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp)
+            .semantics { contentDescription = "消息" }, maxLines = if (compact) 2 else 5,
+            textStyle = styles.body1.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
+            decorationBox = { inner ->
+                Box {
+                    if (draft.isEmpty()) Text(if (chat.active) "补充本轮要求" else "发送消息",
+                        color = colors.onBackgroundVariant, style = styles.body1)
+                    inner()
+                }
+            })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!chat.active) MobileIcon("plus", "添加上下文与操作") { sheet = "上下文与操作" }
+            Row(Modifier.weight(1f).clickable(enabled = !chat.active) {
+                if (chat.info == null) connect() else sheet = "模型服务"
+            }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(chat.book.model.ifBlank { "本地命令" }, Modifier.weight(1f, fill = false).padding(start = 6.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary, style = styles.body2)
+                StudioGlyph("down", 14, tint = colors.primary)
+            }
+            if (chat.active) MobileIcon("stop", "停止", click = chat::stop)
+            if (!chat.active || draft.isNotBlank()) MobileIcon(if (chat.active) "steer" else "send",
+                if (chat.active) "补充" else "发送", draft.isNotBlank() && chat.queued.isEmpty(), true, ::submit)
         }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Action("＋", !chat.active) { sheet = "上下文与操作" }
-        TextField(draft, chat::draft, Modifier.weight(1f), label = if (chat.active) "补充要求" else "发送消息",
-            maxLines = 4, useLabelAsPlaceholder = true, insideMargin = DpSize(12.dp, 10.dp))
-        if (chat.active) Action("停止") { chat.stop() }
-        if (!chat.active || draft.isNotBlank()) Action(if (chat.active) "补充" else "发送",
-            draft.isNotBlank() && chat.queued.isEmpty(), true, ::submit)
-    }
-    if (chat.info != null) Text(chat.book.model.ifBlank { "未配置模型" } + "  ▾",
-        Modifier.clickable(enabled = !chat.active) { sheet = "模型服务" }.padding(6.dp),
-        color = colors.onBackgroundVariant, style = styles.footnote1)
-    WindowBottomSheet(show = sheet.isNotEmpty(), title = sheet, onDismissRequest = { sheet = ""; remove = -1 }) {
+    WindowBottomSheet(show = sheet.isNotEmpty(), title = sheet, onDismissRequest = { sheet = "" }) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 370.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (sheet) {
-                "最近对话" -> {
-                    item { Action("新对话") { chat.newThread(); sheet = "" } }
-                    itemsIndexed(chat.book.threads) { i, entry ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f).clickable { chat.select(i); sheet = ""; remove = -1 }.padding(10.dp)) {
-                                Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (i == 0) "当前对话" else "${entry.turns.size} 轮", style = styles.footnote1)
-                            }
-                            Action(if (remove == i) "确认删除" else "删除") {
-                                if (remove == i) { chat.removeThread(i); remove = -1 } else remove = i
-                            }
-                        }
-                    }
-                }
                 "模型服务" -> {
                     if (chat.info?.models.isNullOrEmpty()) item { Text("服务端未配置模型") }
                     items(chat.info?.models.orEmpty()) { model ->
@@ -259,7 +275,7 @@ private fun editDiff(edit: FileEdit): String {
 @Composable
 private fun ReplyText(source: String) {
     val theme = MiuixTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = theme.background.luminance() < .5f
     val rich = remember(source, dark) {
         buildAnnotatedString {
             var code = false
@@ -294,3 +310,35 @@ private fun ReplyText(source: String) {
 }
 
 private val inline = Regex("""`[^`]+`|\*\*[^*]+\*\*""")
+
+@Composable
+private fun Prompt(icon: String, title: String, modifier: Modifier, click: () -> Unit) {
+    Button(click, modifier, minHeight = 48.dp, colors = ButtonDefaults.buttonColors(),
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+        StudioGlyph(icon, 18)
+        Spacer(Modifier.width(WorkbenchGap))
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MiuixTheme.textStyles.body2)
+    }
+}
+
+@Composable
+internal fun ColumnScope.HistoryList(chat: MobileChat, close: () -> Unit) {
+    var remove by remember { mutableIntStateOf(-1) }
+    WorkbenchToolbar({ Text("最近对话", style = MiuixTheme.textStyles.subtitle) }) {
+        MobileIcon("plus", "新对话", !chat.active) { chat.newThread(); close() }
+    }
+    LazyColumn(Modifier.weight(1f)) {
+        itemsIndexed(chat.book.threads) { i, entry ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable(enabled = !chat.active) { chat.select(i); close() }.padding(10.dp)) {
+                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (i == 0) "当前对话" else "${entry.turns.size} 轮",
+                        style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onBackgroundVariant)
+                }
+                Action(if (remove == i) "确认删除" else "删除", !chat.active) {
+                    if (remove == i) { chat.removeThread(i); remove = -1 } else remove = i
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,8 @@
 package com.alky.aide
 
 import androidx.compose.ui.window.ComposeUIViewController
+import kotlinx.serialization.json.Json
+import platform.Foundation.NSUserDefaults
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -10,7 +12,16 @@ fun MainViewController(documents: String, initialPage: String): UIViewController
     val files = AppleProjectFiles(documents.toPath() / "AIDE")
     val support = requireNotNull(documents.toPath().parent) / "Library" / "Application Support" / "AIDE"
     val archive = AppleArchive(support)
-    return ComposeUIViewController { MobileWorkbench(files, archive, ::appleRemote, initialPage) }
+    val defaults = NSUserDefaults.standardUserDefaults
+    val key = "aide.display.v1"
+    val preferences = defaults.stringForKey(key)?.let {
+        runCatching { Json.decodeFromString<MobilePreferences>(it) }.getOrNull()
+    } ?: MobilePreferences()
+    return ComposeUIViewController {
+        MobileWorkbench(files, archive, ::appleRemote, initialPage, preferences) {
+            defaults.setObject(Json.encodeToString(MobilePreferences.serializer(), it), forKey = key)
+        }
+    }
 }
 
 internal class AppleProjectFiles(private val root: Path) : ProjectFiles {
