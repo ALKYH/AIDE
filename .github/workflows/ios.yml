@@ -36,7 +36,16 @@ jobs:
           xcodebuild -project iosApp/AIDE.xcodeproj -scheme AIDE -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/apple \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
-          ditto -c -k --keepParent build/apple/Build/Products/Debug-iphonesimulator/AIDE.app AIDE-simulator.zip
+          app=build/apple/Build/Products/Debug-iphonesimulator/AIDE.app
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as fh:
+              info = plistlib.load(fh)
+          for flag in ("CADisableMinimumFrameDurationOnPhone", "UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace"):
+              if info.get(flag) is not True:
+                  raise SystemExit(f"{flag} missing or invalid in built app")
+          PY
+          ditto -c -k --keepParent "$app" AIDE-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
           name: AIDE-iOS-Simulator
