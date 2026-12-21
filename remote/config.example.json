@@ -1,0 +1,9 @@
+{
+  "project": "demo-worktree",
+  "models": [],
+  "tasks": {
+    "status": ["git", "status", "--short", "--branch"],
+    "test": ["./gradlew", "--no-daemon", "test"]
+  },
+  "timeout": 300
+}

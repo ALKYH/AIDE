@@ -38,7 +38,7 @@ class TestBridge(unittest.TestCase):
             raise
 
     def wait(self, ticket):
-        for _ in range(150):
+        for _ in range(900):
             job = self.post("poll", id=ticket)
             if job["state"] != "running":
                 return job
@@ -58,6 +58,11 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(error.HTTPError):
             self.post("save", path=path, text="overwrite", previous=source)
         self.post("save", path=path, text=source, previous="edited")
+        self.post("save", path="new.txt", text="sample")
+        with self.assertRaises(error.HTTPError):
+            self.post("removeCreated", path="new.txt", previous="wrong")
+        self.post("removeCreated", path="new.txt", previous="sample")
+        self.assertNotIn("new.txt", self.post("files")["files"])
 
     def test_git(self):
         name = "src/示例.kt"
@@ -83,6 +88,12 @@ class TestBridge(unittest.TestCase):
             if task == "long":
                 self.post("cancel", id=ticket)
             self.assertEqual(self.wait(ticket)["state"], result)
+
+    def test_remote_build(self):
+        self.post("save", path="Hello.java", text='class Hello { public static void main(String[] a) { System.out.println("RUN_OK"); }}')
+        ticket = secrets.token_hex(16)
+        self.post("task", id=ticket, task="java")
+        self.assertIn("RUN_OK", self.wait(ticket)["text"])
 
     def test_streaming(self):
         ticket = secrets.token_hex(16)

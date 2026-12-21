@@ -73,6 +73,32 @@ class BridgeIntegrationTest {
         chat.undo(this, chat.thread.turns.lastIndex)
         decide(true)
         assertEquals(initial, remote.read(name))
+        chat.draft("create-test")
+        chat.send(this, null)
+        decide(true)
+        assertTrue("Created.kt" in remote.list())
+        chat.undo(this, chat.thread.turns.lastIndex)
+        decide(true)
+        assertFalse("Created.kt" in remote.list())
+        chat.draft("ask-test")
+        chat.send(this, null)
+        withTimeout(10000) {
+            while (chat.question == null && chat.active) delay(30)
+            requireNotNull(chat.question).response.complete("Main.kt")
+        }
+        awaitIdle()
+        assertTrue("Main.kt" in chat.thread.turns.last().answer)
+        assertEquals(PlanStatus.Active, planSteps(chat.thread.turns.last().steps).single().status)
+        chat.draft("before task")
+        chat.runTask(this, "test")
+        awaitIdle()
+        assertEquals("before task", chat.thread.draft)
+        assertTrue("TEST_OK" in chat.thread.turns.last().receipts.single().text)
+        // Execute the exact source edited via the iOS file adapter on the JDK host.
+        remote.save("Hello.java", """class Hello { public static void main(String[] a) {
+            System.out.println("built from iOS");
+        } }""", null)
+        assertTrue("built from iOS" in remote.execute("java") {})
         val running = launch { remote.execute("long") {} }
         delay(900)
         running.cancelAndJoin()

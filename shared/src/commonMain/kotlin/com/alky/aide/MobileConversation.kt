@@ -96,6 +96,16 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                     SelectionContainer { Text(turn.question, color = colors.onTertiaryContainer, style = styles.body1) }
                 }
                 turn.supplements.forEach { Text("补充 · $it", style = styles.body2, color = colors.primary) }
+                if (turn.steps.isNotEmpty()) {
+                    val steps = remember(turn.steps) { planSteps(turn.steps) }
+                    var expanded by remember { mutableStateOf(false) }
+                    Card(Modifier.fillMaxWidth().clickable { expanded = !expanded }, insideMargin = PaddingValues(12.dp)) {
+                        Text("任务清单 · ${steps.count { it.status == PlanStatus.Done }}/${steps.size}", color = colors.primary)
+                        for (step in steps) if (expanded || step.status == PlanStatus.Active) {
+                            Text("${step.status.label} · ${step.text}", style = styles.body2)
+                        }
+                    }
+                }
                 turn.receipts.forEachIndexed { i, receipt -> key(i, receipt.name) { ToolReceipt(receipt, false) } }
                 if (running) chat.live?.let { ToolReceipt(it, true) }
                 if (turn.answer.isNotBlank()) {
@@ -178,6 +188,22 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                         Action(title) { chat.draft(command); sheet = "" }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun QuestionSheet(prompt: Clarification?) {
+    if (prompt == null) return
+    var answer by remember(prompt) { mutableStateOf("") }
+    WindowBottomSheet(show = true, title = "回答问题", onDismissRequest = { prompt.response.complete("") }) {
+        Column(Modifier.navigationBarsPadding().imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(prompt.question, Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState()))
+            TextField(answer, { answer = it.take(4000) }, Modifier.fillMaxWidth(), label = "回答", maxLines = 4)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Action("跳过") { prompt.response.complete("") }
+                Action("发送", answer.isNotBlank(), true) { prompt.response.complete(answer) }
             }
         }
     }

@@ -107,6 +107,9 @@ class Job:
         require(data["model"] in config["models"], "模型不可用")
         tools = [tool("read_file", "读取项目文本文件", "path"),
                  tool("list_files", "列出项目文件"),
+                 tool("create_file", "新建项目文本文件，不能覆盖现有文件", "path", "text"),
+                 tool("ask_user", "暂停等待用户回答一个澄清问题", "question"),
+                 tool("update_plan", "每行一步，格式为 pending · task 或 in_progress · task 或 completed · task", "steps"),
                  tool("git_status", "查看 Git 状态"),
                  tool("git_diff", "查看文件工作区差异", "path"),
                  tool("replace_text", "精确替换文件中唯一的一段文字，必须先读取文件", "path", "before", "after")]
@@ -214,6 +217,11 @@ class Bridge:
                 return {"text": ws.read(data["path"])}
             if op == "save":
                 ws.save(data["path"], data["text"], data.get("previous"))
+                return {}
+            if op == "removeCreated":
+                path = data["path"]
+                require(ws.read(path) == data["previous"], "磁盘内容已变化")
+                ws.path(path).unlink()
                 return {}
             if op == "status":
                 return ws.status()

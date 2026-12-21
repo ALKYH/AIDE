@@ -6,11 +6,11 @@ import okio.Path
 import okio.Path.Companion.toPath
 import platform.UIKit.UIViewController
 
-fun MainViewController(documents: String): UIViewController {
+fun MainViewController(documents: String, initialPage: String): UIViewController {
     val files = AppleProjectFiles(documents.toPath() / "AIDE")
     val support = requireNotNull(documents.toPath().parent) / "Library" / "Application Support" / "AIDE"
     val archive = AppleArchive(support)
-    return ComposeUIViewController { MobileWorkbench(files, archive, ::appleRemote) }
+    return ComposeUIViewController { MobileWorkbench(files, archive, ::appleRemote, initialPage) }
 }
 
 internal class AppleProjectFiles(private val root: Path) : ProjectFiles {

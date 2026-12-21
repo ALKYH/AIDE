@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 internal data class Reference(val label: String, val code: String)
 
 @Serializable
-internal data class FileEdit(val path: String, val before: String, val after: String)
+internal data class FileEdit(val path: String, val before: String, val after: String, val created: Boolean = false)
 
 @Serializable
 internal data class Receipt(val name: String, val text: String, val failed: Boolean = false)
@@ -24,6 +24,7 @@ internal data class ChatTurn(
     val supplements: List<String> = emptyList(),
     val error: String = "",
     val undone: Boolean = false,
+    val steps: List<String> = emptyList(),
 ) {
     fun prompt() = question + (reference?.let { "\n\n引用 · ${it.label}\n${it.code}" } ?: "")
     fun history() = listOf(
@@ -49,6 +50,7 @@ internal data class ChatBook(
     val model: String = "",
 )
 
+internal data class Clarification(val question: String, val response: CompletableDeferred<String>)
 internal data class Review(val title: String, val detail: String, val decision: CompletableDeferred<Boolean>)
 
 internal class MobileChat(
@@ -65,6 +67,8 @@ internal class MobileChat(
     var active by mutableStateOf(false)
         private set
     var review by mutableStateOf<Review?>(null)
+        private set
+    var question by mutableStateOf<Clarification?>(null)
         private set
     var live by mutableStateOf<Receipt?>(null)
         private set
@@ -115,7 +119,7 @@ internal class MobileChat(
     }
 
     private suspend fun call(name: String, args: JsonObject, manual: Boolean = false): String {
-        val project = requireNotNull(remote)
+        val project = checkNotNull(remote) { "请先在 Git 页连接远程工作区" }
         val path = args.value("path")
         val task = args.value("task")
         val caption = when (name) {
@@ -125,13 +129,31 @@ internal class MobileChat(
             "git_status" -> "Git 变更"
             "git_diff" -> "工作区差异 · $path"
             "replace_text" -> "修改文件 · $path"
+            "create_file" -> "新建文件 · $path"
+            "ask_user" -> "提问 · " + args.value("question")
+            "update_plan" -> "任务清单"
             else -> "未知工具 · $name"
         }
         var receipt = Receipt(caption, "")
         try {
             if (name == "run_task") require(task in info?.tasks.orEmpty()) { "服务端未授权此任务" }
+            if (name == "ask_user") {
+                val prompt = Clarification(args.value("question"), CompletableDeferred())
+                question = prompt
+                val response = try { withTimeoutOrNull(300000) { prompt.response.await() } }
+                    finally { question = null }
+                receipt = receipt.copy(text = response?.takeIf(String::isNotBlank) ?: "用户已跳过")
+                return receipt.text
+            }
+            if (name == "update_plan") {
+                val steps = args.value("steps").lines().take(32).map { it.take(320) }
+                revise { it.copy(steps = steps) }
+                receipt = receipt.copy(text = "已更新")
+                return receipt.text
+            }
             if (!manual) {
                 val detail = when (name) {
+                    "create_file" -> args.value("text")
                     "replace_text" -> "替换前\n${args.value("before")}\n\n替换后\n${args.value("after")}"
                     "run_task" -> "在远程工程执行任务，输出将发送给当前模型。"
                     else -> "将结果提供给当前模型。"
@@ -148,6 +170,14 @@ internal class MobileChat(
                     changed = true
                     project.execute(task) { live = receipt.copy(text = it) }.ifEmpty { "任务完成" }
                 }
+                "create_file" -> {
+                    check(!dirty(path)) { "文件存在未保存编辑" }
+                    val text = args.getValue("text").jsonPrimitive.content
+                    project.save(path, text, null)
+                    changed = true
+                    revise { it.copy(edits = it.edits + FileEdit(path, "", text, created = true)) }
+                    "已新建 $path"
+                }
                 "replace_text" -> {
                     check(!dirty(path)) { "文件存在未保存编辑" }
                     val before = args.value("before")
@@ -162,7 +192,7 @@ internal class MobileChat(
                     project.save(path, next, source)
                     changed = true
                     revise { it.copy(edits = edits.filterNot { e -> e.path == path } +
-                        FileEdit(path, first?.before ?: source, next)) }
+                        FileEdit(path, first?.before ?: source, next, first?.created == true)) }
                     "已修改 $path"
                 }
                 else -> error("工具不可用")
@@ -178,7 +208,7 @@ internal class MobileChat(
             return "操作未完成 · ${receipt.text}"
         } finally {
             live = null
-            revise { it.copy(receipts = it.receipts + receipt) }
+            if (name != "update_plan") revise { it.copy(receipts = it.receipts + receipt) }
         }
     }
 
@@ -218,7 +248,7 @@ internal class MobileChat(
         active = true
         changed = false
         notice = ""
-        job = scope.launch {
+        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 operation()
             } finally {
@@ -231,6 +261,17 @@ internal class MobileChat(
                 } finally { active = false }
             }
         }
+    }
+
+    fun runTask(scope: CoroutineScope, task: String) {
+        if (active) return
+        val pending = thread.draft
+        val attachment = thread.reference
+        draft("/run $task")
+        attach(null)
+        send(scope, null)
+        draft(pending)
+        attach(attachment)
     }
 
     fun send(scope: CoroutineScope, document: Document?) {
@@ -264,13 +305,14 @@ internal class MobileChat(
         if (turn.undone) return@run
         try {
             if (turn.edits.isNotEmpty()) {
-                val project = requireNotNull(remote)
-                if (!approve("撤销本轮文件修改", turn.edits.joinToString("\n") { it.path })) return@run
+                val project = checkNotNull(remote) { "请先在 Git 页连接远程工作区" }
+                if (!approve("撤销本轮文件修改", turn.edits.joinToString("\n") { if (it.created) "删除新建文件 · " + it.path else "恢复 · " + it.path })) return@run
                 for (edit in turn.edits) {
                     check(!dirty(edit.path) && project.read(edit.path) == edit.after) { "文件已变化，拒绝覆盖 ${edit.path}" }
                 }
                 for (edit in turn.edits) {
-                    project.save(edit.path, edit.before, edit.after)
+                    if (edit.created) project.removeCreated(edit)
+                    else project.save(edit.path, edit.before, edit.after)
                     changed = true
                     val turns = thread.turns.toMutableList()
                     turns[index] = turns[index].copy(edits = turns[index].edits - edit)

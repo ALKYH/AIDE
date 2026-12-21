@@ -40,6 +40,11 @@ internal class RemoteProject(private val transport: BridgeTransport) : ProjectFi
         transport.post("save", params("path" to name, "text" to text, "previous" to previous))
     }
 
+    suspend fun removeCreated(edit: FileEdit) {
+        require(edit.created)
+        transport.post("removeCreated", params("path" to edit.path, "previous" to edit.after))
+    }
+
     suspend fun git(action: String? = null, value: String? = null): GitView {
         val result = if (action == null) transport.post("status", params())
             else transport.post("git", params("action" to action, "value" to value))

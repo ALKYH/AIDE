@@ -2,7 +2,7 @@
 
 # AIDE
 
-[iOS 移植预览 · 试用和编译](iosApp/README.md) · [macOS 构建与测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp)
+[iOS 移植预览 · 试用和编译](iosApp/README.md) · [远程 Git、模型与执行服务](remote/README.md) · [macOS 构建与测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp)
 
 **Android 手机上的多工具链 IDE，带可选的编程助手。**
 

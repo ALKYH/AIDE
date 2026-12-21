@@ -35,7 +35,7 @@ bundle=com.alky.aide
 data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 launch() {
   for attempt in {1..30}; do
-    if result="$(xcrun simctl launch --stderr="$PWD/aide-stderr.log" "$device" "$bundle")"; then
+    if result="$(SIMCTL_CHILD_AIDE_START_PAGE="${1:-Editor}" xcrun simctl launch --stderr="$PWD/aide-stderr.log" "$device" "$bundle")"; then
       echo "$result" | awk '{print $NF}'
       return 0
     fi
@@ -43,18 +43,18 @@ launch() {
   done
   return 1
 }
-capture_editor() {
+capture_page() {
   local frame="$1"
   for attempt in {1..30}; do
     sleep 3
     kill -0 "$pid"
-    if xcrun simctl io "$device" screenshot "$frame" && "$check" "$frame"; then
+    if xcrun simctl io "$device" screenshot "$frame" && "$check" "$frame" "${2:-Editor}"; then
       sleep 10
       kill -0 "$pid"
       return 0
     fi
   done
-  echo "Editor did not become visible" >&2
+  echo "Expected page did not become visible" >&2
   return 1
 }
 echo "Opening the sample workspace"
@@ -64,10 +64,16 @@ for attempt in {1..30}; do
   sleep 1
 done
 grep 'Hello, AIDE!' "$data/Documents/AIDE/Main.kt"
-capture_editor ios-start.png
+capture_page ios-start.png
 xcrun simctl terminate "$device" "$bundle"
 echo 'fun main() = println("Reopen")' > "$data/Documents/AIDE/Main.kt"
 echo "Reopening the edited file"
 pid="$(launch)"
-capture_editor ios-reopen.png
+capture_page ios-reopen.png
 grep 'Reopen' "$data/Documents/AIDE/Main.kt"
+for page in Git Chat; do
+  xcrun simctl terminate "$device" "$bundle"
+  echo "Opening $page"
+  pid="$(launch "$page")"
+  capture_page "ios-$page.png" "$page"
+done

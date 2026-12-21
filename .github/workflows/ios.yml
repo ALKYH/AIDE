@@ -23,22 +23,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: false
+      - name: Test iOS against a disposable Git remote, task host and model fixture
+        run: |
+          python3 remote/test_bridge.py -v
+          python3 remote/fixture.py --test
+      - name: Keep native test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-test-diagnostics
+          path: shared/build/test-results/iosSimulatorArm64Test/*.xml
+          retention-days: 3
       - name: Compile for device and link simulator framework
         run: |
           xcodebuild -version
           ./gradlew -PiosOnly :shared:compileKotlinIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64
-      - name: Test iOS against a disposable Git remote, task host and model fixture
-        run: |
-          python3 remote/test_bridge.py -v
-          python3 remote/fixture.py > "$RUNNER_TEMP/fixture.log" &
-          pid=$!
-          trap 'kill "$pid" || true' EXIT
-          for i in {1..30}; do
-            grep -q ready "$RUNNER_TEMP/fixture.log" && break
-            sleep 1
-          done
-          grep -q ready "$RUNNER_TEMP/fixture.log"
-          ./gradlew -PiosOnly -PbridgeTest :shared:iosSimulatorArm64Test
       - name: Build SwiftUI host
         run: |
           command -v xcodegen || brew install xcodegen

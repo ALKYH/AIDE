@@ -32,7 +32,7 @@ private enum class Page(val title: String) { Files("文件"), Editor("编辑器"
 
 @Composable
 internal fun MobileWorkbench(
-    files: ProjectFiles, archive: ConversationArchive, connect: (String, String) -> RemoteProject
+    files: ProjectFiles, archive: ConversationArchive, connect: (String, String) -> RemoteProject, initialPage: String
 ) {
     val dark = isSystemInDarkTheme()
     AideMiuixTheme(
@@ -57,7 +57,7 @@ internal fun MobileWorkbench(
                     persist = { if (loadError == null) archive.save(id, it) }, switchSession = { next ->
                         if (next != null) address = next.address
                         session = next
-                    }, connect = connect)
+                    }, connect = connect, initialPage = initialPage)
             } else if (loadError != null) {
                 Column(Modifier.safeDrawingPadding().padding(24.dp)) {
                     Text("历史记录读取失败 · $loadError")
@@ -73,7 +73,7 @@ internal fun MobileWorkbench(
 private fun ProjectScreen(
     files: ProjectFiles, dark: Boolean, session: Session?, address: String, initial: ChatBook,
     persist: suspend (ChatBook) -> Unit, switchSession: (Session?) -> Unit,
-    connect: (String, String) -> RemoteProject
+    connect: (String, String) -> RemoteProject, initialPage: String
 ) {
     var page by remember { mutableStateOf(if (session == null) Page.Editor else Page.Files) }
     var names by remember { mutableStateOf(emptyList<String>()) }
@@ -82,6 +82,7 @@ private fun ProjectScreen(
     val drafts = remember { mutableStateMapOf<String, Document>() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var tasksOpen by remember { mutableStateOf(false) }
     var endpoint by remember { mutableStateOf(address) }
     var token by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -159,6 +160,7 @@ private fun ProjectScreen(
                     }
                 }
                 open(names.firstOrNull { it == "Main.kt" } ?: names.first())
+                page = Page.entries.firstOrNull { it.name == initialPage } ?: Page.Editor
             }
         }
     }
@@ -177,6 +179,9 @@ private fun ProjectScreen(
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = styles.body1)
             }
         }, actions = {
+            if (session?.info?.tasks?.isNotEmpty() == true && page in listOf(Page.Editor, Page.Files)) {
+                Action("运行", available && !dirty) { tasksOpen = true }
+            }
             if (doc != null && page == Page.Editor) {
                 Action(if (doc.dirty) "保存" else "已保存", doc.dirty && available, primary = true) {
                     launchFileAction { doc.save(files) }
@@ -253,13 +258,28 @@ private fun ProjectScreen(
             }
             page == Page.Editor -> key(doc) {
                 EditorPanel(doc, dark) { from, until ->
-                    chat.attach(Reference(attachmentLabel(doc.name, doc.text, from, until, true),
-                        doc.text.substring(from, until).take(12000)))
+                    val selected = doc.text.substring(from, until).take(12000)
+                    if (session == null) chat.draft("/find " + selected.substringBefore('\n').take(256))
+                    else chat.attach(Reference(attachmentLabel(doc.name, doc.text, from, until, true), selected))
                     switch(Page.Chat)
                 }
             }
         }
+        if (tasksOpen) top.yukonga.miuix.kmp.window.WindowBottomSheet(
+            show = true, title = "运行远程任务", onDismissRequest = { tasksOpen = false }
+        ) {
+            LazyColumn(Modifier.heightIn(max = 320.dp).navigationBarsPadding()) {
+                items(session?.info?.tasks.orEmpty()) { task ->
+                    Action("运行 · $task", available && !dirty) {
+                        tasksOpen = false
+                        switch(Page.Chat)
+                        chat.runTask(scope, task)
+                    }
+                }
+            }
+        }
         ApprovalSheet(chat.review)
+        QuestionSheet(chat.question)
         TabRow(Page.entries.map { it.title }, page.ordinal, { switch(Page.entries[it]) },
             modifier = Modifier.padding(bottom = 8.dp))
     }

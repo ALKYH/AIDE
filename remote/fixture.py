@@ -32,6 +32,15 @@ class Model(BaseHTTPRequestHandler):
         elif last.startswith("tool-test"):
             send({"tool_calls": [{"index": 0, "id": "test-id", "function": {
                 "name": "run_task", "arguments": '{"task":"test"}'}}]})
+        elif last.startswith("create-test"):
+            send({"tool_calls": [{"index": 0, "id": "create-id", "function": {
+                "name": "create_file", "arguments": '{"path":"Created.kt","text":"class Created"}'}}]})
+        elif last.startswith("ask-test"):
+            send({"tool_calls": [
+                {"index": 0, "id": "plan-id", "function": {
+                    "name": "update_plan", "arguments": json.dumps({"steps": "in_progress · choose"})}},
+                {"index": 1, "id": "ask-id", "function": {
+                    "name": "ask_user", "arguments": '{"question":"Which file?"}'}}]})
         elif last.startswith("edit-test"):
             send({"tool_calls": [{"index": 0, "id": "edit-id", "function": {
                 "name": "replace_text", "arguments": '{"path":"Main.kt","before":"hello","after":"changed"}'}}]})
@@ -57,7 +66,8 @@ def create(root):
     threading.Thread(target=model.serve_forever, daemon=True).start()
     return Bridge(root, dict(project="fixture", models=["fixture-model"],
         endpoint=f"http://127.0.0.1:{model.server_port}/v1/chat/completions",
-        tasks={"test": [sys.executable, "-c", "print('TEST_OK')"],
+        tasks={"java": ["java", "Hello.java"],
+               "test": [sys.executable, "-c", "print('TEST_OK')"],
                "fail": [sys.executable, "-c", "print('FAIL');raise SystemExit(3)"],
                "long": [sys.executable, "-c", "import time;print('started',flush=True);time.sleep(30)"]}))
 
@@ -67,5 +77,14 @@ if __name__ == "__main__":
         root = Path(directory) / "workspace"
         root.mkdir()
         server = make_server(create(root), TOKEN, 18765)
-        print("ready", flush=True)
-        server.serve_forever()
+        print("Disposable project and model endpoint ready", flush=True)
+        if "--test" in sys.argv:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                subprocess.run(["./gradlew", "-PiosOnly", "-PbridgeTest",
+                                ":shared:iosSimulatorArm64Test"], check=True)
+            finally:
+                server.shutdown()
+                server.server_close()
+        else:
+            server.serve_forever()

@@ -20,6 +20,13 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>连接你指定的开发主机，访问工作区、Git 和构建任务。</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>UIFileSharingEnabled</key>
     <true/>
     <key>LSSupportsOpeningDocumentsInPlace</key>
