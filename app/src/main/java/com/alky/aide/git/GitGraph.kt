@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
 private data class GitPrompt(val action:String,val target:String="",val label:String=target)
-private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","分支" to "graph","远程" to "cloud","储藏" to "save")
 
 @Composable fun GitGraph(ws:Workspace,author:String,email:String,preview:Boolean,consumePreview:()->Unit,openDiff:(WorkspaceDiffRequest)->Unit,changed:()->Unit) {
     val git=remember(ws){ProjectGit(ws)}

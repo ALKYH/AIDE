@@ -35,29 +35,6 @@ data class WorkspaceDiffRequest(val path:String,val layer:String,val commit:Stri
 internal fun GitChange.diffRequest(layer:String)=WorkspaceDiffRequest(path,layer,both=index!=null && worktree!=null,
     indexFrom=indexFrom,worktreeFrom=worktreeFrom)
 
-internal data class DiffLine(val text:String,val sign:Char=' ',val old:Int?=null,val new:Int?=null)
-private val hunkHeader=Regex("""^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@.*""")
-
-internal fun diffLines(patch:String):List<DiffLine> = buildList {
-    var old=0
-    var new=0
-    var hunk=false
-    for(line in patch.removeSuffix("\n").lineSequence()){
-        if(line.startsWith("@@ ")){
-            val match=hunkHeader.matchEntire(line)
-            hunk=match!=null
-            if(match!=null){old=match.groupValues[1].toInt();new=match.groupValues[2].toInt()}
-            add(DiffLine(line,'@'))
-        }else if(hunk && line.isNotEmpty() && line.first() in " +-"){
-            val sign=line.first()
-            add(DiffLine(line.drop(1),sign,if(sign!='+')old++ else null,if(sign!='-')new++ else null))
-        }else{
-            if(line.startsWith("diff --git "))hunk=false
-            add(DiffLine(line))
-        }
-    }
-}
-
 @Composable internal fun WorkspaceDiffEditor(ws:Workspace,request:WorkspaceDiffRequest,revision:Int,font:Int,close:()->Unit,edit:(Int)->Unit){
     var layer by rememberSaveable(request){mutableStateOf(request.layer)}
     var lines by remember(request,layer,revision){mutableStateOf<List<DiffLine>?>(null)}
@@ -138,11 +115,12 @@ internal fun diffLines(patch:String):List<DiffLine> = buildList {
                             val line=rows[index]
                             val ink=when(line.sign){'+'->green;'-'->red;'@'->scheme.primary;else->scheme.onSurfaceVariant}
                             val bg=if(line.sign in "+-@")lerp(scheme.surface,ink,if(dark).15f else .09f) else scheme.surface
-                            val code=line.new!=null || line.old!=null
+                            val targetLine=line.new
+                            val code=targetLine!=null || line.old!=null
                             Row(lineWidth.background(bg),verticalAlignment=Alignment.Top){
                                 if(code){
-                                    Row(Modifier.width(82.dp).then(if(fileAvailable && line.new!=null)
-                                        Modifier.clickable(onClickLabel="编辑第 ${line.new} 行"){edit(line.new)} else Modifier)
+                                    Row(Modifier.width(82.dp).then(if(fileAvailable && targetLine!=null)
+                                        Modifier.clickable(onClickLabel="编辑第 ${line.new} 行"){edit(targetLine)} else Modifier)
                                         .padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
                                         Text(line.old?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
                                         Text(line.new?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)

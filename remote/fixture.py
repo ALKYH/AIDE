@@ -1,0 +1,71 @@
+"""Disposable integration fixture for macOS CI. Only the model provider is simulated."""
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from bridge import Bridge, make_server
+
+TOKEN = "test-only-on-ephemeral-worktree"
+
+
+class Model(BaseHTTPRequestHandler):
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        messages = request["messages"]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def send(delta):
+            payload = {"choices": [{"delta": delta}]}
+            self.wfile.write(b"data: " + json.dumps(payload).encode() + b"\n\n")
+            self.wfile.flush()
+
+        last = messages[-1]["content"]
+        if messages[-1]["role"] == "tool":
+            send({"content": "tool result: " + last})
+        elif last.startswith("tool-test"):
+            send({"tool_calls": [{"index": 0, "id": "test-id", "function": {
+                "name": "run_task", "arguments": '{"task":"test"}'}}]})
+        elif last.startswith("edit-test"):
+            send({"tool_calls": [{"index": 0, "id": "edit-id", "function": {
+                "name": "replace_text", "arguments": '{"path":"Main.kt","before":"hello","after":"changed"}'}}]})
+        else:
+            send({"content": "first "})
+            time.sleep(.65)
+            send({"content": "answer " + str(len(messages))})
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def create(root):
+    def git(*argv):
+        subprocess.run(["git", *argv], cwd=root, capture_output=True, check=True)
+    git("init", "-b", "main")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "aide@example.invalid")
+    (root / "Main.kt").write_text('fun main() = println("hello")\n', encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "initial")
+    git("init", "--bare", str(root.parent / "origin.git"))
+    git("remote", "add", "origin", str(root.parent / "origin.git"))
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    return Bridge(root, dict(project="fixture", models=["fixture-model"],
+        endpoint=f"http://127.0.0.1:{model.server_port}/v1/chat/completions",
+        tasks={"test": [sys.executable, "-c", "print('TEST_OK')"],
+               "fail": [sys.executable, "-c", "print('FAIL');raise SystemExit(3)"],
+               "long": [sys.executable, "-c", "import time;print('started',flush=True);time.sleep(30)"]}))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "workspace"
+        root.mkdir()
+        server = make_server(create(root), TOKEN, 18765)
+        print("ready", flush=True)
+        server.serve_forever()

@@ -7,13 +7,6 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import java.io.File
 import kotlin.concurrent.read
 
-data class GitNode(val id:String,val title:String,val author:String,val parents:List<String>,val refs:List<String>,val before:List<String>,val after:List<String>,val hasChild:Boolean,val time:Long)
-data class GitChange(val path:String,val index:String?,val worktree:String?,val indexFrom:String?=null,val worktreeFrom:String?=null)
-data class GitWorkingTree(val branch:String,val changes:List<GitChange>,val tracked:Set<String>,val ignored:Set<String>)
-data class GitRemote(val name:String,val url:String)
-data class GitStash(val id:String,val title:String)
-data class GitView(val branch:String,val branches:List<String>,val changes:List<GitChange>,val commits:List<GitNode>,val remotes:List<GitRemote>,val stashes:List<GitStash>,val trackingBranches:List<String>,val trackingRemote:String?,val trackingBranch:String?)
-
 class ProjectGit(private val ws:Workspace) {
     private val directory=if(ws.isRepository) File(ws.root,".git") else File(ws.projectDir,"history.git")
     fun <T> useRepo(block:(Git)->T):T = ws.checkoutLock.read {
@@ -47,19 +40,14 @@ class ProjectGit(private val ws:Workspace) {
         val refs=heads+tracking
         val labels=refs.groupBy({it.objectId.name},{Repository.shortenRefName(it.name)})
         val changes=readGitChanges(git)
-        val pending=mutableListOf<String>()
+        val graph=CommitGraph()
         val commits=RevWalk(repo).use { walk ->
             walk.sort(RevSort.TOPO);walk.sort(RevSort.COMMIT_TIME_DESC,true)
             (refs.map {it.objectId}+listOfNotNull(repo.resolve(Constants.HEAD))).distinct().forEach { walk.markStart(walk.parseCommit(it)) }
             walk.asSequence().take(limit).map { commit ->
                 val id=commit.name
-                val hasChild=id in pending
-                if(!hasChild) pending.add(id)
-                val before=pending.toList()
-                val lane=pending.indexOf(id);pending.removeAt(lane)
-                val parents=commit.parents.map { it.name }
-                pending.addAll(lane,parents.filterNot {it in pending})
-                GitNode(id,commit.shortMessage,commit.authorIdent.name,parents,labels[id].orEmpty(),before,pending.toList(),hasChild,commit.commitTime.toLong()*1000)
+                graph.node(id, commit.shortMessage, commit.authorIdent.name, commit.parents.map { it.name },
+                    labels[id].orEmpty(), commit.commitTime.toLong() * 1000)
             }.toList()
         }
         val upstream=BranchConfig(repo.config,repo.branch)

@@ -54,3 +54,9 @@ fun planSteps(lines:List<String>):List<PlanStep> = lines.take(32).mapNotNull {ra
     val label=line.substringAfter(" · ").trim()
     if(label.isEmpty())null else PlanStep(label,status)
 }
+
+fun attachmentLabel(path: String, source: String, from: Int, until: Int, selection: Boolean): String {
+    require(from in 0..until && until <= source.length)
+    fun line(at: Int) = source.take(at).count { it == '\n' } + 1
+    return if (selection) "$path · ${line(from)}–${line((until-1).coerceAtLeast(from))}" else path
+}

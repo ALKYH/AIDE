@@ -20,7 +20,7 @@ internal class AppleProjectFiles(private val root: Path) : ProjectFiles {
         check(info.isDirectory && info.symlinkTarget == null) { "工作区目录无效" }
     }
 
-    override fun list(): List<String> {
+    override suspend fun list(): List<String> {
         checkRoot()
         return fs.list(root).filter { path ->
             validFilename(path.name) && fs.metadataOrNull(path)?.let {
@@ -29,7 +29,7 @@ internal class AppleProjectFiles(private val root: Path) : ProjectFiles {
         }.map { it.name }.sorted()
     }
 
-    override fun read(name: String): String {
+    override suspend fun read(name: String): String {
         require(validFilename(name))
         checkRoot()
         val path = root / name
@@ -42,7 +42,7 @@ internal class AppleProjectFiles(private val root: Path) : ProjectFiles {
         }.also { require('\u0000' !in it) { "无法编辑二进制文件" } }
     }
 
-    override fun save(name: String, text: String, previous: String?) {
+    override suspend fun save(name: String, text: String, previous: String?) {
         require(validFilename(name))
         checkRoot()
         val path = root / name

@@ -27,8 +27,17 @@ jobs:
         run: |
           xcodebuild -version
           ./gradlew -PiosOnly :shared:compileKotlinIosArm64 :shared:linkDebugFrameworkIosSimulatorArm64
-      - name: Run shared tests on iOS
-        run: ./gradlew -PiosOnly :shared:iosSimulatorArm64Test
+      - name: Test iOS against a disposable Git remote, task host and model fixture
+        run: |
+          python3 remote/fixture.py > "$RUNNER_TEMP/fixture.log" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..30}; do
+            grep -q ready "$RUNNER_TEMP/fixture.log" && break
+            sleep 1
+          done
+          grep -q ready "$RUNNER_TEMP/fixture.log"
+          ./gradlew -PiosOnly -PbridgeTest :shared:iosSimulatorArm64Test
       - name: Build SwiftUI host
         run: |
           command -v xcodegen || brew install xcodegen

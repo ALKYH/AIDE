@@ -32,3 +32,7 @@ Thumbs.db
 /iosApp/AIDE.xcodeproj/
 /ios-*.png
 /AIDE-simulator.zip
+
+__pycache__/
+/remote/config.json
+/aide-stderr.log

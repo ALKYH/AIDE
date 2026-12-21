@@ -8,11 +8,11 @@ internal fun validFilename(name: String): Boolean =
     name.length in 1..96 && name.first() != '.' && name.trim() == name &&
         name.none { it.isISOControl() || it in "/\\:" } && name.encodeToByteArray().size <= 240
 
-/** Paths are single UTF-8 filenames relative to the app's project directory. */
+/** Paths are relative to the selected project. Each adapter validates its own namespace. */
 internal interface ProjectFiles {
-    fun list(): List<String>
-    fun read(name: String): String
-    fun save(name: String, text: String, previous: String?)
+    suspend fun list(): List<String>
+    suspend fun read(name: String): String
+    suspend fun save(name: String, text: String, previous: String?)
 }
 
 internal class Document(val name: String, initial: String) {

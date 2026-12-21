@@ -1,0 +1,50 @@
+package com.alky.aide
+
+import kotlinx.coroutines.*
+import kotlin.test.*
+
+class BridgeIntegrationTest {
+    private val address = "http://127.0.0.1:18765"
+    private val remote = appleRemote(address, "test-only-on-ephemeral-worktree")
+
+    @Test fun remoteDevelopmentLoop() = runBlocking {
+        assertFails { appleRemote(address, "bad-test-only-on-ephemeral-worktree").info() }
+        assertEquals("fixture", remote.info().project)
+        assertEquals(listOf("Main.kt"), remote.list())
+        val name = "Main.kt"
+        val initial = remote.read(name)
+        val edited = initial.replace("hello", "edited")
+        remote.save(name, edited, initial)
+        assertFails { remote.save(name, "stale", initial) }
+        assertEquals("修改", remote.git().changes.single().worktree)
+        assertTrue(diffLines(remote.diff(name)).any { it.sign == '+' && "edited" in it.text })
+        assertEquals("修改", remote.git("stage", name).changes.single().index)
+        assertTrue("edited" in remote.diff(name, staged = true))
+        assertNull(remote.git("unstage", name).changes.single().index)
+        remote.git("stage", name)
+        val node = remote.git("commit", "mobile edit").commits.first()
+        assertEquals("mobile edit", node.title)
+        assertTrue("edited" in remote.diff(commit = node.id))
+        remote.git("push", "origin")
+        remote.git("fetch", "origin")
+        remote.git("pull", "origin")
+        assertEquals("feature", remote.git("branch", "feature").branch)
+        remote.save("src/Other.kt", "class Other", null)
+        val stash = remote.git("stash", "temporary").stashes.single()
+        assertEquals("main", remote.git("switch", "main").branch)
+        remote.git("apply", stash.id)
+        assertEquals("class Other", remote.read("src/Other.kt"))
+        assertTrue("TEST_OK" in remote.execute("test") {})
+        assertFails { remote.execute("fail") {} }
+        assertFails { remote.execute("not-allowed") {} }
+        val output = mutableListOf<String>()
+        val response = remote.chat("fixture-model", listOf(params("role" to "user", "content" to "hi"))) { output.add(it) }
+        assertTrue("first " in output)
+        assertEquals("first answer 2", response.value("text"))
+        val running = launch { remote.execute("long") {} }
+        delay(900)
+        running.cancelAndJoin()
+        delay(450)
+        assertTrue("TEST_OK" in remote.execute("test") {})
+    }
+}
