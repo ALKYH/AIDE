@@ -3,7 +3,8 @@ package com.alky.aide
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,9 +48,9 @@ internal class ConversationRows {
     val rows=remember(cache,transcript,recent){cache.read(transcript,recent)}
     val thread=actions?.data?.thread
     var toolDetails by rememberSaveable(thread){mutableStateOf<String?>(null)}
-    if(actions!=null)toolDetails?.let {id->
-        key(id){ToolOutputDialog(id,actions.data,actions.pendingCall==id){toolDetails=null}}
-    }
+    var viewportPx by remember {mutableIntStateOf(0)}
+    val viewport=with(LocalDensity.current){viewportPx.toDp()}
+    fun toggleTool(id:String){toolDetails=if(toolDetails==id)null else id}
     val marker=LocalReplyReveal.current
     val stream=marker?.takeIf {it.live && it.thread==thread && it.offset>=transcript.length}
     val draft=stream?.partial?.collectAsState()
@@ -77,7 +78,7 @@ internal class ConversationRows {
             val layout=list.layoutInfo
             val last=layout.visibleItemsInfo.lastOrNull()
             val index=layout.totalItemsCount-1
-            if(!follow || list.isScrollInProgress || last==null || index<0) null
+            if(toolDetails!=null || !follow || list.isScrollInProgress || last==null || index<0) null
             else index to if(last.index<index)null else
                 (last.offset+last.size-layout.viewportEndOffset).coerceAtLeast(0)
         }.collect {target->
@@ -115,16 +116,17 @@ internal class ConversationRows {
                             when(record.optString("name")){
                                 askUserTool -> if(state!="running")QuestionReceipt(record.optString("prompt"),record.optString("detail"))
                                 planTool,codexPlanTool -> if(showTools && state!="ok" && state!="running")
-                                    ToolActivityCard(id,actions.data,record,false){toolDetails=id}
+                                    ToolActivityCard(id,actions.data,record,false,toolDetails==id,viewport){toggleTool(id)}
                                 else -> if(showTools || actions.pendingCall==id)
-                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id){toolDetails=id}
+                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
                             }
                         }
                     } else if(showTools) {
-                        var expanded by rememberSaveable(body){mutableStateOf(false)}
-                        Column(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);expanded=!expanded}.padding(vertical=6.dp)){
+                        val legacyId="legacy-$offset"
+                        val expanded=toolDetails==legacyId
+                        Column(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);toggleTool(legacyId)}.padding(vertical=6.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){Glyph("term",15);Text("  "+body.substringBefore(" · "),style=MaterialTheme.typography.labelMedium);Glyph(if(expanded)"down" else "right",14)}
-                            if(expanded)SelectionContainer {Text(body.substringAfter(" · "),style=MaterialTheme.typography.bodySmall)}
+                            if(expanded)FollowingLog(body.substringAfter(" · "),Modifier.height((viewport*2/3-32.dp).coerceAtLeast(32.dp)),followInitially=false)
                         }
                     }
                     else -> Column(Modifier.fillMaxWidth().padding(vertical=10.dp)){
@@ -166,13 +168,13 @@ internal class ConversationRows {
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), state=list) {
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}, state=list) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
                 message(visibleRows[i])
             }
         }
     if(!follow)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
-        WorkbenchButton({follow=true},emphasis=WorkbenchEmphasis.Secondary){
+        WorkbenchButton({toolDetails=null;follow=true},emphasis=WorkbenchEmphasis.Secondary){
             Glyph("down",15);Text("回到最新")
         }
     }

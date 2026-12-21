@@ -19,6 +19,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
+private class SkyChanged:IllegalStateException("画面持续变化，请在稳定后重试")
 private class SkySwitch:IllegalStateException("前台窗口已切换")
 
 private class DevicePort(
@@ -45,7 +46,7 @@ private class DevicePort(
         Settings.canDrawOverlays(context) && runCatching {DeviceAccess.brokerReady()}.getOrDefault(false)
     fun reset(){app=null;window="";expected=null}
     suspend fun startFromOverlay(task:String){
-        if(!follow || config.readOnly || task.isBlank())return
+        if(!follow || config.readOnly || config.endpoint.isBlank() || task.isBlank() || (config.quickTap && SkyQuickTap.parse(task)!=null))return
         val destination=context.skyTargets().firstRequestedApp(task) ?: return
         openApp(destination)
     }
@@ -77,8 +78,18 @@ private class DevicePort(
     // another Activity. Rebind before observing its result, never reuse the previous input ticket.
     suspend fun <T> guarded(block:suspend ()->T):T=coroutineScope {
         guard()
-        val watcher=launch {while(isActive){delay(900);guard()}}
-        try {block().also {guard()}} finally {watcher.cancelAndJoin()}
+        val watcher=launch {
+            var nextGuard=SystemClock.elapsedRealtime()+900
+            while(isActive){
+                delay(90)
+                if(capture.changed)throw SkyChanged()
+                if(SystemClock.elapsedRealtime()>=nextGuard){
+                    guard()
+                    nextGuard=SystemClock.elapsedRealtime()+900
+                }
+            }
+        }
+        try {block().also {guard();if(capture.changed)throw SkyChanged()}} finally {watcher.cancelAndJoin()}
     }
 
     private suspend fun bind(){
@@ -133,6 +144,7 @@ private class DevicePort(
             openApp(destination)
             return
         }
+        if(capture.changed)throw SkyChanged()
         val points=action.coordinates
         val op=when(action.op){
             SkyTool.Tap->1
@@ -145,8 +157,14 @@ private class DevicePort(
         currentCoroutineContext().ensureActive()
         checkPolicy(action.op)
         val start=SystemClock.elapsedRealtime()
-        api.skyAct(action.frame,op,points["x"] ?: 0,points["y"] ?: 0,
-            points["endX"] ?: 0,points["endY"] ?: 0,action.text)
+        try {
+            api.skyAct(action.frame,op,points["x"] ?: 0,points["y"] ?: 0,
+                points["endX"] ?: 0,points["endY"] ?: 0,action.text)
+        }catch(e:IllegalStateException){
+            // Only the pre-dispatch digest mismatch guarantees that no input was sent.
+            if(e.message==skyStaleFrame)throw SkyChanged()
+            throw e
+        }
         timing("act-and-settle",start)
         // The bridge waits for a target UI event or its bounded settling interval.
         currentCoroutineContext().ensureActive()
@@ -168,10 +186,32 @@ private suspend fun deviceConversation(port:DevicePort,task:String):String {
         " Only type ordinary ASCII. Never interact with account, payment, security or system settings."+
         " Do not send messages, post, delete data, submit forms or change permissions."+
         " Prefer a direct tool call without narration. Only observe again if the supplied frame is stale or incomplete. Give a short final result in Chinese."))
+    val quick=if(config.quickTap && !watch && port.completed.isEmpty())SkyQuickTap.parse(task) else null
+    check(quick!=null || config.endpoint.isNotBlank()){"请配置模型服务，当前仅支持快捷点击"}
+    fun connect()=config.clientFactory?.invoke() ?:
+        skyClient(port.context,config.engine,config.endpoint,config.model,config.key,config.lowEffort,config.realtime)
+    // Overlap the TLS upgrade with the first observation. No screen data goes out until guard().
+    val early=if(config.realtime && quick==null)connect() else null
     try {
         val first=turn.execute("local-start",SkyTool.Observe.wire,JSONObject()){error("观察不应执行输入")}
+        if(quick!=null){
+            var current=first
+            val original=port.target
+            repeat(quick.count){index->
+                check(port.target==original){"已切换应用，停止连续点击"}
+                val args=checkNotNull(quick.resolve(current.frame)){"未找到唯一且可操作的同名按钮，已停止"}
+                current=turn.execute("quick-$index",SkyTool.Tap.wire,args){prompt->
+                    port.overlay.present(prompt)
+                    true
+                }
+                port.completed.add("tap in $original")
+                if(index+1<quick.count)check(current.changed==true){"画面未变化，已停止连续点击"}
+            }
+            return "已向「${quick.label}」发送 ${quick.count} 次点击 · "+current.summary.substringAfter(" · ")
+        }
         history.put(skyInitialRequest(task,first.frame))
-        skyClient(port.context,config.engine,config.endpoint,config.model,config.key,config.lowEffort).use {client->
+        val client=early ?: connect()
+        try {
             repeat(20){step->
                 check(++port.requests<=20){"本轮已达到 20 次请求上限"}
                 turn.checkLive()
@@ -203,8 +243,28 @@ private suspend fun deviceConversation(port:DevicePort,task:String):String {
                 history.put(receipt.toolResult(call.id))
             }
         }
-    } finally {turn.stop();runCatching {port.api.skyInterrupt()}}
+        finally {if(early==null)client.close()}
+    } finally {
+        port.capture.pause()
+        early?.close()
+        turn.stop()
+        runCatching {port.api.skyInterrupt()}
+    }
     error("操作结束")
+}
+
+// Local speech onset or the first hypothesis stops the old task. Only an explicit
+// send from the overlay can turn the final transcript into a new command.
+private suspend fun listenForInterruption(port:DevicePort,panel:SkyOverlay):String {
+    var heard=false
+    fun pause(){
+        if(!heard){
+            heard=true
+            panel.interruptSpeech()
+        }
+    }
+    fun detect(text:String){if(text.isNotBlank())pause()}
+    return port.config.speechSource(port.context,{panel.listening(true)},::pause,::detect).also(::detect)
 }
 
 // One input queue for speech and keyboard. Release the previous model connection and
@@ -224,14 +284,30 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                 panel.task(task)
                 port.completed.clear()
                 port.requests=0
+                val speech=if(port.config.voice && port.config.bargeIn)async(Dispatchers.Main.immediate){
+                    try {
+                        listenForInterruption(port,panel)
+                    }catch(e:CancellationException){throw e}
+                    catch(_:Exception){panel.reply("本机语音不可用，请点按打断");""}
+                    catch(_:LinkageError){panel.reply("本机识别加载失败，请点按打断");""}
+                    finally {panel.listening(false)}
+                }else null
                 val round=async {
                     try {
                         if(fromOverlay)port.startFromOverlay(task)
                         var switches=0
+                        var refreshes=0
                         var answer:String
                         while(true){
                             try {answer=deviceConversation(port,task);break}
+                            catch(e:SkyChanged){
+                                if(!port.config.realtime || ++refreshes>3 || (port.config.quickTap && SkyQuickTap.parse(task)!=null))throw e
+                                port.guard()
+                                panel.state("画面有变化，重新观察")
+                                delay(160L*refreshes)
+                            }
                             catch(e:SkySwitch){
+                                if(port.config.quickTap && SkyQuickTap.parse(task)!=null)throw e
                                 if(!port.follow || ++switches>3)throw e
                                 port.checkDevice()
                                 port.api.skyInterrupt()
@@ -257,15 +333,22 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                 select<SkyEntry?> {
                     panel.requests.onReceive {it}
                     round.onAwait {answer->
+                        speech?.cancelAndJoin()
                         port.config.handoff?.result?.complete(answer)
                         panel.idle(answer)
                         null
                     }
                 }?.also {
                     port.config.handoff?.result?.complete("已切换到悬浮窗新任务")
+                    if(it!=SkyEntry.Speech)speech?.cancel()
                     round.cancel()
                     port.api.skyInterrupt()
                     round.join()
+                    if(it==SkyEntry.Speech){
+                        val spoken=withTimeoutOrNull(8000){speech?.await()}.orEmpty()
+                        withContext(Dispatchers.Main.immediate){panel.spoken(spoken)}
+                    }
+                    speech?.cancelAndJoin()
                 } ?: panel.requests.receive()
             }
             port.reset()

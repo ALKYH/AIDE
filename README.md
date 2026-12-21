@@ -117,6 +117,8 @@ iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-k
 
 **Skydive 手机操作（实验功能）。** 对话执行模式点「＋ → 工具 → 手机操作」，也可输入 `/device` 和任务。执行模式下，模型可以调用 `operate_phone` 发起明确的手机任务，在启动面板确认后执行。支持 AIDE Native 的 Chat Completions 和 Codex Rust 的 Responses 接口。可以先点「测试 API」，或打开「只观察」。授权 Shizuku、悬浮窗和本次屏幕共享后，默认跟随前台应用自动执行，切换应用和普通动作均不再逐步询问。也能指定一个窗口。任务可以留空。点悬浮图标可查看当前输出，下方提供输入、返回 AIDE、语音三个入口。点标题收起，长按图标或标题停止。返回 AIDE 会结束共享。语音可选，听写结束即发出任务。仅限无敏感信息的测试环境。[准备与验证](docs/skydive-device.md)
 
+Android 的手机操作支持本地快捷点击、可选的 Realtime 视觉连接，以及本机 Vosk 语音打断。例如在测试应用中发送 `/device 点击 Count 3 次`。点击对话工具卡即可在原位展开至聊天视口的 2/3，在卡内滚动查看参数与输出，再点标题收起。
+
 **Skydive 调试插件。** 在「设置 → 助手权限」连接项目沙箱或主动接入的 Android Debug 应用。可先在本机预览，再用 Codex 执行模式输入 /skydive 和任务。每个输入动作都需确认，应用只获取所选窗口的画面。[接入与验证](docs/skydive-android.md)
 
 **选择助手。** 本地助手可运行内置工作流。在「设置 → 模型服务」配置远程服务后，可选择内置的 **AIDE Native**（Chat Completions），或 **Codex Rust**（Responses）。模型密钥、推理能力与服务地址在应用内配置。[对话入口验收记录](docs/codex-chat-acceptance.md)

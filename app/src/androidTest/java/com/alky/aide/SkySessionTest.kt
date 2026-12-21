@@ -1,0 +1,170 @@
+package com.alky.aide
+
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.*
+import okhttp3.*
+import okhttp3.mockwebserver.*
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.HttpsURLConnection
+
+/** Explicit opt-in. Fresh demo, pre-authorized broker and manual Android capture consent. */
+class SkySessionTest {
+    @Test fun countThreeTimes(){
+        val mode=InstrumentationRegistry.getArguments().getString("skySession")
+        assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt"))
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val target=checkNotNull(context.skyTarget("dev.aide.skytest"))
+        val handoff=PhoneHandoff(target.pkg)
+        val calls=AtomicInteger()
+        val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
+        val host=HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val tls=HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        val client=OkHttpClient.Builder().sslSocketFactory(tls.sslSocketFactory(),tls.trustManager).build()
+        val server=MockWebServer()
+        server.useHttps(host.sslSocketFactory(),false)
+        server.protocols=listOf(Protocol.HTTP_1_1)
+        fun answer(payload:String,live:Boolean):String {
+            val step=calls.incrementAndGet()
+            val body=JSONObject(payload)
+            val items=if(live)body.getJSONObject("response").getJSONArray("input") else body.getJSONArray("messages")
+            var frame:JSONObject?=null
+            var images=0
+            for(i in 0 until items.length()){
+                val m=items.getJSONObject(i)
+                val parts=m.optJSONArray("content")
+                if(parts!=null)for(j in 0 until parts.length()){
+                    val part=parts.getJSONObject(j)
+                    if(part.has("image_url")){
+                        val url=if(live)part.getString("image_url") else part.getJSONObject("image_url").getString("url")
+                        require(url.startsWith("data:image/jpeg;base64,/9j/"))
+                        images++
+                    }
+                    if(part.optString("text").startsWith("{"))frame=JSONObject(part.getString("text"))
+                }
+                if(m.optString("role")=="tool" || m.optString("type")=="function_call_output")
+                    frame=JSONObject(m.getString(if(live)"output" else "content"))
+            }
+            require(images==1)
+            val current=checkNotNull(frame)
+            val controls=current.getString("controls")
+            val n=Regex("Count = (\\d+)").find(controls)?.groupValues?.get(1)?.toInt() ?: 0
+            Log.i("SkyQA","fixture $mode request=$step count=$n")
+            Thread.sleep(if(step==1 && mode in listOf("refresh","interrupt"))4000 else 120)
+            val done=n==3
+            val line=controls.lines().single {it.substringAfter("] ").equals("Count",true)}
+            val (l,t,r,b)=line.substringAfter("[").substringBefore("]").split(",").map(String::toInt)
+            val args=JSONObject().put("frame",current.getString("frame")).put("x",(l+r)/2).put("y",(t+b)/2)
+            val fn=JSONObject().put("name","skydive_tap").put("arguments",args.toString())
+            if(!live){
+                val call=JSONObject().put("type","function").put("id","call_$step").put("function",fn)
+                val message=msg("assistant",if(done)"verified" else "")
+                if(!done)message.put("tool_calls",JSONArray().put(call))
+                return JSONObject().put("choices",JSONArray().put(JSONObject().put("message",message))).toString()
+            }
+            val output=if(done)JSONObject().put("type","message").put("content",JSONArray().put(
+                JSONObject().put("type","output_text").put("text","verified")))
+                else fn.put("type","function_call").put("call_id","call_$step")
+            return JSONObject().put("type","response.done").put("response",JSONObject().put("status","completed")
+                .put("output",JSONArray().put(output))).toString()
+        }
+        server.dispatcher=object:okhttp3.mockwebserver.Dispatcher(){
+            override fun dispatch(request:RecordedRequest):MockResponse {
+                if(request.method=="POST")return MockResponse().setBody(answer(request.body.readUtf8(),false))
+                return MockResponse().withWebSocketUpgrade(object:WebSocketListener(){
+                    override fun onMessage(webSocket:WebSocket,text:String){webSocket.send(answer(text,true))}
+                    override fun onClosing(webSocket:WebSocket,code:Int,reason:String){webSocket.close(1000,null)}
+                })
+            }
+        }
+        server.start()
+        val base=server.url("/v1").toString()
+        val live=mode!="http" && mode!="local"
+        val interrupt=mode=="interrupt"
+        if(interrupt && !LocalSpeechModel.installed(context))runBlocking {
+            val file=java.io.File(context.cacheDir,"asr-model.zip")
+            withContext(Dispatchers.Main){LocalSpeechModel.deploy(context,android.net.Uri.fromFile(file))}
+            withTimeout(60000){while(withContext(Dispatchers.Main){LocalSpeechModel.progress!=null})delay(100)}
+            check(LocalSpeechModel.installed(context)){LocalSpeechModel.notice}
+        }
+        val config=SkyLaunch(target,interrupt,if(mode=="refresh")"计数到三" else "点击 Count 3 次","fixture",base,"",
+            false,false,ModelEngine.Native,handoff=handoff,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
+            speechSource={ctx,ready,onset,partial->
+                withContext(Dispatchers.IO){
+                    LocalSpeechModel.useModel(ctx){model->
+                        while(calls.get()==0)delay(10)
+                        withContext(Dispatchers.Main){ready()}
+                        val begin=SystemClock.elapsedRealtime()
+                        java.io.File(ctx.cacheDir,"asr-test.pcm").inputStream().use {source->
+                            decodeSpeech(model,{Thread.sleep(20);source.read(it).coerceAtLeast(0)},{
+                                withContext(Dispatchers.Main){
+                                    Log.i("SkyQA","speech onset ms="+(SystemClock.elapsedRealtime()-begin))
+                                    onset()
+                                }
+                            }){text->
+                                withContext(Dispatchers.Main){
+                                    Log.i("SkyQA","first speech partial ms="+(SystemClock.elapsedRealtime()-begin))
+                                    partial(text)
+                                }
+                            }
+                        }
+                    }
+                }
+            },clientFactory={
+                if(live)SkyRealtime(base,"fixture","",client) else Agent(base,"fixture",""){url->
+                    (url.openConnection() as HttpsURLConnection).apply {sslSocketFactory=tls.sslSocketFactory()}
+                }
+            })
+        try {
+            val start=CompletableDeferred<Long>()
+            ActivityScenario.launch<Studio>(Intent(context,Studio::class.java).setAction(Intent.ACTION_SEND)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+                scenario.onActivity {activity->
+                    val launcher=activity.activityResultRegistry.register("sky.test",ActivityResultContracts.StartActivityForResult()){
+                        check(it.resultCode==Activity.RESULT_OK)
+                        start.complete(SystemClock.elapsedRealtime())
+                        SkyDeviceService.start(activity,config,checkNotNull(it.data))
+                    }
+                    launcher.launch(activity.getSystemService(MediaProjectionManager::class.java)
+                        .createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()))
+                }
+                runBlocking {
+                    val begin=withTimeout(90000){start.await()}
+                    val answer=withTimeout(45000){handoff.result.await()}
+                    Log.i("SkyQA","e2e $mode ms="+(SystemClock.elapsedRealtime()-begin)+" calls="+calls+" answer="+answer)
+                    if(mode=="interrupt"){
+                        assertTrue(answer,answer.contains("已切换"))
+                        assertEquals(1,calls.get())
+                        delay(4700) // allow the late fixture action to arrive after interruption
+                        assertEquals(1,calls.get())
+                    }else if(mode=="local"){
+                        assertTrue(answer,answer.contains("发送 3 次点击"))
+                        assertEquals(0,calls.get())
+                    }else {
+                        assertTrue(answer,answer.contains("verified"))
+                        if(mode=="refresh")assertTrue(calls.get() in 5..7) else assertEquals(4,calls.get())
+                        if(mode=="live")assertEquals(1,server.requestCount)
+                    }
+                }
+            }
+        }finally {
+            context.stopService(Intent(context,SkyDeviceService::class.java))
+            server.shutdown()
+        }
+    }
+}

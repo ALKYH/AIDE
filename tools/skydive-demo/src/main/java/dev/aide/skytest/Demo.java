@@ -59,7 +59,11 @@ public class Demo extends Activity {
             items.addView(row);
         }
         list.addView(items);
-        list.setOnScrollChangeListener((v,x,y,oldX,oldY) -> status.setText("Scroll = " + y));
+        list.setOnScrollChangeListener((v,x,y,oldX,oldY) -> {
+            status.setText("Scroll = " + y);
+            // A deterministic, large visual transition for the in-flight refresh test.
+            list.setBackgroundColor(y > 0 ? 0xffa3cee3 : 0x00000000);
+        });
         panel.addView(list, -1, -1);
         setContentView(panel);
     }

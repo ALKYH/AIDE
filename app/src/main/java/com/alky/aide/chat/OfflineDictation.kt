@@ -14,16 +14,47 @@ private const val rate=16_000
 private val tokenGap=Regex("(?<=[\\u3400-\\u9fff])\\s+(?=[\\u3400-\\u9fff])")
 private fun String.transcript(key:String)=JSONObject(this).optString(key).trim().replace(tokenGap,"")
 
-// Feed the same 100 ms PCM frames from AudioRecord and from the offline integration test.
-internal suspend fun decodeSpeech(model:Model,read:(ByteArray)->Int,partial:suspend (String)->Unit):String {
+// Speech-like energy can only pause, never submit a task. Require three voiced
+// 20 ms windows, rejecting DC, single transients and high-frequency noise.
+internal class SpeechOnset {
+    private var noise=120.0
+    private var voiced=0
+    private var fired=false
+    fun feed(pcm:ByteArray,count:Int):Boolean {
+        if(fired || count<640)return false
+        var power=0.0
+        var crossings=0
+        var previous=0
+        for(i in 0 until 640 step 2){
+            val value=(pcm[i].toInt() and 255) or (pcm[i+1].toInt() shl 8)
+            if(i>0 && (value xor previous)<0)crossings++
+            previous=value
+            power+=value.toDouble()*value
+        }
+        val level=kotlin.math.sqrt(power/320)
+        if(level>maxOf(380.0,noise*3.5) && crossings in 3..95)voiced++
+        else {
+            voiced=0
+            noise=(noise*.96+level*.04).coerceAtMost(1600.0)
+        }
+        fired=voiced>=3
+        return fired
+    }
+}
+
+// Manual dictation uses 100 ms reads. Hands-free interruption uses 20 ms reads
+// with the same decoder and microphone, including in the PCM integration test.
+internal suspend fun decodeSpeech(model:Model,read:(ByteArray)->Int,onset:(suspend ()->Unit)?=null,partial:suspend (String)->Unit):String {
     Recognizer(model,rate.toFloat()).use {decoder->
-        val pcm=ByteArray(rate/5)
+        val gate=onset?.let {SpeechOnset()}
+        val pcm=ByteArray(if(gate==null)rate/5 else 640)
         var previous=""
         while(true){
             currentCoroutineContext().ensureActive()
             val count=read(pcm)
             if(count==0)break
             check(count>0){"录音中断，请检查麦克风后重试。"}
+            if(gate?.feed(pcm,count)==true)onset()
             if(decoder.acceptWaveForm(pcm,count)){
                 val text=decoder.result.transcript("text")
                 if(text.isNotBlank())return text
@@ -39,7 +70,7 @@ internal suspend fun decodeSpeech(model:Model,read:(ByteArray)->Int,partial:susp
     }
 }
 
-internal class OfflineDictation {
+internal class OfflineDictation(private val onset:(suspend ()->Unit)?=null) {
     @Volatile var finishing=false
 
     @SuppressLint("MissingPermission")
@@ -57,7 +88,7 @@ internal class OfflineDictation {
                 recorder.startRecording()
                 check(recorder.recordingState==AudioRecord.RECORDSTATE_RECORDING){"无法录音，请检查麦克风开关。"}
                 withContext(Dispatchers.Main){ready()}
-                decodeSpeech(model,{frame->if(finishing)0 else recorder.read(frame,0,frame.size)}){text->
+                decodeSpeech(model,{frame->if(finishing)0 else recorder.read(frame,0,frame.size)},onset){text->
                     withContext(Dispatchers.Main){preview(text)}
                 }
             }finally {

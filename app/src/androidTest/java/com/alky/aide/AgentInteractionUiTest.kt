@@ -75,6 +75,40 @@ class AgentInteractionUiTest {
         }finally {context.deleteSharedPreferences(key)}
     }
 
+    @Test fun toolCardExpandsAndScrollsInline(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="inline-test-"+java.util.UUID.randomUUID()
+        val timeline=ChatTimeline(context.getSharedPreferences(key,0))
+        val id=timeline.startCall("read_file",JSONObject().put("path","main.kt"),"turn")
+        var height=0
+        var expanded by mutableStateOf(false)
+        try {
+            show {
+                Box(Modifier.onSizeChanged {height=it.height}){
+                    ToolActivityCard(id,timeline,toolRecord(timeline,id),false,expanded,450.dp){expanded=!expanded}
+                }
+            }.use {
+                ui.onNodeWithText("执行中").performClick()
+                ui.waitForIdle()
+                ui.onNode(isDialog()).assertDoesNotExist()
+                val expected=with(ui.density){308.dp.roundToPx()}
+                assertTrue("height=$height expected=$expected",kotlin.math.abs(ui.runOnIdle {height}-expected)<=2)
+                ui.runOnIdle {timeline.finishCall(id,"failed","测试错误",(1..120).joinToString("\n"){"line $it"})}
+                ui.onNodeWithText("失败").assertIsDisplayed()
+                val log=ui.onNode(hasScrollAction(),useUnmergedTree=true)
+                log.assertIsDisplayed().performTouchInput {swipeDown()}
+                val range=log.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                assertTrue(range.maxValue()>0f)
+                log.performTouchInput {swipeUp()}
+                ui.waitForIdle()
+                assertTrue(range.value()>0f)
+                ui.onNodeWithText("失败").performClick()
+                ui.waitForIdle()
+                assertTrue(ui.runOnIdle {height}<expected)
+            }
+        }finally {context.deleteSharedPreferences(key)}
+    }
+
     @Test fun toolCardKeepsItsHeightUntilAndAfterCompletion(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val key="tool-test-"+java.util.UUID.randomUUID()

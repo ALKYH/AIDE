@@ -21,7 +21,8 @@ internal fun skyServiceUrl(engine:ModelEngine,address:String)=when(engine){
     }
 }
 
-internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false):TurnEngine =
+internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false):TurnEngine =
+    if(realtime)SkyRealtime(address,model,key) else
     when(engine){
         ModelEngine.Native->Agent(skyServiceUrl(engine,address),model,key,phoneLowEffort=lowEffort)
         ModelEngine.Codex->CodexAgent(context,address,model,key).apply {
@@ -149,7 +150,7 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,l
 internal const val skyProbeTask="AIDE vision check. Call skydive_observe once with {}. Read the two large digits in the image and reply with only those digits. No other tools."
 
 // Synthetic challenge, no projection, app inventory or Shizuku required.
-internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false)
+internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false)
     =withContext(Dispatchers.IO){
     val digits=kotlin.random.Random.nextInt(10,100).toString()
     val bitmap=createBitmap(480,800)
@@ -164,7 +165,7 @@ internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:Stri
     }finally{bitmap.recycle()}
     val tools=setOf(SkyTool.Observe.wire)
     val history=JSONArray().put(msg("user",skyProbeTask))
-    skyClient(context,engine,address,model,key,lowEffort).use {client->
+    skyClient(context,engine,address,model,key,lowEffort,realtime).use {client->
         val answer=client.next(history,tools)
         val call=checkNotNull(skyCall(answer,tools)){"服务能回复，但模型没有调用观察工具"}
         val frame=SkyFrame(UUID.randomUUID().toString(),image,"")

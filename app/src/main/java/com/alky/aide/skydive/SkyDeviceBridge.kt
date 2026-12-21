@@ -11,6 +11,8 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+internal const val skyStaleFrame="画面已变化，请重新观察"
+
 // A fixed set of operations for a visible, selected window. No command strings cross Binder.
 internal object SkyDeviceRules {
     private val sensitive=Regex("bank|wallet|authenticator|password|keychain|payment|alipay|permissioncontroller|packageinstaller",RegexOption.IGNORE_CASE)
@@ -273,7 +275,7 @@ internal class SkyDeviceBridge(preferLive:Boolean=true) {
             val live=inspect(f.pkg,f.uid,f.window,caller,generation)
             check(f.w==live.w && f.h==live.h && f.appTop==live.appTop && f.keyboardTop==live.keyboardTop &&
                 f.digest.contentEquals(live.digest) && f.editor==live.editor &&
-                SystemClock.elapsedRealtime()-f.at in 0..60000){"画面已变化，请重新观察"}
+                SystemClock.elapsedRealtime()-f.at in 0..60000){skyStaleFrame}
             if(op==3)check(live.editor){"请先聚焦普通文本输入框"}
             if(op==1)check(!SkyDeviceRules.restrictedTap(live.controls,x,y)){"请手动处理敏感操作"}
             check(window(f.pkg,f.uid,caller)==f.window){"前台应用已变化"}

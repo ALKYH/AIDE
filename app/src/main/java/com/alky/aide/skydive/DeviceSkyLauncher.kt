@@ -37,7 +37,12 @@ internal const val skyLocalEndpoint="http://127.0.0.1:19879/v1"
 internal data class SkyTarget(val label:String,val pkg:String,val uid:Int)
 internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:String,val model:String,val endpoint:String,
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
-    val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false)
+    val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false,
+    val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
+    val clientFactory:(()->TurnEngine)?=null,
+    val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
+        OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
+    })
 
 internal class PhoneHandoff(val firstApp:String){
     val result=CompletableDeferred<String>()
@@ -118,9 +123,17 @@ internal fun Context.skyTargets():List<SkyTarget> {
     var readOnly by remember {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     val configured=model.isNotBlank() && model!=offlineModel && endpoint.isNotBlank()
-    val provider=if(local)"本机测试 · 127.0.0.1" else if(configured)model+" · "+endpoint.toUri().host.orEmpty() else "未选择模型"
-    val protocol=if(engine==ModelEngine.Codex)"Responses" else "Chat Completions"
-    val supportsLow=configured && !local && "low" in effortLevels
+    val providerKey=remember(endpoint,engine){chatDigest("$engine:$endpoint")}
+    var stream by pref(settings,"phone.realtime.$providerKey","off")
+    var liveModel by pref(settings,"phone.liveModel.$providerKey","gpt-realtime-2.1")
+    var quick by pref(settings,"phone.quick","on")
+    var barge by remember {mutableStateOf(false)}
+    val canInterrupt=remember(LocalSpeechModel.revision){SpeechOptions(context).preferred==SpeechEngine.Vosk}
+    val realtime=configured && !local && stream=="on"
+    val selectedModel=if(realtime)liveModel.trim() else model
+    val provider=if(local)"本机测试 · 127.0.0.1" else if(configured)selectedModel+" · "+endpoint.toUri().host.orEmpty() else "未选择模型"
+    val protocol=if(realtime)"Realtime · WSS" else if(engine==ModelEngine.Codex)"Responses" else "Chat Completions"
+    val supportsLow=!realtime && configured && !local && "low" in effortLevels
     val speedKey=remember(engine,endpoint,model){"phone.low."+chatDigest("$engine:$endpoint:$model")}
     var speed by pref(settings,speedKey,"off")
     val lowEffort=supportsLow && speed=="on"
@@ -165,10 +178,11 @@ internal fun Context.skyTargets():List<SkyTarget> {
             }.onFailure {failure=it.message ?: "无法启动设备操作"}
         }else failure="未共享屏幕，任务尚未开始"
     }
-    val canStart=!resolving && (handoff==null || request.isNotBlank()) && (local || configured) && (follow || selected!=null) &&
+    val shortcut=!readOnly && quick=="on" && SkyQuickTap.parse(request)!=null
+    val canStart=!resolving && (handoff==null || request.isNotBlank()) && (local || configured || shortcut) && (follow || selected!=null) &&
         ready && overlay && !testing && pending==null
     val hint=when {
-        !configured && !local -> "配置支持图片和工具调用的模型"
+        !configured && !local -> "配置支持图片和工具调用的模型，或直接输入「点击 Count」"
         !ready && mode==DeviceMode.ROOT -> "需要以 Root 启动的 Shizuku 或 Sui"
         else -> ""
     }
@@ -207,7 +221,16 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 if(!on || hasMicrophonePermission(context))voice=on
                 else microphone.launch(Manifest.permission.RECORD_AUDIO)
             }
+            if(voice)SettingsSwitch("说话打断",barge && canInterrupt,canInterrupt,
+                summary=if(canInterrupt)"仅执行期间本机监听，说话暂停，确认后发送。噪声可能触发暂停" else "请安装并启用本地 Vosk 语音包"){barge=it}
+            if(!readOnly)SettingsSwitch("本地快捷点击",quick=="on",summary="如「点击 Count 3 次」，精确匹配唯一按钮，本地执行最多 5 次"){quick=if(it)"on" else "off"}
             if(!local && configured){
+                SettingsSwitch("实时视觉连接",realtime,!testing && pending==null,
+                    summary="复用同一服务的 Realtime 连接，画面明显变化时重新观察，可能增加用量"){
+                    stream=if(it)"on" else "off"
+                    probe=""
+                }
+                if(realtime)AideInput(liveModel,{if(!testing){liveModel=it.take(128);probe=""}},hint="实时模型 ID")
                 if(supportsLow)SettingsSwitch("优先响应速度",lowEffort,!testing && pending==null,
                     summary="仅手机操作使用低推理强度，复杂任务可能需要更多尝试"){
                     speed=if(it)"on" else "off"
@@ -219,7 +242,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                     probe=""
                     scope.launch {
                         try {
-                            checkSkyApi(context,engine,endpoint,model,key(),lowEffort)
+                            checkSkyApi(context,engine,endpoint,selectedModel,key(),lowEffort,realtime)
                             probe="已通过工具调用与图片读数测试"
                         }catch(e:TimeoutCancellationException){probe="测试超时，请检查模型服务"}
                         catch(e:CancellationException){throw e}
@@ -239,7 +262,8 @@ internal fun Context.skyTargets():List<SkyTarget> {
             }
             if(debug && !configured)SettingsSwitch("本地 Qwen 测试",local,summary="调试用 · 127.0.0.1:19879 · 不发送密钥"){local=it}
             if(ready && overlay)Text("Shizuku "+broker+" · 悬浮窗就绪",style=MaterialTheme.typography.bodySmall)
-            if(local || configured)Text("执行时将当前应用的画面与控件文字发送给 $provider。请隐藏通知，避开敏感页面。长按悬浮图标或面板标题可停止，返回 AIDE 将结束共享。",style=MaterialTheme.typography.bodySmall)
+            if(shortcut)Text("本次快捷点击仅在设备上处理。"+if(local || configured)"后续其他指令会把画面和控件文字发给 $provider。" else "未配置模型，仅支持快捷点击。",style=MaterialTheme.typography.bodySmall)
+            else if(local || configured)Text("执行时将当前应用的画面与控件文字发送给 $provider。请隐藏通知，避开敏感页面。长按悬浮图标或面板标题可停止，返回 AIDE 将结束共享。",style=MaterialTheme.typography.bodySmall)
             if(failure.isNotBlank())Text(failure,color=MaterialTheme.colorScheme.error)
             else if(hint.isNotEmpty() && (configured || local))Text(hint)
         }
@@ -251,12 +275,13 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 check(review.permitted(phoneTool,org.json.JSONObject().put("task",request)) &&
                     review.deviceAllowed(SkyTool.Observe.wire,org.json.JSONObject())){"当前工具安全规则不允许自动手机操作"}
                 val target=if(follow)null else requireNotNull(selected)
-                val token=if(local)"" else key()
-                if(!local)skyServiceUrl(engine,endpoint)
+                val token=if(local || !configured)"" else key()
+                if(realtime)skyRealtimeUrl(endpoint,selectedModel) else if(!local && configured)skyServiceUrl(engine,endpoint)
                 check(settings.getString("deviceMode",DeviceMode.STANDARD.name)==mode.name){"设备模式已改变，请重试"}
                 check(!voice || hasMicrophonePermission(context)){"请重新授权麦克风或关闭悬浮窗语音"}
-                pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else model,
-                    if(local)skyLocalEndpoint else endpoint,token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,selected,handoff,lowEffort)
+                pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else selectedModel,
+                    if(local)skyLocalEndpoint else if(configured)endpoint else "",token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,selected,handoff,lowEffort,
+                    realtime,quick=="on",voice && canInterrupt && barge)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

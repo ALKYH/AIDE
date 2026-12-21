@@ -6,12 +6,39 @@
 
 | 环节 | AIDE Android |
 | --- | --- |
-| 输入 | 文字或语音识别结果。新指令会中断旧任务。 |
+| 输入 | 文字、本地语音起始打断和听写。暂停后的草稿由用户确认。 |
 | 画面 | MediaProjection 在本机获取画面。按需遮挡悬浮窗、系统边缘和键盘，发送 480 × 800 JPEG、控件和一次性帧 ID。不会连续上传视频或麦克风音频。 |
-| 推理 | Native 使用 Chat Completions。Codex Rust 通过临时 App Server 线程的动态工具与 Responses 通信。首条请求附带画面，每次至多一个动作，操作后直接回传新画面。 |
+| 推理 | 可选 [Realtime WebSocket](https://developers.openai.com/api/docs/guides/voice-websockets?voice-api=realtime) 复用同一任务的连接，按[独立响应和图像输入](https://developers.openai.com/api/docs/guides/realtime-conversations)传入最新画面。Native 使用 Chat Completions。Codex Rust 通过临时 App Server 线程的动态工具与 Responses 通信。首条请求附带画面，每次至多一个动作，操作后直接回传新画面。 |
 | 执行 | 已授权的 Shizuku 服务在每步之前复查前台、UID、窗口边界、控件摘要、敏感区域和帧时效。拒绝过期和重复的操作，不自动重放结果不明的动作。 |
 
-## 本次优化
+## 实时路径复测方法
+
+[SkySessionTest](../app/src/androidTest/java/com/alky/aide/SkySessionTest.kt) 在 Android 17 x86_64 模拟器上启动真实 Studio、前台服务、MediaProjection、悬浮窗、Shizuku 和 Sky Test。计时从收到系统共享授权回调开始，包含启动目标应用、控件读取、图片遮挡与压缩、请求、点击、复查和回执。不包括用户选择应用和确认授权的时间。
+
+在专用模拟器上安装 debug、androidTest 和演示 APK，先授权 Shizuku 和悬浮窗。每轮关闭演示应用、重置计数。用下面的命令分别传入 http、live 和 local。按系统提示同意共享整个模拟器屏幕。结束后核实演示应用显示 Count = 3，查看 SkyQA 和 SkyTiming 日志。等待窗口切换完成再检查结果，避免外部 UI 自动化与服务同时连接。
+
+~~~sh
+adb shell am force-stop dev.aide.skytest
+adb shell am instrument -w -e class com.alky.aide.SkySessionTest -e skySession live com.alky.aide.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s SkyQA:I SkyTiming:D
+~~~
+
+测试服务在设备回环地址使用临时 TLS 证书，每次等待 120 ms，检查只有一张 JPEG 并根据控件文本确定坐标。http 使用已有 Chat Completions 路径，live 使用 Realtime WSS，local 不访问模型。图像识别精度、公网模型推理、实体机性能不在此测试范围内。
+
+同一调试 APK 上完成 3 组交错测试，共 9 次。模型和本地路径均使用「点击 Count 3 次」，每轮都在演示应用核对计数。每个任务都重新启动应用和采集服务。
+
+| 路径 | 三次用时（ms） | 中位数（ms） | 每轮模型请求 | 单次模型请求含前台检查的中位数（ms） |
+| --- | --- | ---: | ---: | ---: |
+| Chat Completions | 4029、3883、3918 | 3918 | 4 | 267.5 |
+| Realtime | 3844、3199、3845 | 3844 | 4，复用一条连接 | 166.5 |
+| 本地快捷点击 | 3158、3200、3708 | 3200 | 0 | — |
+
+模型请求阶段中位数降低约 38%，整个任务中位数只缩短约 2%，小样本波动大，无法据此认定实时连接稳定改善端到端时延。本地快捷点击在这组测试中缩短约 18%。模拟器重启后最先跑的两轮本地点击分别耗时 4900 和 4830 ms，单列为启动样本。启动、控件树和系统输入的开销依然明显。复测期间曾在投屏结束后立即启动外部 uiautomator dump 时触发系统看门狗等待，重启模拟器后改为等待窗口过渡结束，用截图核对计数。
+
+- refresh 在首个回复等待 4 秒时滚动列表，触发大面积背景变化。检测器以 40 × 64 亮度网格采样，间隔至少 90 ms。旧响应失效后再次复查，滑动惯性导致一次动作前摘要不匹配，再次观察后完成，实测共 6 次请求、3 次点击。只有能确认还没下发输入时才会重试。
+- interrupt 使用已授权录音的测试机，在调试应用缓存放置经过校验的 asr-model.zip 和 16 kHz 单声道 PCM16 文件 asr-test.pcm。实时节奏回放合成普通话「暂停操作，请等待」，使用本机 Vosk 解码。初版等待首个识别片段用了 1,156 ms。改为连续 3 个 20 ms 音频窗口的能量和过零率判断后，从开始播放到检测到语音用时 313 ms，同轮首个文字片段在 1,063 ms 到达。此处包含样本开头的静音，不包含冷加载模型和实际麦克风延迟。测试保留延迟返回的模型动作，确认中断后不会继续请求。
+
+## 设备桥优化
 
 - [设备桥](../app/src/main/java/com/alky/aide/skydive/SkyDeviceBridge.kt) 先排空命令输出，在后台线程等待子进程退出，由外层统一限时，减少短命令的轮询开销。
 - [控件读取](../app/src/main/java/com/alky/aide/skydive/SkyLiveTree.kt) 在 Android 14+ 尝试复用本轮 UiAutomation 连接，限定目标包，不抑制现有无障碍服务。每次等待页面短暂稳定，再调用 [clearCache](https://developer.android.com/reference/android/app/UiAutomation#clearCache()) 读取新树。任务结束、中断和主动换应用时释放。连接入口属于非公开框架接口，厂商系统可能不支持。无法初始化时使用原来的 [uiautomator dump](https://android.googlesource.com/platform/frameworks/testing/+/refs/heads/main/uiautomator/cmds/uiautomator/src/com/android/commands/uiautomator/DumpCommand.java)。安全校验失败时停止。

@@ -93,7 +93,16 @@ internal class SkyLiveTree private constructor(
         if(target!=pkg)selectTarget(pkg)
         ui.waitForIdle(90,10000)
         check(ui.clearCache()){"无法刷新控件"}
-        val root=checkNotNull(ui.rootInActiveWindow){"无法读取当前窗口"}
+        // Window focus can precede publication of the first accessibility root.
+        // Retry only a missing root, never an action or a rejected window.
+        var active=ui.rootInActiveWindow
+        for(wait in listOf(40L,80L,160L,240L)){
+            if(active!=null)break
+            Thread.sleep(wait)
+            check(ui.clearCache()){"无法刷新控件"}
+            active=ui.rootInActiveWindow
+        }
+        val root=checkNotNull(active){"无法读取当前窗口"}
         val writer=StringWriter()
         val xml=Xml.newSerializer().also {it.setOutput(writer)}
         val rect=Rect()

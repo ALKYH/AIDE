@@ -34,7 +34,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class SkyEntry { Keyboard,Voice }
+internal enum class SkyEntry { Keyboard,Voice,Speech }
 
 /** One resizable touch window. Its size also defines the redaction area in SkyCapture. */
 @SuppressLint("RtlHardcoded") // Coordinates are physical screen pixels regardless of locale.
@@ -151,7 +151,14 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         message.text="正在暂停…"
         requests.trySend(entry)
     }
-    private fun summary(value:String)=title+" · "+value
+    private var listening=false
+    fun listening(active:Boolean){
+        listening=active
+        if(!closed && !interrupting)message.text=summary(if(active)"可说话打断" else "正在执行")
+    }
+    fun spoken(text:String){draft=text.take(1200)}
+    fun interruptSpeech(){request(SkyEntry.Speech)}
+    private fun summary(value:String)=(if(listening)"麦克风 · " else "")+title+" · "+value
     private val feedback=label(14,secondary).apply {
         maxLines=5
         setLineSpacing(dp(2).toFloat(),1f)
@@ -468,7 +475,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         interrupting=false
         hide()
         if(!expanded)expandTools(true)
-        if(entry==SkyEntry.Keyboard)return@withContext typeTask()
+        if(entry!=SkyEntry.Voice)return@withContext typeTask()
         toKeyboard=false
         val spoken=dictate()
         if(toKeyboard)typeTask() else spoken
