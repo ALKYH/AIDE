@@ -2,6 +2,12 @@
 
 从 [v2.2.0](https://github.com/ALKYH/AIDE/releases/tag/v2.2.0) 分出的移植分支。Android 仍使用原来的 Studio 入口。iOS 由 SwiftUI 承载 Compose Multiplatform 页面。
 
+## 在 iPhone 上试用
+
+从 [v2.2.0 Release](https://github.com/ALKYH/AIDE/releases/tag/v2.2.0) 下载 `AIDE-v2.2.0-ios-arm64-resign.ipa` 和 `SHA256SUMS.txt`。先核对 SHA-256，再用自己的 Apple 开发签名和适配设备的描述文件重签安装。此包面向 iOS 16 或更新系统，使用 `iphoneos` SDK 生成，包内只有完整性签名，没有随附 Apple 分发证书或描述文件。直接在 Safari 下载不能完成安装。
+
+也可用自己的开发团队在 Xcode 中从源码运行。请按下文编译真机 framework，选择设备和自己的 Team，必要时改为团队可用的 Bundle ID。应用标识改变会影响原有数据与钥匙串访问，迁移前先备份项目。
+
 ## 在 Apple Silicon Mac 上试用
 
 1. 从 [AIDE iOS 工作流](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) 的成功运行下载 `AIDE-iOS-Simulator`。展开其中的 `AIDE-simulator.zip`，把 `AIDE.app` 拖到已启动的 iPhone 模拟器。
@@ -36,7 +42,7 @@ iOS 26 及以上使用 UIKit 的 `UIGlassEffect` 绘制底栏、选中透镜和�
 
 ## 从源码编译
 
-从仓库根目录执行，使用 Apple Silicon、Xcode、JDK 25 和 XcodeGen。Gradle 通过 `-PiosOnly` 跳过 Android 应用和预览工程，无需下载 Android 的 Bash 资源。
+使用 Apple Silicon、Xcode 26、JDK 25 和 XcodeGen。从 `port/ios-kmp` 分支的仓库根目录执行。Gradle 通过 `-PiosOnly` 跳过 Android 应用和预览工程，无需下载 Android 的 Bash 资源。
 
 ```sh
 brew install xcodegen
@@ -48,6 +54,12 @@ xcodebuild -project iosApp/AIDE.xcodeproj -scheme AIDE -configuration Debug \
 ```
 
 也可以打开生成的 Xcode 工程运行。变更 Kotlin 代码后先重新链接对应 framework。真机调试需要 `:shared:linkDebugFrameworkIosArm64` 和 Xcode 的开发者签名配置。CI 的 `smoke.sh` 会创建并清理临时模拟器，核对两次启动时的编辑器画面，并分别打开 Git 连接页和对话首页。截图位于工作流的 `AIDE-iOS-Screens`。
+
+## 生成真机 IPA
+
+在 Mac 上执行 `bash iosApp/package-ipa.sh`。脚本构建 Release 版 Kotlin/Native framework 和 SwiftUI 应用，验证 ARM64、平台、版本、可执行权限与代码签名，输出到 `build/ipa/`。脚本不读取个人证书。重签后文件校验值会改变。
+
+从 2.2.0 开始，发布新版本时同步修改 `iosApp/project.yml` 中的版本和构建号，在 iOS 源码提交上推送与版本一致的 `ios-vX.Y.Z` 标签。[IPA 工作流](../.github/workflows/ipa.yml) 会生成 `AIDE-iOS-Device` 产物。维护者核对后将 IPA 附加到对应的 `vX.Y.Z` Release，并把 SHA-256 加入该版本的校验清单。Android 和 iOS 的源码提交可能不同，以 Release 内的链接为准。
 
 ## 共享边界
 
