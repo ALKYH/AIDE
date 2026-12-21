@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.flow.first
 
 internal data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
 
@@ -64,12 +65,30 @@ internal class ConversationRows {
     val lastItem=visibleRows.lastIndex
     val currentUser=remember(visibleRows){visibleRows.lastOrNull {it.role=="你"}?.offset}
     val list=rememberLazyListState(initialFirstVisibleItemIndex=lastItem.coerceAtLeast(0))
+    // Reveal the growing card on the same frames as the height change. Waiting
+    // for the final size hides the entire transition for the last visible row.
+    val detailsIndex=remember(visibleRows,toolDetails){
+        if(toolDetails==null)-1 else visibleRows.indexOfFirst {it.role=="工具" && it.body=="@$toolDetails"}
+    }
+    LaunchedEffect(toolDetails,detailsIndex,viewportPx){
+        if(detailsIndex<0 || viewportPx==0)return@LaunchedEffect
+        val goal=viewportPx*2/3
+        snapshotFlow {list.layoutInfo}.first {layout->
+            val row=layout.visibleItemsInfo.firstOrNull {it.index==detailsIndex}
+            if(row==null || list.isScrollInProgress)true else {
+                val overflow=row.offset+row.size-layout.viewportEndOffset
+                if(overflow>0)list.dispatchRawDelta(overflow.toFloat())
+                row.size>=goal
+            }
+        }
+    }
     val renderer=rememberChatMarkdown()
     var follow by rememberSaveable(thread){mutableStateOf(true)}
     LaunchedEffect(list,thread){
         var wasMoving=false
         snapshotFlow {list.isScrollInProgress to list.canScrollForward}.collect {(moving,canAdvance)->
-            if(moving || wasMoving)follow=!canAdvance
+            // Moving the list to expose details isn't a request to stop following.
+            if(!canAdvance || (toolDetails==null && (moving || wasMoving)))follow=!canAdvance
             wasMoving=moving
         }
     }
@@ -180,7 +199,10 @@ internal class ConversationRows {
                 message(visibleRows[i])
             }
         }
-    if(!follow)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
+    val detailsOffscreen by remember(list,detailsIndex){
+        derivedStateOf {detailsIndex>=0 && list.layoutInfo.visibleItemsInfo.none {it.index==detailsIndex}}
+    }
+    if((!follow && toolDetails==null) || detailsOffscreen)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
         WorkbenchButton({toolDetails=null;follow=true},emphasis=WorkbenchEmphasis.Secondary){
             Glyph("down",15);Text("回到最新")
         }

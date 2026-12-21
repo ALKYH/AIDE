@@ -151,7 +151,7 @@ class AgentInteractionUiTest {
         }finally {context.deleteSharedPreferences(key)}
     }
 
-    @Test fun toolCardKeepsItsHeightUntilAndAfterCompletion(){
+    @Test fun toolCardReservesPreviewThenCollapsesAfterCompletion(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val key="tool-test-"+java.util.UUID.randomUUID()
         val timeline=ChatTimeline(context.getSharedPreferences(key,0))
@@ -168,9 +168,49 @@ class AgentInteractionUiTest {
                 assertTrue(initial>0)
                 ui.runOnIdle {timeline.finishCall(id,"ok","已读取 main.kt","x".repeat(6000))}
                 ui.onNodeWithText("已完成").assertIsDisplayed()
-                assertEquals(initial,ui.runOnIdle {height})
+                assertTrue(ui.runOnIdle {height}<initial)
             }
         }finally {context.deleteSharedPreferences(key)}
+    }
+
+    @Test fun instantReceiptStillOpensAndCollapsesWithoutMovingTheRowDuringEntry(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="instant-tool-"+java.util.UUID.randomUUID()
+        val timeline=ChatTimeline(context.getSharedPreferences(key,0))
+        var call by mutableStateOf<String?>(null)
+        var rowHeight=0
+        try{
+            show {
+                Box(Modifier.onSizeChanged {rowHeight=it.height}){
+                    call?.let {id-> ToolActivityCard(id,timeline,toolRecord(timeline,id),false,viewport=450.dp){} }
+                }
+            }.use {
+                ui.waitForIdle()
+                ui.mainClock.autoAdvance=false
+                ui.runOnIdle {
+                    val id=timeline.startCall("git_status",JSONObject(),"turn")
+                    timeline.finishCall(id,"ok","工作区干净")
+                    call=id
+                }
+                ui.mainClock.advanceTimeBy(144)
+                val slot=ui.runOnIdle { rowHeight }
+                val early=ui.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot.height
+                ui.mainClock.advanceTimeBy(340)
+                val open=ui.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot.height
+                assertTrue("early=$early open=$open",early>0f && early<open)
+                assertEquals(slot,ui.runOnIdle {rowHeight})
+                ui.mainClock.advanceTimeBy(420)
+                val closing=ui.runOnIdle {rowHeight}
+                ui.mainClock.advanceTimeBy(500)
+                val summary=ui.runOnIdle {rowHeight}
+                assertTrue("$slot -> $closing -> $summary",slot>closing && closing>summary)
+                ui.onNodeWithText("工作区干净").assertIsDisplayed()
+                ui.onNode(hasScrollAction()).assertDoesNotExist()
+            }
+        }finally {
+            ui.mainClock.autoAdvance=true
+            context.deleteSharedPreferences(key)
+        }
     }
 
     @Test fun toolOutputFollowsTheLatestMeasuredLine(){
