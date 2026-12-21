@@ -34,7 +34,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class SkyEntry { Keyboard,Voice,Speech }
+internal enum class SkyEntry { Keyboard,Voice,Speech,Resume }
 
 /** One resizable touch window. Its size also defines the redaction area in SkyCapture. */
 @SuppressLint("RtlHardcoded") // Coordinates are physical screen pixels regardless of locale.
@@ -289,6 +289,25 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         setOnClickListener {expandTools(true)}
         draggable(this)
     }
+    private val resumeTask=label(15,accent).apply {
+        text="继续原任务"
+        gravity=Gravity.CENTER
+        background=round(accentBg,16)
+        visibility=View.GONE
+        filterTouchesWhenObscured=true
+        setOnClickListener {request(SkyEntry.Resume)}
+    }
+    suspend fun pauseTask(reason:String)=withContext(Dispatchers.Main.immediate){
+        result(reason,true)
+        message.text="任务暂停 · 等待继续"
+        resumeTask.visibility=View.VISIBLE
+        expandTools(true)
+    }
+    suspend fun clearPause()=withContext(Dispatchers.Main.immediate){
+        resumeTask.visibility=View.GONE
+        interrupting=false
+        place()
+    }
     private val actions=LinearLayout(context).apply {
         gravity=Gravity.CENTER
         for(action in listOf(keyboard,returnHome,voice))addView(action,LinearLayout.LayoutParams(dp(50),dp(50)).apply {
@@ -355,6 +374,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         })
         addView(View(context).apply {setBackgroundColor(shade("#13000000","#24FFFFFF"))},
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,1).apply {setMargins(dp(7),dp(7),dp(7),dp(4))})
+        addView(resumeTask,LayoutParams.MATCH_PARENT,dp(44))
         addView(actions,LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
     }
     private val panel=LinearLayout(context).apply {
@@ -407,6 +427,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         title="AIDE Pointer"
     }
     private var closed=false
+    fun reveal(){expandTools(true)}
     fun show(){
         message.text=summary("连接中")
         wm.addView(panel,bar)
@@ -603,6 +624,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
 
     fun result(text:String,continuing:Boolean=false){
         hide()
+        resumeTask.visibility=View.GONE
         ended=!continuing
         message.text=if(continuing)"AIDE · 等待指令" else "AIDE · 会话结束"
         if(text.isNotBlank())latestOutput=text.removePrefix("助手 · ").takeLast(4800)

@@ -13,6 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 
 internal data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
 
@@ -95,9 +97,9 @@ internal class ConversationRows {
             Column {
                 when(role) {
                     "你" -> {
-                        Row(Modifier.fillMaxWidth().padding(start=38.dp,top=12.dp,bottom=8.dp),horizontalArrangement=Arrangement.End){
-                            Surface(shape=RoundedCornerShape(20.dp,20.dp,6.dp,20.dp),color=MaterialTheme.colorScheme.secondaryContainer){
-                                Box(Modifier.padding(horizontal=15.dp,vertical=10.dp)){AssistantReply(body,renderer)}
+                        Row(Modifier.fillMaxWidth().padding(start=32.dp,top=12.dp,bottom=9.dp),horizontalArrangement=Arrangement.End){
+                            Surface(shape=RoundedCornerShape(21.dp,21.dp,12.dp,21.dp),color=MaterialTheme.colorScheme.primaryContainer.copy(alpha=.55f)){
+                                Box(Modifier.padding(horizontal=16.dp,vertical=11.dp)){AssistantReply(body,renderer,compact=true)}
                             }
                         }
                         if(actions!=null && (!actions.busy || currentUser!=offset)){
@@ -129,8 +131,13 @@ internal class ConversationRows {
                             if(expanded)FollowingLog(body.substringAfter(" · "),Modifier.height((viewport*2/3-32.dp).coerceAtLeast(32.dp)),followInitially=false)
                         }
                     }
-                    else -> Column(Modifier.fillMaxWidth().padding(vertical=10.dp)){
-                        Row(verticalAlignment=Alignment.CenterVertically){Glyph("chat",16,tint=MaterialTheme.colorScheme.primary);Text("  AIDE",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
+                    else -> Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=10.dp)){
+                        Row(Modifier.padding(bottom=7.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Glyph("chat",14,tint=MaterialTheme.colorScheme.primary)
+                            Text("AIDE",style=chatLabel().copy(fontWeight=FontWeight.Bold,letterSpacing=.85.sp),
+                                color=MaterialTheme.colorScheme.primary)
+                        }
                         val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
                         if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset})
                     }
@@ -151,7 +158,7 @@ internal class ConversationRows {
                         Box(Modifier.weight(1f)){
                             if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
                                 Glyph("diff",16);Spacer(Modifier.width(6.dp))
-                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false))
+                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
                                 Glyph(if(expanded)"up" else "down",14)
                             }
                         }

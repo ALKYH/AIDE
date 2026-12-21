@@ -927,7 +927,11 @@ class Studio:ComponentActivity(){
                                 phoneHandoff=transfer
                                 deviceTask=task
                                 phase="等待手机操作授权"
+                                val progressJob=launch {
+                                    transfer.progress.collect {if(it.isNotBlank())timeline.phoneProgress(card,it)}
+                                }
                                 val result=try {transfer.result.await()}finally{
+                                    progressJob.cancel()
                                     transfer.result.cancel()
                                     if(phoneHandoff===transfer){phoneHandoff=null;deviceTask=null}
                                 }
@@ -1475,7 +1479,7 @@ class Studio:ComponentActivity(){
                 return@MainPage
             }
             val footerInset=if(shownTab==0 || (shownTab==1 && (editorTab=="编辑器" || (editorTab=="差异" && editingDiff)) && !listMotion.active))LocalDockInset.current else 0.dp
-            Column(Modifier.fillMaxSize().padding(horizontal=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGutter).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+            Column(Modifier.fillMaxSize().padding(horizontal=when(shownTab){0->chatGutter();1->WorkbenchGutter;else->0.dp}).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                 if(installing && !fullPreview){
                     if(shownTab==2 || shownTab==3)top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -1485,7 +1489,7 @@ class Studio:ComponentActivity(){
                         Text(status,maxLines=4,style=MaterialTheme.typography.bodySmall)
                     }
                 }else if(!fullPreview && status.isNotBlank())Surface(onClick={status=""},shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.secondaryContainer){
-                    Text(status,Modifier.padding(10.dp),maxLines=4,style=MaterialTheme.typography.bodySmall)
+                    Text(status,Modifier.padding(horizontal=12.dp,vertical=8.dp),maxLines=4,style=if(shownTab==0)chatLabel() else MaterialTheme.typography.bodySmall)
                 }
                 when(shownTab){
                     0 -> chatScreens.SaveableStateProvider(ws.projectId+"."+activeThread){ChatPage(dialogue,input,{input=it},{send()},busy,chatBuildState=="building",chosenModel,models,{chosenModel=it},

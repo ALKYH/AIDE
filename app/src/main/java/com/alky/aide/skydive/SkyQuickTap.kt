@@ -6,9 +6,10 @@ import org.json.JSONObject
 // hand a partially executed sequence back to a model for another attempt.
 internal data class SkyQuickTap(val label:String,val count:Int){
     companion object {
-        private val command=Regex("""(?:点击|点按|tap\s+|click\s+)\s*([\p{L}\p{N}_.-]{1,18}?)(?:\s*([1-5])\s*次)?[。！!]?""",RegexOption.IGNORE_CASE)
+        private val command=Regex("""(?:点击|点按|tap\s+|click\s+)\s*([\p{L}\p{N}_.-]{1,18}?)(?:\s*([1-9][0-9]{0,3})\s*次)?[。！!]?""",RegexOption.IGNORE_CASE)
         private val button=Regex("""button \[(\d+),(\d+),(\d+),(\d+)] (.+)""")
-        fun parse(task:String):SkyQuickTap? {
+        fun parse(task:String)=counted(task)?.takeIf {it.count<=5}
+        fun counted(task:String):SkyQuickTap? {
             val match=command.matchEntire(task.trim()) ?: return null
             return SkyQuickTap(match.groupValues[1],match.groupValues[2].toIntOrNull() ?: 1)
         }

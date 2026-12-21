@@ -12,7 +12,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,8 +35,11 @@ private class DevicePort(
     }
     private var expected:SkyTarget?=config.initial
     private var app:SkyTarget?=null
-    val completed=mutableListOf<String>()
-    var requests=0
+    suspend fun progress(run:SkyProgress,state:String){
+        val text="$state · ${run.label}"
+        config.handoff?.takeIf {it.result.isActive}?.progress?.value=text
+        overlay.state(text)
+    }
     private var window=""
     override val target get()=checkNotNull(app).pkg
     val follow get()=config.target==null
@@ -45,6 +47,17 @@ private class DevicePort(
     override fun authorized(tool:SkyTool)=(tool!=SkyTool.OpenApp || follow) && (!config.readOnly || tool==SkyTool.Observe) &&
         Settings.canDrawOverlays(context) && runCatching {DeviceAccess.brokerReady()}.getOrDefault(false)
     fun reset(){app=null;window="";expected=null}
+    suspend fun launchOnly(task:String,fromOverlay:Boolean):String? {
+        check(review.permitted(phoneTool,JSONObject().put("task",task))){"安全规则已禁止手机操作"}
+        if(!follow || config.readOnly)return null
+        val query=skyLaunchName(task) ?: return null
+        val destination=context.skyTargets().resolveApp(query) ?: return null
+        if(fromOverlay || config.initial!=destination)openApp(destination)
+        withTimeout(10000){bind()}
+        guard()
+        check(target==destination.pkg){"无法核实目标应用"}
+        return "已核验 · 已打开 "+destination.label
+    }
     suspend fun startFromOverlay(task:String){
         if(!follow || config.readOnly || config.endpoint.isBlank() || task.isBlank() || (config.quickTap && SkyQuickTap.parse(task)!=null))return
         val destination=context.skyTargets().firstRequestedApp(task) ?: return
@@ -121,7 +134,7 @@ private class DevicePort(
     override suspend fun observe():SkyFrame {
         overlay.state("检查前台")
         // Do not leave a previous action waiting to capture an unrelated app indefinitely.
-        if(expected!=null)withTimeout(9000){bind()} else if(app==null)bind() else withTimeout(4500){bind()}
+        if(expected!=null)withTimeout(9000){bind()} else if(app==null)withTimeout(skyIdleMs){bind()} else withTimeout(4500){bind()}
         currentCoroutineContext().ensureActive()
         val selected=checkNotNull(app)
         checkPolicy(SkyTool.Observe)
@@ -171,7 +184,8 @@ private class DevicePort(
     }
 }
 
-private suspend fun deviceConversation(port:DevicePort,task:String):String {
+private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
+    val task=run.task
     val config=port.config
     val turn=SkydiveTurn(port,SystemClock::elapsedRealtime)
     val watch=turn.tools.size==1
@@ -179,78 +193,108 @@ private suspend fun deviceConversation(port:DevicePort,task:String):String {
         "Available actions: "+turn.tools.sorted().joinToString()+". Use only one function call per response."
     val boundary=if(port.follow && !watch)"Open or switch apps when needed with skydive_open_app(frame,text). Use an exact app label or package. Verify the current foreground each time."
         else "Stay in this foreground window."
-    val progress=if(port.completed.isEmpty())"" else
-        "The window changed. Already dispatched actions: "+port.completed.joinToString()+". Verify before continuing. Do not repeat them."
-    val instructions="$progress Use the supplied Android screenshot and frame ID directly. $skyFrameInstructions"
-    val history=JSONArray().put(msg("system","$instructions $policy $boundary"+
-        " Only type ordinary ASCII. Never interact with account, payment, security or system settings."+
-        " Do not send messages, post, delete data, submit forms or change permissions."+
-        " Prefer a direct tool call without narration. Only observe again if the supplied frame is stale or incomplete. Give a short final result in Chinese."))
-    val quick=if(config.quickTap && !watch && port.completed.isEmpty())SkyQuickTap.parse(task) else null
+    fun startHistory(frame:SkyFrame):JSONArray {
+        val instructions="Use the supplied Android screenshot and frame ID directly. $skyFrameInstructions"
+        return JSONArray().put(msg("system","$instructions $policy $boundary"+
+            " Only type ordinary ASCII. Never interact with account, payment, security or system settings."+
+            " Do not send messages, post, delete data, submit forms or change permissions."+
+            " Prefer a direct tool call without narration. "+run.instructions()))
+            .put(skyInitialRequest(task,frame))
+    }
+    val quick=if(config.quickTap && !watch)SkyQuickTap.parse(task) else null
     check(quick!=null || config.endpoint.isNotBlank()){"请配置模型服务，当前仅支持快捷点击"}
     fun connect()=config.clientFactory?.invoke() ?:
         skyClient(port.context,config.engine,config.endpoint,config.model,config.key,config.lowEffort,config.realtime)
     // Overlap the TLS upgrade with the first observation. No screen data goes out until guard().
-    val early=if(config.realtime && quick==null)connect() else null
+    var client=if(config.realtime && quick==null)connect() else null
+    var serial=0
+    suspend fun observe()=turn.execute("local-${++serial}",SkyTool.Observe.wire,JSONObject()){error("观察不应执行输入")}.frame
     try {
-        val first=turn.execute("local-start",SkyTool.Observe.wire,JSONObject()){error("观察不应执行输入")}
+        var frame=observe()
         if(quick!=null){
-            var current=first
             val original=port.target
-            repeat(quick.count){index->
+            while(run.steps<quick.count){
                 check(port.target==original){"已切换应用，停止连续点击"}
-                val args=checkNotNull(quick.resolve(current.frame)){"未找到唯一且可操作的同名按钮，已停止"}
-                current=turn.execute("quick-$index",SkyTool.Tap.wire,args){prompt->
+                val args=quick.resolve(frame) ?: throw SkyPause("未找到唯一且可操作的同名按钮")
+                val receipt=turn.execute("quick-${run.steps}",SkyTool.Tap.wire,args){prompt->
+                    run.before(prompt.action,prompt.frame)
                     port.overlay.present(prompt)
                     true
                 }
-                port.completed.add("tap in $original")
-                if(index+1<quick.count)check(current.changed==true){"画面未变化，已停止连续点击"}
+                run.record(SkyTool.Tap.parse(args),frame,receipt.frame,original)
+                frame=receipt.frame
+                port.progress(run,"核对点击结果")
+                if(run.steps<quick.count && receipt.changed!=true)throw SkyPause("画面未变化，未重复点击")
             }
-            return "已向「${quick.label}」发送 ${quick.count} 次点击 · "+current.summary.substringAfter(" · ")
+            check(port.target==original)
+            return "已向「${quick.label}」发送 ${quick.count} 次点击 · 已逐步复查，业务结果请核对画面"
         }
-        history.put(skyInitialRequest(task,first.frame))
-        val client=early ?: connect()
-        try {
-            repeat(20){step->
-                check(++port.requests<=20){"本轮已达到 20 次请求上限"}
-                turn.checkLive()
-                port.overlay.state("分析第 "+(step+1)+" 帧")
-                val requestStart=SystemClock.elapsedRealtime()
-                val answer=port.guarded {
-                    coroutineScope {
-                        val text=Channel<String>(Channel.CONFLATED)
-                        val writer=launch(Dispatchers.Main.immediate){for(value in text)port.overlay.reply(value)}
-                        try {client.next(history,turn.tools){text.trySend(it)}}
-                        finally {text.close();writer.cancelAndJoin()}
-                    }
+        var history=startHistory(frame)
+        var observedAt=SystemClock.elapsedRealtime()
+        while(true){
+            run.request()
+            turn.checkLive()
+            port.progress(run,if(run.checking)"核验完成条件" else "执行中")
+            val requestStart=SystemClock.elapsedRealtime()
+            val answer=try {
+                val engine=client ?: connect().also {client=it}
+                port.guarded {
+                    // Structured completion proposals remain private until verified.
+                    engine.next(history,turn.tools){}
                 }
-                port.timing("model-and-guards",requestStart)
-                expireSkyFrame(history,task)
-                val call=skyCall(answer,turn.tools)
-                val reply=(answer.opt("content") as? String).orEmpty().trim()
-                if(call==null){
-                    return reply.ifBlank {"模型已结束"}
+            }catch(e:TimeoutCancellationException){
+                currentCoroutineContext().ensureActive()
+                throw SkyRetry()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                if(skyTransient(e))throw SkyRetry()
+                throw e
+            }
+            port.timing("model-and-guards",requestStart)
+            expireSkyFrame(history,task)
+            val call=skyCall(answer,turn.tools)
+            if(call==null){
+                val reply=(answer.opt("content") as? String).orEmpty()
+                val result=run.verdict(reply,frame)
+                if(result!=null){
+                    // Re-read immediately before reporting success. A stale proposal
+                    // must never complete the handoff on behalf of another screen.
+                    val final=observe()
+                    if(final.controls==frame.controls && !port.capture.changed)return result
+                    throw SkyChanged()
                 }
-                check(port.requests<20){"已达到 20 次请求上限"}
-                withContext(Dispatchers.Main.immediate){port.overlay.reply(reply)}
-                history.put(answer)
+                port.progress(run,"重新读屏核验")
+                // Codex cannot accept a tool result once the ephemeral turn has ended.
+                if(client is CodexAgent){client.close();client=null}
+                frame=observe()
+                history=startHistory(frame)
+            }else{
+                if(call.name!=SkyTool.Observe.wire && SystemClock.elapsedRealtime()-observedAt>55_000L)throw SkyChanged()
+                val original=port.target
+                val action=SkyTool.entries.single {it.wire==call.name}.parse(call.args)
                 val receipt=turn.execute(call.id,call.name,call.args){prompt->
+                    run.before(prompt.action,prompt.frame)
                     port.overlay.present(prompt)
                     true
                 }
-                if(call.name!=SkyTool.Observe.wire)port.completed.add(call.name+" in "+port.target)
-                history.put(receipt.toolResult(call.id))
+                run.record(action,frame,receipt.frame,original)
+                frame=receipt.frame
+                if(history.length()>=24){
+                    // Roll the model context, retaining the goal, counters, recent
+                    // dispatches and the newest validated frame, never previous JPEGs.
+                    if(client is CodexAgent){client.close();client=null}
+                    history=startHistory(frame)
+                }else history.put(answer).put(receipt.toolResult(call.id))
+                if(action.op==SkyTool.Observe && receipt.changed!=true)delay(650)
             }
+            observedAt=SystemClock.elapsedRealtime()
         }
-        finally {if(early==null)client.close()}
     } finally {
         port.capture.pause()
-        early?.close()
+        client?.close()
         turn.stop()
         runCatching {port.api.skyInterrupt()}
     }
-    error("操作结束")
 }
 
 // Local speech onset or the first hypothesis stops the old task. Only an explicit
@@ -273,17 +317,19 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
     val panel=port.overlay
     var task=port.config.task
     var fromOverlay=false
+    var saved:SkyProgress?=null
+    suspend fun awaitInput()=withTimeout(skyIdleMs){panel.requests.receive()}
     val timer=launch {while(isActive){delay(1200);port.checkDevice()}}
     try {
         while(isActive){
             port.checkDevice()
             val entry=if(task.isBlank()){
                 panel.idle()
-                panel.requests.receive()
+                awaitInput()
             }else{
                 panel.task(task)
-                port.completed.clear()
-                port.requests=0
+                val run=saved ?: SkyProgress(task,SystemClock::elapsedRealtime)
+                var pause:String?=null
                 val speech=if(port.config.voice && port.config.bargeIn)async(Dispatchers.Main.immediate){
                     try {
                         listenForInterruption(port,panel)
@@ -294,30 +340,43 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                 }else null
                 val round=async {
                     try {
-                        if(fromOverlay)port.startFromOverlay(task)
-                        var switches=0
-                        var refreshes=0
+                        if(saved==null){
+                            val opened=port.launchOnly(task,fromOverlay)
+                            if(opened!=null){
+                                publish(opened)
+                                return@async "助手 · "+opened
+                            }
+                            if(fromOverlay)port.startFromOverlay(task)
+                        }
+                        val local=port.config.quickTap && !port.config.readOnly && SkyQuickTap.parse(task)!=null
                         var answer:String
                         while(true){
-                            try {answer=deviceConversation(port,task);break}
+                            try {answer=deviceConversation(port,run);break}
+                            catch(e:SkyRetry){
+                                port.checkDevice()
+                                val wait=run.retryDelay(true)
+                                port.progress(run,"连接中断，正在重连")
+                                delay(wait)
+                            }
                             catch(e:SkyChanged){
-                                if(!port.config.realtime || ++refreshes>3 || (port.config.quickTap && SkyQuickTap.parse(task)!=null))throw e
-                                port.guard()
-                                panel.state("画面有变化，重新观察")
-                                delay(160L*refreshes)
+                                if(local)throw e
+                                port.checkDevice()
+                                port.progress(run,"画面有变化，重新观察")
+                                delay(run.retryDelay(false))
                             }
                             catch(e:SkySwitch){
-                                if(port.config.quickTap && SkyQuickTap.parse(task)!=null)throw e
-                                if(!port.follow || ++switches>3)throw e
+                                if(local || !port.follow)throw e
                                 port.checkDevice()
-                                port.api.skyInterrupt()
                                 port.reset()
-                                panel.state("已切换应用，重新观察")
-                                delay(450)
+                                port.progress(run,"已切换应用，重新观察")
+                                delay(maxOf(450L,run.retryDelay(false)))
                             }
                         }
                         publish(answer)
                         "助手 · "+answer
+                    }catch(e:SkyPause){
+                        pause=e.reason
+                        "尚未完成 · ${e.reason}\n${run.label}"
                     }catch(e:SkySwitch){
                         "前台已切换，旧任务已停止。请在目标应用发出新指令。"
                     }catch(e:TimeoutCancellationException){
@@ -334,8 +393,15 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                     panel.requests.onReceive {it}
                     round.onAwait {answer->
                         speech?.cancelAndJoin()
-                        port.config.handoff?.result?.complete(answer)
-                        panel.idle(answer)
+                        if(pause!=null){
+                            saved=run
+                            port.config.handoff?.takeIf {it.result.isActive}?.progress?.value=answer
+                            panel.pauseTask(answer+"\n请核对当前页面，4 分钟内可以继续。")
+                        }else {
+                            saved=null
+                            port.config.handoff?.result?.complete(answer)
+                            panel.idle(answer)
+                        }
                         null
                     }
                 }?.also {
@@ -349,10 +415,19 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                         withContext(Dispatchers.Main.immediate){panel.spoken(spoken)}
                     }
                     speech?.cancelAndJoin()
-                } ?: panel.requests.receive()
+                } ?: awaitInput()
+            }
+            if(saved!=null){
+                panel.clearPause()
+                if(entry==SkyEntry.Resume){
+                    saved?.resume()
+                    continue
+                }
+                port.config.handoff?.result?.complete("尚未完成 · 已改为新的悬浮窗任务")
+                saved=null
             }
             port.reset()
-            task=panel.input(entry).orEmpty()
+            task=withTimeout(skyIdleMs){panel.input(entry)}.orEmpty()
             fromOverlay=true
         }
     } finally {timer.cancel()}
@@ -362,6 +437,12 @@ class SkyDeviceService:Service(){
     companion object {
         private val notices=kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity=1)
         internal val outcomes:kotlinx.coroutines.flow.SharedFlow<String> = notices
+        private const val SHOW="com.alky.aide.sky.SHOW"
+        internal fun reveal(context:Context):Boolean {
+            if(!running)return false
+            context.startService(Intent(context,SkyDeviceService::class.java).setAction(SHOW))
+            return true
+        }
         private const val STOP="com.alky.aide.sky.STOP"
         private const val CHANNEL="sky_device"
         private val next=AtomicReference<Pair<String,SkyLaunch>?>()
@@ -409,6 +490,10 @@ class SkyDeviceService:Service(){
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         if(intent?.action==STOP){finish();return START_NOT_STICKY}
+        if(intent?.action==SHOW){
+            if(running)overlay?.reveal() else stopSelf()
+            return START_NOT_STICKY
+        }
         if(running)return START_NOT_STICKY
         val slot=next.getAndSet(null)
         val data=intent?.getParcelableExtra<Intent>("capture")
@@ -455,17 +540,15 @@ class SkyDeviceService:Service(){
             }
             session=scope.launch {
                 val summary=try {
-                    withTimeout(240000) {
-                        DeviceAccess.broker(this@SkyDeviceService,config.root){remote->
-                            api=remote
-                            try {
-                                val port=DevicePort(this@SkyDeviceService,config,remote,size,frames,panel)
-                                deviceSession(port){notices.tryEmit("手机操作 · "+it.take(180))}
-                            } finally {api=null;runCatching {remote.skyCancel()}}
-                        }
+                    DeviceAccess.broker(this@SkyDeviceService,config.root){remote->
+                        api=remote
+                        try {
+                            val port=DevicePort(this@SkyDeviceService,config,remote,size,frames,panel)
+                            deviceSession(port){notices.tryEmit("手机操作 · "+it.take(180))}
+                        } finally {api=null;runCatching {remote.skyCancel()}}
                     }
                     "会话结束"
-                }catch(e:TimeoutCancellationException){"会话已到期"}
+                }catch(e:TimeoutCancellationException){"等待超时，屏幕共享已结束"}
                 catch(e:CancellationException){throw e}
                 catch(e:Exception){
                     if(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0)

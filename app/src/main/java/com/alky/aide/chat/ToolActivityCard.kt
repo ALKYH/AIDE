@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -67,7 +69,8 @@ private fun toolStateLabel(record:JSONObject,pending:Boolean)=when(record.optStr
         else->colors.outline
     }
     val type=MaterialTheme.typography
-    val headHeight=with(LocalDensity.current){maxOf(32.dp,type.labelLarge.lineHeight.toDp()+8.dp)}
+    val heading=chatLabel()
+    val headHeight=with(LocalDensity.current){maxOf(32.dp,heading.lineHeight.toDp()+8.dp)}
     val logHeight=with(LocalDensity.current){type.bodySmall.lineHeight.toDp()*2+2.dp}
     val flash=remember(id){Animatable(0f)}
     var previous by remember(id){mutableStateOf(state)}
@@ -94,16 +97,16 @@ private fun toolStateLabel(record:JSONObject,pending:Boolean)=when(record.optStr
         touch?.play(if(expanded)TouchCue.Close else TouchCue.Open)
         open()
     }
-    Card(Modifier.fillMaxWidth().padding(vertical=4.dp).height(height).bringIntoViewRequester(reveal),
+    Card(Modifier.fillMaxWidth().padding(vertical=4.dp).height(height).clip(RoundedCornerShape(20.dp)).bringIntoViewRequester(reveal),
         colors=CardDefaults.defaultColors(color=colors.surfaceContainerLow)){
         Column(Modifier.fillMaxSize().drawBehind {drawRect(accent,alpha=flash.value)}){
             Row(Modifier.fillMaxWidth().height(headHeight).clickable(role=Role.Button,
                 onClickLabel=if(expanded)"收起工具详情" else "展开工具详情",onClick=toggle)
-                .semantics {stateDescription=label+if(expanded)"，已展开" else "，已收起"}.padding(horizontal=12.dp),
+                .semantics {stateDescription=label+if(expanded)"，已展开" else "，已收起"}.padding(horizontal=15.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Glyph(toolGlyph(name),16,tint=accent)
                 Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically){
-                    Text(title,style=type.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(title,style=heading,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(name!=title)Text(name,Modifier.padding(start=8.dp),style=type.labelSmall,
                         maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurfaceVariant)
                 }
@@ -116,12 +119,12 @@ private fun toolStateLabel(record:JSONObject,pending:Boolean)=when(record.optStr
                 val content=remember(args,output){
                     if(args.isBlank() || output.startsWith(args))output else "参数\n$args\n\n输出\n$output"
                 }
-                FollowingLog(content.ifBlank {"暂无输出"},Modifier.weight(1f).fillMaxWidth().padding(horizontal=12.dp),
+                FollowingLog(content.ifBlank {"暂无输出"},Modifier.weight(1f).fillMaxWidth().padding(horizontal=15.dp),
                     followInitially=running)
             }else {
                 val preview=if(running)output.takeLast(1600) else record.optString("summary").ifBlank {output}
                 val area=Modifier.fillMaxWidth().weight(1f).clickable(role=Role.Button,onClickLabel="展开工具详情",onClick=toggle)
-                    .padding(horizontal=12.dp)
+                    .padding(horizontal=15.dp)
                 if(running)FollowingLog(preview,area,padding=0.dp)
                 else Box(area){Text(preview,maxLines=2,overflow=TextOverflow.Ellipsis,style=type.bodySmall,color=colors.onSurfaceVariant)}
             }

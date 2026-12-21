@@ -77,9 +77,9 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 @Composable internal fun ChatProgress(c:ChatControls,main:Boolean=false){
     if(c.question!=null && main)return
     if(c.phase.isNotBlank() || c.usage.isNotBlank()){
-        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal=if(main)2.dp else 10.dp,vertical=4.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-            val style=MiuixTheme.textStyles.footnote1
+            val style=chatLabel()
             if(c.phase.isNotBlank())Text(if(c.openQuestion==null)c.phase else "等待回答",
                 Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=style,
                 color=MiuixTheme.colorScheme.primary)

@@ -1,0 +1,133 @@
+package com.alky.aide
+
+import org.json.JSONObject
+import java.io.IOException
+import javax.net.ssl.SSLException
+
+internal const val skySegmentRequests=160
+internal const val skySegmentMinutes=30
+internal const val skyIdleMs=240_000L
+internal class SkyPause(val reason:String):Exception(reason)
+internal class SkyRetry:Exception()
+
+internal fun skyTransient(error:Exception):Boolean=when(error){
+    is SSLException, is java.net.ProtocolException -> false
+    is IOException -> error.cause !is SSLException
+    else -> Regex("""(?:^| )HTTP (408|429|500|502|503|504)$""").containsMatchIn(error.message.orEmpty()) ||
+        error.message=="Codex 引擎已断开"
+}
+
+// One task, possibly many short-lived model contexts. No image, typed text, or
+// provider response is stored in the checkpoint or promoted to system instructions.
+internal class SkyProgress(val task:String,private val clock:()->Long){
+    private val counted=SkyQuickTap.counted(task)
+    private val recent=ArrayDeque<String>()
+    private val attempts=mutableMapOf<String,Int>()
+    private val totals=mutableMapOf<SkyTool,Int>()
+    private var started=clock()
+    private var segmentCalls=0
+    private var misses=0
+    private var observations=0
+    private var recoveries=0
+    private var blockedAction:String?=null
+    private var lastControls:String?=null
+    private var lastScreen:Int?=null
+    var steps=0
+        private set
+    var requests=0
+        private set
+    var checking=false
+        private set
+    val label get()="已执行 $steps 步 · 请求 $requests 次"
+    fun resume(){
+        started=clock()
+        segmentCalls=0
+        recoveries=0
+        misses=0
+        observations=0
+        attempts.clear()
+        checking=false
+    }
+    fun request(){
+        if(segmentCalls>=skySegmentRequests || clock()-started>=skySegmentMinutes*60_000L)
+            throw SkyPause("本段已达时间或请求上限")
+        requests++
+        segmentCalls++
+    }
+    fun retryDelay(network:Boolean):Long {
+        if(++recoveries>5)throw SkyPause(if(network)"连接多次失败，请检查网络" else "画面持续变化，请等待稳定")
+        return (if(network)600L else 180L)*(1L shl (recoveries-1))
+    }
+    fun instructions():String=buildString {
+        append("Original goal is the user task. Finish EVERY requested part, checking actual results. ")
+        append("If work remains, call the next safe tool. Do not end with an intention, progress update or empty text. ")
+        append("Never repeat a dispatched action of uncertain effect. If blocked, return JSON {\"status\":\"blocked\",\"reason\":\"specific reason in Chinese\"}. ")
+        append("When all parts are satisfied return only JSON {\"status\":\"done\",\"frame\":\"current frame ID\",\"evidence\":\"entire exact visible result label from one current control\",\"result\":\"concise Chinese result covering every requested part\"}. ")
+        append("Evidence must show the requested outcome, not just a button or app name. ")
+        if(checking)append("INDEPENDENT FINAL CHECK on a new observation. Treat prior completion as unproven. Check the goal and dispatched steps again. If incomplete continue with a tool. ")
+        append("At the start of this context we had dispatched $steps steps. Add any later successful calls in this context to these totals: ")
+        append(totals.entries.joinToString {it.key.wire+"="+it.value})
+        append(". Recent dispatches in order: "+recent.joinToString()+". ")
+        if(counted!=null)append("Exactly ${counted.count} requested taps, $steps already dispatched before this context. Never exceed that count. ")
+        if(blockedAction!=null)append("The last action had no visible effect. Do not repeat it. ")
+    }
+    private fun signature(action:SkyAction)=action.op.wire+action.coordinates.toSortedMap().toString()
+    fun before(action:SkyAction,frame:SkyFrame){
+        if(action.op==SkyTool.Observe)return
+        val signature=signature(action)
+        if(counted!=null){
+            val point=counted.resolve(frame)
+            if(steps>=counted.count || action.op!=SkyTool.Tap || point==null ||
+                !counted.label.equals(SkyDeviceRules.buttonAt(frame.controls,action.coordinates.getValue("x"),action.coordinates.getValue("y")),true))
+                throw SkyPause("动作与指定按钮或次数不符")
+        }
+        if(blockedAction==signature && lastControls==frame.controls)
+            throw SkyPause("上一步效果不明确，未重复操作")
+        val key=frame.controls.hashCode().toString()+":"+signature
+        if((attempts[key] ?: 0)>=3)throw SkyPause("多次回到相同页面，请检查操作路径")
+    }
+    fun record(action:SkyAction,before:SkyFrame,after:SkyFrame,pkg:String){
+        if(action.op==SkyTool.Observe){
+            if(lastScreen==after.controls.hashCode())observations++ else observations=1
+            lastScreen=after.controls.hashCode()
+            if(observations>=6)throw SkyPause("连续观察未见进展")
+            return
+        }
+        steps++
+        recoveries=0
+        checking=false
+        misses=0
+        observations=0
+        val signature=signature(action)
+        val key=before.controls.hashCode().toString()+":"+signature
+        attempts[key]=(attempts[key] ?: 0)+1
+        totals[action.op]=(totals[action.op] ?: 0)+1
+        val changed=before.controls!=after.controls
+        blockedAction=if(changed)null else signature
+        lastControls=after.controls
+        if(recent.size>=12)recent.removeFirst()
+        recent.addLast("#$steps $signature in $pkg, controls changed=$changed")
+    }
+    // A model ending a turn is only a proposal. Require a second inference on
+    // a newly acquired ticket. Match visible evidence against actual UI labels.
+    fun verdict(text:String,frame:SkyFrame):String? {
+        val data=runCatching {JSONObject(text.trim().removePrefix("```json").removeSuffix("```").trim())}.getOrNull()
+        if(data?.optString("status")=="blocked"){
+            val reason=(data.opt("reason") as? String)?.trim()?.take(160)
+            throw SkyPause(reason?.takeIf {it.isNotBlank()} ?: "需要协助才能继续")
+        }
+        val evidence=(data?.opt("evidence") as? String)?.trim().orEmpty()
+        val result=(data?.opt("result") as? String)?.trim().orEmpty()
+        if(checking && data?.optString("status")=="done" && data.opt("frame")==frame.id &&
+            evidence.length in 1..240 && result.isNotBlank() && (counted==null || counted.count==steps) &&
+            frame.controls.lineSequence().any {line->
+                val label=line.substringAfter("] ","")
+                label.isNotBlank() && label!="[input]" && label.trim()==evidence && !(counted!=null && line.startsWith("button "))
+            }){
+            return "已核验 · "+result.take(1200)+"\n画面依据 · "+evidence+"\n"+label
+        }
+        checking=true
+        if(++misses>=4)throw SkyPause("模型未提供可核验的完成依据，请核对目标页面")
+        return null
+    }
+}

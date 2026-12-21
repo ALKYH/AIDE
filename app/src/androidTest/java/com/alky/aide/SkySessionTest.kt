@@ -27,10 +27,11 @@ import javax.net.ssl.HttpsURLConnection
 class SkySessionTest {
     @Test fun countThreeTimes(){
         val mode=InstrumentationRegistry.getArguments().getString("skySession")
-        assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt"))
+        assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt","long","pause"))
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val target=checkNotNull(context.skyTarget("dev.aide.skytest"))
         val handoff=PhoneHandoff(target.pkg)
+        val goal=if(mode=="long")24 else 3
         val calls=AtomicInteger()
         val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
         val host=HandshakeCertificates.Builder().heldCertificate(cert).build()
@@ -66,25 +67,31 @@ class SkySessionTest {
             val n=Regex("Count = (\\d+)").find(controls)?.groupValues?.get(1)?.toInt() ?: 0
             Log.i("SkyQA","fixture $mode request=$step count=$n")
             Thread.sleep(if(step==1 && mode in listOf("refresh","interrupt"))4000 else 120)
-            val done=n==3
+            val done=n==goal || (mode=="long" && step in 2..3) || mode=="pause"
+            val verdict=JSONObject().put("status","done").put("frame",current.getString("frame"))
+                .put("result","verified").put("evidence","Count = $n").toString()
             val line=controls.lines().single {it.substringAfter("] ").equals("Count",true)}
             val (l,t,r,b)=line.substringAfter("[").substringBefore("]").split(",").map(String::toInt)
             val args=JSONObject().put("frame",current.getString("frame")).put("x",(l+r)/2).put("y",(t+b)/2)
             val fn=JSONObject().put("name","skydive_tap").put("arguments",args.toString())
             if(!live){
                 val call=JSONObject().put("type","function").put("id","call_$step").put("function",fn)
-                val message=msg("assistant",if(done)"verified" else "")
+                val message=msg("assistant",if(done)verdict else "")
                 if(!done)message.put("tool_calls",JSONArray().put(call))
                 return JSONObject().put("choices",JSONArray().put(JSONObject().put("message",message))).toString()
             }
             val output=if(done)JSONObject().put("type","message").put("content",JSONArray().put(
-                JSONObject().put("type","output_text").put("text","verified")))
+                JSONObject().put("type","output_text").put("text",verdict)))
                 else fn.put("type","function_call").put("call_id","call_$step")
             return JSONObject().put("type","response.done").put("response",JSONObject().put("status","completed")
                 .put("output",JSONArray().put(output))).toString()
         }
         server.dispatcher=object:okhttp3.mockwebserver.Dispatcher(){
             override fun dispatch(request:RecordedRequest):MockResponse {
+                if(mode=="long" && calls.get()==9){
+                    calls.incrementAndGet()
+                    return MockResponse().setResponseCode(503)
+                }
                 if(request.method=="POST")return MockResponse().setBody(answer(request.body.readUtf8(),false))
                 return MockResponse().withWebSocketUpgrade(object:WebSocketListener(){
                     override fun onMessage(webSocket:WebSocket,text:String){webSocket.send(answer(text,true))}
@@ -94,7 +101,7 @@ class SkySessionTest {
         }
         server.start()
         val base=server.url("/v1").toString()
-        val live=mode!="http" && mode!="local"
+        val live=mode !in listOf("http","local","long")
         val interrupt=mode=="interrupt"
         if(interrupt && !LocalSpeechModel.installed(context))runBlocking {
             val file=java.io.File(context.cacheDir,"asr-model.zip")
@@ -102,7 +109,7 @@ class SkySessionTest {
             withTimeout(60000){while(withContext(Dispatchers.Main){LocalSpeechModel.progress!=null})delay(100)}
             check(LocalSpeechModel.installed(context)){LocalSpeechModel.notice}
         }
-        val config=SkyLaunch(target,interrupt,if(mode=="refresh")"计数到三" else "点击 Count 3 次","fixture",base,"",
+        val config=SkyLaunch(target,interrupt,if(mode=="refresh")"计数到三" else "点击 Count $goal 次","fixture",base,"",
             false,false,ModelEngine.Native,handoff=handoff,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
             speechSource={ctx,ready,onset,partial->
                 withContext(Dispatchers.IO){
@@ -145,7 +152,14 @@ class SkySessionTest {
                 }
                 runBlocking {
                     val begin=withTimeout(90000){start.await()}
-                    val answer=withTimeout(45000){handoff.result.await()}
+                    if(mode=="pause"){
+                        withTimeout(30000){while(!handoff.progress.value.startsWith("尚未完成"))delay(100)}
+                        assertFalse(handoff.result.isCompleted)
+                        assertEquals(4,calls.get())
+                        Log.i("SkyQA","paused before false success")
+                        return@runBlocking
+                    }
+                    val answer=withTimeout(100000){handoff.result.await()}
                     Log.i("SkyQA","e2e $mode ms="+(SystemClock.elapsedRealtime()-begin)+" calls="+calls+" answer="+answer)
                     if(mode=="interrupt"){
                         assertTrue(answer,answer.contains("已切换"))
@@ -157,7 +171,14 @@ class SkySessionTest {
                         assertEquals(0,calls.get())
                     }else {
                         assertTrue(answer,answer.contains("verified"))
-                        if(mode=="refresh")assertTrue(calls.get() in 5..7) else assertEquals(4,calls.get())
+                        when(mode){
+                            "refresh"->assertTrue(calls.get() in 6..10)
+                            "long"->{
+                                assertTrue(answer,answer.contains("Count = 24") && answer.contains("已执行 24 步"))
+                                assertEquals(29,calls.get())
+                            }
+                            else->assertEquals(5,calls.get())
+                        }
                         if(mode=="live")assertEquals(1,server.requestCount)
                     }
                 }
