@@ -12,8 +12,13 @@ print(*next((d["deviceTypeIdentifier"], runtime) for runtime in sorted(runtimes,
 device="$(xcrun simctl create "AIDE CI" "$type" "$runtime")"
 cleanup() {
   if [[ "$?" != 0 ]]; then
+    sleep 4
+    cat "$PWD/aide-stderr.log" || true
     xcrun simctl spawn "$device" log show --last 3m --style compact \
-      --predicate 'process == "AIDE" OR eventMessage CONTAINS "com.alky.aide"' | tail -n 80 || true
+      --predicate 'process == "AIDE"' | tail -n 100 || true
+    for crash in ~/Library/Logs/DiagnosticReports/AIDE*.ips; do
+      if [[ -f "$crash" ]]; then head -c 14000 "$crash"; fi
+    done
   fi
   xcrun simctl delete "$device"
 }
@@ -30,7 +35,7 @@ bundle=com.alky.aide
 data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 launch() {
   for attempt in {1..30}; do
-    if result="$(xcrun simctl launch "$device" "$bundle")"; then
+    if result="$(xcrun simctl launch --stderr="$PWD/aide-stderr.log" "$device" "$bundle")"; then
       echo "$result" | awk '{print $NF}'
       return 0
     fi
@@ -44,6 +49,7 @@ capture_editor() {
     sleep 3
     kill -0 "$pid"
     if xcrun simctl io "$device" screenshot "$frame" && "$check" "$frame"; then
+      sleep 10
       kill -0 "$pid"
       return 0
     fi
