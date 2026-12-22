@@ -30,7 +30,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 
-private class PromptPicker(val queue:PromptQueue,val touch:InteractionHaptics?){
+private class PromptPicker(val queue:PromptQueue,val touch:InteractionHaptics?,val dismissInput:()->Unit){
     var visible by mutableStateOf(false)
     var dragging by mutableStateOf(false)
     var selected by mutableIntStateOf(-1)
@@ -79,6 +79,7 @@ private class PromptPicker(val queue:PromptQueue,val touch:InteractionHaptics?){
     fun finish(actions:PromptActions,index:Int){
         val captured=entry
         val inserted=visible && captured!=null && index in 0..queue.waiting.size && actions.insert(index,captured)
+        if(inserted)dismissInput()
         dropped=inserted
         touch?.play(if(inserted)TouchCue.Success else TouchCue.Close)
         close()
@@ -165,7 +166,8 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
     if(actions==null){content();return}
     val queue=actions.queue
     val touch=LocalTouch.current
-    val picker=remember(queue){PromptPicker(queue,touch)}
+    val dismissInput=rememberDismissChatInput()
+    val picker=remember(queue,touch,dismissInput){PromptPicker(queue,touch,dismissInput)}
     val scroll=rememberScrollState()
     val editing=picker.editing
     val summary=remember(queue){MutableTransitionState(queue.waiting.isNotEmpty())}

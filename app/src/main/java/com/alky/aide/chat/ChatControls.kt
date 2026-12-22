@@ -62,9 +62,17 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     }
 }
 
+@Composable internal fun rememberDismissChatInput():()->Unit {
+    val keyboard=androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus=androidx.compose.ui.platform.LocalFocusManager.current
+    return remember(keyboard,focus){{keyboard?.hide();focus.clearFocus()}}
+}
+
 @Composable internal fun ChatSubmitActions(input:String,busy:Boolean,steer:(()->Unit)?,stop:(()->Unit)?,
     sendLabel:String,send:()->Unit){
     val c=LocalChatControls.current
+    val dismissInput=rememberDismissChatInput()
+    val submit={dismissInput();send()}
     val ready=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && c?.preparingFiles!=true
     val queue=LocalPromptActions.current
     if(stop!=null || holdingQueueButton()){
@@ -74,9 +82,9 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
             exit=shrinkHorizontally(tween(190),shrinkTowards=Alignment.End)+fadeOut(tween(130))+scaleOut(tween(180),targetScale=.86f)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 if(steer!=null && (input.isNotBlank() || transition.targetState!=EnterExitState.Visible))
-                    ActionIcon("steer","补充本轮要求",input.isNotBlank(),onClick=steer)
+                    ActionIcon("steer","补充本轮要求",input.isNotBlank(),onClick={dismissInput();steer()})
                 if(queue!=null)Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
-                    QueueSendButton("排队发送",ready,true,send)
+                    QueueSendButton("排队发送",ready,true,submit)
                 }
             }
         }
@@ -84,7 +92,7 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
         else Spacer(Modifier.size(56.dp))
     }else{
         ContextRing(c?.usage,hint=!ready || queue==null){
-            QueueSendButton(sendLabel,ready && (!busy || queue!=null),busy,send)
+            QueueSendButton(sendLabel,ready && (!busy || queue!=null),busy,submit)
         }
     }
 }

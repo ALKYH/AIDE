@@ -5,6 +5,10 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -63,7 +67,8 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                                   page: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val keyboard = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
+    val navBars=WindowInsets.navigationBars
+    val keyboard = WindowInsets.ime.getBottom(density) > navBars.getBottom(density)
     val touch=LocalTouch.current
     fun pick(index:Int){
         if(index!=tab)touch?.play(TouchCue.Detent)
@@ -74,6 +79,13 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     val items=remember(showOutput){destinations.filter {showOutput || it.tab!=2}}
     val height=dockHeight()
     val inset=dockInset(height)
+    // A single progress value keeps the composer and all three dock styles together.
+    // Start fully visible on cold launch, reset while the IME covers the dock.
+    val reveal=remember {Animatable(if(keyboard)0f else 1f)}
+    LaunchedEffect(keyboard){
+        if(keyboard)reveal.snapTo(0f)
+        else if(reveal.value<1f)reveal.animateTo(1f,tween(280,easing=LinearOutSlowInEasing))
+    }
     val shared=LocalGlassScene.current
     // During the page entrance the tint and icon lens keep moving. Start live background
     // sampling once the destination has settled, instead of blurring each entrance frame.
@@ -104,10 +116,13 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
         }
         Box(Modifier.fillMaxSize().onGloballyPositioned {shared?.origin=it.positionOnScreen()}.then(capture)) {
             CompositionLocalProvider(LocalContentColor provides scheme.onSurface,
-                LocalDockInset provides if (keyboard || hideDock) 0.dp else inset) { page() }
+                LocalDockInset provides if (keyboard || hideDock) 0.dp else inset*reveal.value) { page() }
         }
+        val dockMotion=Modifier.align(Alignment.BottomCenter)
+            .offset {IntOffset(0,((inset+navBars.getBottom(this).toDp())*(1f-reveal.value)).roundToPx())}
+            .graphicsLayer {alpha=(reveal.value*2f).coerceAtMost(1f)}
         if (!hideDock && !keyboard && !glass) {
-            val bar=Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height)
+            val bar=dockMotion.fillMaxWidth().height(height)
             if(display.style==VisualStyle.MATERIAL3){
                 NavigationBar(modifier=bar,windowInsets=WindowInsets(0,0,0,0)){
                     items.forEach {item->
@@ -132,7 +147,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                 }
             }
         } else if (!hideDock && !keyboard) {
-            Box(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp, vertical=dockGap)
+            Box(dockMotion.padding(horizontal=12.dp, vertical=dockGap)
                 .widthIn(max=520.dp).fillMaxWidth().height(height)
                 .shadow(5.dp, CircleShape).clip(CircleShape)) {
                 val light = scheme.surface.luminance() > .5f

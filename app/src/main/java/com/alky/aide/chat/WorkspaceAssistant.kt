@@ -169,7 +169,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                             ChatDraftField(draft,"询问当前工作区","询问当前工作区",if(compact)1 else 3,
                                 Modifier.weight(1f).onFocusChanged {typing=it.isFocused}.padding(vertical=14.dp))
                             if(open)SpeechButton(draft,project to LocalTimeline.current?.data?.thread)
-                            ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息"){finishInput();send()}
+                            ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息",send)
                         }
                     }}
                 }

@@ -641,6 +641,37 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun sendingDismissesImeAndSlidesDockBack(){
+        var message by mutableStateOf("hello")
+        val heights=mutableListOf<Float>()
+        var ime by mutableStateOf(false)
+        show {
+            GlassNavigationLayout(0,{},contentUnderDock=false){
+                val density=androidx.compose.ui.platform.LocalDensity.current
+                val visible=WindowInsets.ime.getBottom(density)>WindowInsets.navigationBars.getBottom(density)
+                val bottom=LocalDockInset.current
+                SideEffect {ime=visible;heights.add(bottom.value)}
+                Column(Modifier.fillMaxSize().padding(bottom=bottom)){
+                    val draft=rememberSpeechDraft(message,{message=it})
+                    ChatDraftField(draft,"消息","发送消息",3,Modifier.fillMaxWidth())
+                    ChatSubmitActions(message,false,null,null,"发送"){message=""}
+                }
+            }
+        }.use {
+            ui.onNodeWithContentDescription("消息").performClick()
+            ui.waitUntil(6000){ime}
+            ui.runOnIdle {assertEquals(0f,heights.last());heights.clear()}
+            ui.onNodeWithContentDescription("发送").performClick()
+            ui.waitUntil(6000){!ime && message.isEmpty()}
+            ui.waitForIdle()
+            ui.onNodeWithContentDescription("消息").assertIsNotFocused()
+            ui.runOnIdle {
+                val end=heights.last()
+                assertTrue(heights.toString(),end>0 && heights.any {it>0 && it<end})
+            }
+        }
+    }
+
     @Test fun composerInsetsTrackMultilineDraftAndPreserveModeMenu(){
         val transcript=(1..18).joinToString("\n\n"){"你 · 项目 $it\n\n助手 · 第 $it 项完成"}
         var input by mutableStateOf("")
