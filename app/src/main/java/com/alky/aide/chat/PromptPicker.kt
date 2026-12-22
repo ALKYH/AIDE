@@ -34,6 +34,7 @@ private class PromptPicker(val queue:PromptQueue,val touch:InteractionHaptics?){
     var visible by mutableStateOf(false)
     var dragging by mutableStateOf(false)
     var selected by mutableIntStateOf(-1)
+    var editing by mutableStateOf<PendingPrompt?>(null)
     var entry:PendingPrompt?=null
     var rows:List<PendingPrompt> = emptyList()
     var heldOpen=false
@@ -61,6 +62,7 @@ private class PromptPicker(val queue:PromptQueue,val touch:InteractionHaptics?){
         touch?.play(TouchCue.Open)
     }
     fun close(){
+        editing=null
         queue.choosing=false
         busyPress=false
         visible=false
@@ -164,6 +166,10 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
     val queue=actions.queue
     val touch=LocalTouch.current
     val picker=remember(queue){PromptPicker(queue,touch)}
+    val scroll=rememberScrollState()
+    val editing=picker.editing
+    val summary=remember(queue){MutableTransitionState(queue.waiting.isNotEmpty())}
+    summary.targetState=editing==null && queue.waiting.isNotEmpty()
     DisposableEffect(picker){onDispose {picker.close()}}
     val density=LocalDensity.current
     var width by remember {mutableIntStateOf(0)}
@@ -176,15 +182,15 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
         space=it.positionInWindow().y.toInt()
     }){
         Column(Modifier.fillMaxWidth()){
-            AnimatedVisibility(queue.waiting.isNotEmpty(),
-                enter=expandVertically(panelSpring(),Alignment.Bottom)+fadeIn(),
-                exit=shrinkVertically(panelDismiss(),Alignment.Bottom)+fadeOut()){
+            AnimatedVisibility(summary,
+                enter=expandVertically(tween(190),Alignment.Bottom)+fadeIn(tween(140)),
+                exit=shrinkVertically(tween(165),Alignment.Bottom)+fadeOut(tween(90))){
                 val label=if(queue.paused)"队列已暂停" else "等待发送"
                 val opacity=animateFloatAsState(if(picker.dragging)0f else 1f,tween(130,
                     delayMillis=if(picker.dragging)0 else 120),label="队列摘要")
                 Surface(Modifier.graphicsLayer {alpha=opacity.value}.padding(bottom=6.dp).fillMaxWidth(),shape=RoundedCornerShape(18.dp),
                     color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=2.dp){
-                    Row(Modifier.clickable {picker.open(null,false)}.padding(start=14.dp,end=4.dp),
+                    Row(Modifier.clickable(enabled=editing==null){picker.open(null,false)}.padding(start=14.dp,end=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Glyph("queue",17,"提示词队列")
                         Text(label+" · "+queue.waiting.size,style=chatLabel())
@@ -197,46 +203,59 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                 }
             }
             Box(Modifier.fillMaxWidth().onGloballyPositioned {height=it.size.height}){
-                CompositionLocalProvider(LocalPicker provides picker){content()}
+                // Keep IME-driven layout in the activity. The floating list
+                // never owns keyboard focus or mutates the conversation draft.
+                AnimatedContent(editing,contentAlignment=Alignment.BottomCenter,transitionSpec={
+                    (fadeIn(tween(130,100))+slideInVertically(tween(200)){ -it/10 }) togetherWith
+                        (fadeOut(tween(90))+slideOutVertically(tween(120)){it/10}) using
+                        SizeTransform(clip=false){_,_->tween(195)}
+                },label="队列编辑器"){item->
+                    if(item==null)CompositionLocalProvider(LocalPicker provides picker){content()}
+                    else QueueEditor(item,actions,{picker.editing=null},picker::close)
+                }
             }
         }
-        BackHandler(picker.visible){picker.close()}
+        BackHandler(picker.visible){if(editing!=null)picker.editing=null else picker.close()}
         val shown=remember(picker){MutableTransitionState(false)}
-        shown.targetState=picker.visible
+        shown.targetState=picker.visible && editing==null && (picker.entry!=null || summary.currentState)
         if(shown.currentState || shown.targetState || !shown.isIdle){
             // The lower part of the non-focusable popup is transparent. It lets
             // the draft travel all the way from the editor without clipping.
             val tail=remember(picker.entry){if(picker.heldOpen)height else 0}
-            val top=remember(picker.entry){if(picker.heldOpen)space+dockHeight-height else space}
-            val provider=remember(top,tail){object:PopupPositionProvider{
+            val managing=picker.entry==null
+            val top=if(managing)space else remember(picker.entry){if(picker.heldOpen)space+dockHeight-height else space}
+            val provider=remember(managing,if(managing)0 else top,tail){object:PopupPositionProvider{
                 override fun calculatePosition(anchorBounds:IntRect,windowSize:IntSize,layoutDirection:LayoutDirection,
                     popupContentSize:IntSize)=IntOffset(anchorBounds.center.x-popupContentSize.width/2,
-                    (top+tail-popupContentSize.height).coerceAtLeast(0))
+                    ((if(managing)anchorBounds.top else top+tail)-popupContentSize.height).coerceAtLeast(0))
             }}
-            Popup(provider,onDismissRequest={if(!picker.dragging)picker.close()},
+            Popup(provider,onDismissRequest={if(!picker.dragging && picker.editing==null)picker.close()},
                 properties=PopupProperties(focusable=false,dismissOnClickOutside=!picker.dragging)){
-                AnimatedVisibility(shown,enter=fadeIn(tween(95)),exit=fadeOut(tween(145,delayMillis=160))){
-                    QueuePanel(picker,actions,Modifier.width(with(density){width.toDp()}),
-                        with(density){top.toDp()-32.dp}.coerceIn(66.dp,340.dp),
-                        with(density){tail.toDp()},(picker.originY-top).coerceIn(0f,tail.toFloat()))
+                val bounds=Modifier.width(with(density){width.toDp()})
+                val limit=with(density){top.toDp()-32.dp}.coerceIn(66.dp,340.dp)
+                val enter=if(managing)fadeIn(tween(140))+slideInVertically(panelSpring()){it/5} else fadeIn(tween(95))
+                val exit=if(managing)fadeOut(tween(150))+slideOutVertically(tween(165)){it/5}
+                    else fadeOut(tween(145,delayMillis=160))
+                AnimatedVisibility(shown,enter=enter,exit=exit){
+                    if(managing)QueueManager(queue,scroll,bounds,limit,picker::close){picker.editing=it}
+                    else QueuePanel(picker,bounds,limit,with(density){tail.toDp()},(picker.originY-top).coerceIn(0f,tail.toFloat()),actions)
                 }
             }
         }
     }
 }
 
-private val pitch=48.dp
-private val inset=9.dp
+internal val queuePitch=48.dp
+internal val queueInset=9.dp
 
-@Composable private fun AnimatedVisibilityScope.QueuePanel(picker:PromptPicker,actions:PromptActions,
-    modifier:Modifier,maxHeight:Dp,tail:Dp,sourceY:Float){
-    val queue=actions.queue
+@Composable private fun AnimatedVisibilityScope.QueuePanel(picker:PromptPicker,
+    modifier:Modifier,maxHeight:Dp,tail:Dp,sourceY:Float,actions:PromptActions){
     val colors=MaterialTheme.colorScheme
-    val draft=picker.entry
-    val rows=if(draft!=null)picker.rows else queue.waiting
-    val count=rows.size+if(draft!=null)1 else 0
-    val height=minOf(maxHeight,pitch*count+inset*2)
-    val scroll=rememberScrollState(if(draft==null)0 else Int.MAX_VALUE)
+    val draft=picker.entry ?: return
+    val rows=picker.rows
+    val count=rows.size+1
+    val height=minOf(maxHeight,queuePitch*count+queueInset*2)
+    val scroll=rememberScrollState(Int.MAX_VALUE)
     val edge=with(LocalDensity.current){24.dp.toPx()}
     val flight=transition.animateFloat(transitionSpec={tween(305,easing=FastOutSlowInEasing)},label="草稿飞入"){
         if(it==EnterExitState.Visible || (it==EnterExitState.PostExit && picker.dropped))1f else 0f
@@ -277,24 +296,16 @@ private val inset=9.dp
             translationY=10.dp.toPx()*(1f-p)
         },shape=RoundedCornerShape(26.dp),color=colors.surfaceContainerHigh,
             border=BorderStroke(1.dp,colors.outlineVariant.copy(alpha=.32f)),shadowElevation=5.dp){
-            Box(Modifier.padding(inset).onGloballyPositioned {picker.viewport=it}.verticalScroll(scroll)){
-                Box(Modifier.fillMaxWidth().height(pitch*count)){
+            Box(Modifier.padding(queueInset).onGloballyPositioned {picker.viewport=it}.verticalScroll(scroll)){
+                Box(Modifier.fillMaxWidth().height(queuePitch*count)){
                     rows.forEachIndexed {i,item->
                         val shift=animateFloatAsState(if(i>=gap)1f else 0f,spring(.85f,600f),label="请求让位")
-                        RequestBubble(item,Modifier.offset {IntOffset(0,((i+shift.value)*pitch.toPx()).roundToInt())}){
-                            if(draft==null){
-                                ActionIcon("undo","取回第${i+1}条"){actions.restore(i);picker.close()}
-                                ActionIcon("close","移除第${i+1}条"){
-                                    queue.remove(i)
-                                    if(queue.waiting.isEmpty())picker.close()
-                                }
-                            }
-                        }
+                        RequestBubble(item,Modifier.offset {IntOffset(0,((i+shift.value)*queuePitch.toPx()).roundToInt())})
                     }
                     // Hit areas never follow the moving rows. A stationary
                     // finger always names the same insertion index.
-                    if(draft!=null)for(i in 0..rows.size){
-                        Box(Modifier.fillMaxWidth().offset(y=pitch*i).height(pitch)
+                    for(i in 0..rows.size){
+                        Box(Modifier.fillMaxWidth().offset(y=queuePitch*i).height(queuePitch)
                             .testTag("queue-slot-$i").onGloballyPositioned {picker.slots[i]=it}
                             .clickable(enabled=picker.visible && !picker.heldOpen,
                                 onClickLabel="插入第${i+1}位"){picker.finish(actions,i)})
@@ -302,39 +313,37 @@ private val inset=9.dp
                 }
             }
         }
-        if(draft!=null){
-            val accent=colors.primary
-            RequestBubble(draft,Modifier.padding(horizontal=inset).graphicsLayer {
-                val p=flight.value
-                val start=if(tail>0.dp)(height+8.dp).toPx()+sourceY-pitch.toPx()/2 else height.toPx()-pitch.toPx()
-                val y=inset.toPx()+position.value*pitch.toPx()-scroll.value
-                val end=y.coerceIn(inset.toPx(),(height-inset-pitch).toPx().coerceAtLeast(inset.toPx()))
-                val lift=maxOf(4*p*(1f-p),kotlin.math.abs(position.value-gap).coerceAtMost(1f))
-                translationY=lerp(start,end,p)
-                translationX=9.dp.toPx()*lift
-                scaleX=.96f+.04f*p-.035f*lift
-                scaleY=.80f+.20f*p
-                alpha=(p*3f).coerceIn(0f,1f)
-            }.padding(vertical=3.dp).graphicsLayer {
-                val p=flight.value
-                val moving=kotlin.math.abs(position.value-gap).coerceAtMost(1f)
-                shape=RoundedCornerShape(21.dp)
-                shadowElevation=9.dp.toPx()*maxOf(4*p*(1f-p),moving)
-            }.drawWithContent {
-                drawContent()
-                val amount=cursor.value
-                val x=7.dp.toPx()
-                val length=10.dp.toPx()*amount
-                drawLine(accent,Offset(x,center.y-length),Offset(x,center.y+length),
-                    strokeWidth=2.5.dp.toPx(),cap=StrokeCap.Round,alpha=amount)
-            },flying=true)
-        }
+        val accent=colors.primary
+        RequestBubble(draft,Modifier.padding(horizontal=queueInset).graphicsLayer {
+            val p=flight.value
+            val start=if(tail>0.dp)(height+8.dp).toPx()+sourceY-queuePitch.toPx()/2 else height.toPx()-queuePitch.toPx()
+            val y=queueInset.toPx()+position.value*queuePitch.toPx()-scroll.value
+            val end=y.coerceIn(queueInset.toPx(),(height-queueInset-queuePitch).toPx().coerceAtLeast(queueInset.toPx()))
+            val lift=maxOf(4*p*(1f-p),kotlin.math.abs(position.value-gap).coerceAtMost(1f))
+            translationY=lerp(start,end,p)
+            translationX=9.dp.toPx()*lift
+            scaleX=.96f+.04f*p-.035f*lift
+            scaleY=.80f+.20f*p
+            alpha=(p*3f).coerceIn(0f,1f)
+        }.padding(vertical=3.dp).graphicsLayer {
+            val p=flight.value
+            val moving=kotlin.math.abs(position.value-gap).coerceAtMost(1f)
+            shape=RoundedCornerShape(21.dp)
+            shadowElevation=9.dp.toPx()*maxOf(4*p*(1f-p),moving)
+        }.drawWithContent {
+            drawContent()
+            val amount=cursor.value
+            val x=7.dp.toPx()
+            val length=10.dp.toPx()*amount
+            drawLine(accent,Offset(x,center.y-length),Offset(x,center.y+length),
+                strokeWidth=2.5.dp.toPx(),cap=StrokeCap.Round,alpha=amount)
+        },flying=true)
     }
 }
 
-@Composable private fun RequestBubble(item:PendingPrompt,modifier:Modifier,flying:Boolean=false,
+@Composable internal fun RequestBubble(item:PendingPrompt,modifier:Modifier,flying:Boolean=false,
     controls:@Composable RowScope.()->Unit={}){
-    val line=if(flying)modifier.height(pitch-6.dp) else modifier.height(pitch).padding(vertical=3.dp)
+    val line=if(flying)modifier.height(queuePitch-6.dp) else modifier.height(queuePitch).padding(vertical=3.dp)
     Row(line.fillMaxWidth()
         .background(MaterialTheme.colorScheme.surface,RoundedCornerShape(21.dp))
         .padding(start=16.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){

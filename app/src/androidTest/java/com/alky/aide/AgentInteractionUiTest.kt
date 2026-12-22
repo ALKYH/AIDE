@@ -342,6 +342,99 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun longQueueScrollAndEdgeReorderAreDistinct(){
+        val queue=PromptQueue()
+        val draft=PendingPrompt("草稿",PromptTarget("","local",ModelEngine.Native,AgentMode.EXECUTE))
+        repeat(13){queue.insert(it,draft.copy(text="步骤 $it"))}
+        val actions=PromptActions(queue,draft,{_,_->false},{})
+        show {
+            CompositionLocalProvider(LocalPromptActions provides actions){
+                Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
+                    contentAlignment=androidx.compose.ui.Alignment.BottomCenter){
+                    PromptDock {Spacer(Modifier.height(80.dp))}
+                }
+            }
+        }.use {
+            ui.onNodeWithContentDescription("提示词队列").performClick()
+            val list=ui.onNodeWithTag("queue-viewport")
+            val first=ui.onNodeWithTag("queued-0")
+            first.assertIsDisplayed()
+            list.performTouchInput {swipeUp(durationMillis=420)}
+            first.assertIsNotDisplayed()
+            ui.runOnIdle {assertEquals((0..12).map {"步骤 $it"},queue.waiting.map {it.text})}
+            list.performTouchInput {swipeDown(durationMillis=360)}
+            first.assertIsDisplayed()
+            list.performTouchInput {down(topCenter.copy(y=height*.07f))}
+            ui.mainClock.advanceTimeBy(800)
+            list.performTouchInput {moveTo(bottomCenter.copy(y=height*.98f))}
+            ui.mainClock.advanceTimeBy(2700)
+            list.performTouchInput {up()}
+            ui.runOnIdle {
+                assertEquals("步骤 0",queue.waiting.last().text)
+                assertEquals(13,queue.waiting.size)
+            }
+        }
+    }
+
+    @Test fun manageQueueWithoutReplacingDraft(){
+        val queue=PromptQueue()
+        val target=PromptTarget("","local",ModelEngine.Native,AgentMode.EXECUTE)
+        fun item(text:String)=PendingPrompt(text,target,path="Main.kt")
+        listOf("检查","构建","运行").forEachIndexed {i,t->queue.insert(i,item(t))}
+        queue.pause()
+        val actions=PromptActions(queue,item("未发送的草稿"),{_,_->false},{error("unexpected restore")})
+        show {
+            CompositionLocalProvider(LocalPromptActions provides actions){
+                Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
+                    contentAlignment=androidx.compose.ui.Alignment.BottomCenter){
+                    PromptDock {Spacer(Modifier.height(80.dp))}
+                }
+            }
+        }.use {
+            ui.onNodeWithContentDescription("提示词队列").performClick()
+            fun row(index:Int)=ui.onNodeWithTag("queued-$index")
+            row(2).performTouchInput {down(center)}
+            ui.mainClock.advanceTimeBy(780)
+            row(2).performTouchInput {moveTo(center.copy(y=center.y-height*1.9f));up()}
+            ui.runOnIdle {
+                assertEquals(listOf("运行","检查","构建"),queue.waiting.map {it.text})
+                assertTrue(queue.choosing)
+            }
+            row(1).performTouchInput {click()}
+            val editor=ui.onNodeWithContentDescription("编辑排队请求")
+            editor.assertIsDisplayed()
+            ui.onNodeWithContentDescription("提示词队列").assertDoesNotExist()
+            ui.onNodeWithTag("queue-viewport").assertDoesNotExist()
+            ui.onNodeWithText("检查").assertIsDisplayed()
+            editor.performTextReplacement("检查新配置")
+            ui.onNodeWithContentDescription("保存请求").performClick()
+            ui.runOnIdle {
+                assertEquals(item("检查新配置"),queue.waiting[1])
+                assertEquals("未发送的草稿",actions.draft.text)
+            }
+            row(0).performTouchInput {click()}
+            editor.performTextReplacement("取消修改")
+            ui.onNodeWithContentDescription("取消编辑").performClick()
+            row(0).performTouchInput {swipe(center,centerLeft.copy(x=width*.32f),durationMillis=260)}
+            ui.runOnIdle {assertEquals("运行",queue.waiting.first().text)}
+            row(1).performTouchInput {swipeLeft(durationMillis=820)}
+            ui.mainClock.advanceTimeBy(550)
+            ui.runOnIdle {
+                assertEquals(listOf("运行","构建"),queue.waiting.map {it.text})
+                assertTrue(queue.paused)
+            }
+            row(0).performTouchInput {swipeLeft()}
+            ui.mainClock.advanceTimeBy(550)
+            ui.runOnIdle {assertEquals(listOf("构建"),queue.waiting.map {it.text})}
+            row(0).performTouchInput {swipeLeft()}
+            ui.mainClock.advanceTimeBy(640)
+            ui.runOnIdle {
+                assertTrue(queue.waiting.isEmpty())
+                assertFalse(queue.choosing)
+            }
+        }
+    }
+
     @Test fun longPressRequiresAnExplicitQueuePosition(){
         val queue=PromptQueue()
         val target=PromptTarget("","local",ModelEngine.Native,AgentMode.EXECUTE)

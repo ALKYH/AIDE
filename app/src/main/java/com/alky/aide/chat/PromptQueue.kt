@@ -7,6 +7,9 @@ internal data class PromptTarget(val endpoint:String,val model:String,val engine
 internal data class PendingPrompt(val text:String,val target:PromptTarget,val path:String="",
     val files:List<ChatAttachment> = emptyList(),val devices:List<DeviceChatFile> = emptyList(),
     val workspace:WorkspaceView?=null){
+    // Stable for the life of this row, even if two prompts have identical text.
+    val rowKey=Any()
+    val queueable get()=ready && text.trimStart().takeWhile {!it.isWhitespace()}!="/device"
     val label get()=text.trim().ifEmpty {devices.joinToString {it.name}}
     val ready get()=text.isNotBlank() || devices.isNotEmpty()
 }
@@ -25,8 +28,20 @@ internal class PromptQueue {
     val next get()=if(paused || choosing)null else waiting.firstOrNull()
 
     fun insert(position:Int,item:PendingPrompt):Boolean {
-        if(!item.ready || position !in 0..waiting.size)return false
+        if(!item.queueable || position !in 0..waiting.size)return false
         waiting.add(position,item)
+        return true
+    }
+    fun move(from:Int,to:Int):Boolean {
+        if(from !in waiting.indices || to !in waiting.indices || from==to)return false
+        waiting.add(to,waiting.removeAt(from))
+        return true
+    }
+    fun edit(item:PendingPrompt,text:String):Boolean {
+        val index=waiting.indexOfFirst {it===item}
+        val updated=item.copy(text=text)
+        if(index<0 || !updated.queueable)return false
+        waiting[index]=updated
         return true
     }
     fun remove(index:Int){
