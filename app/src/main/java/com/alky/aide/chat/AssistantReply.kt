@@ -5,6 +5,7 @@ import android.graphics.Typeface
 import android.graphics.Canvas
 import android.graphics.Path
 import io.noties.markwon.ext.tables.TableSpan
+import io.noties.markwon.ext.tables.TableRowSpan
 import io.noties.markwon.core.spans.CodeSpan
 import io.noties.markwon.core.spans.BlockQuoteSpan
 import org.commonmark.node.Code
@@ -75,7 +76,45 @@ private class ChatTextView(context:Context):TextView(context){
     private val unit=resources.displayMetrics.density
     private var inline=emptyArray<CodeSpan>()
     private var tables=emptyArray<TableSpan>()
-    fun decorate(color:Int){
+    private var pending:(()->Unit)?=null
+    private var probe:Canvas?=null
+
+    fun submit(renderer:Markwon,document:Spanned,inlineColor:Int){
+        if(tag===document)return
+        tag=document
+        // Install on measure, once the real text width is known. Markwon 4.6
+        // initializes TableRowSpan cell layouts only on draw. Otherwise each
+        // new paragraph below a table briefly collapses every row to one line.
+        pending={
+            renderer.setParsedMarkdown(this,document)
+            decorate(inlineColor)
+        }
+        requestLayout()
+    }
+
+    override fun onMeasure(widthSpec:Int,heightSpec:Int){
+        val install=pending
+        if(install!=null){
+            pending=null
+            val document=tag as Spanned
+            val width=MeasureSpec.getSize(widthSpec)-compoundPaddingLeft-compoundPaddingRight
+            if(width>0 && MeasureSpec.getMode(widthSpec)==MeasureSpec.EXACTLY){
+                val rows=document.getSpans(0,document.length,TableRowSpan::class.java)
+                if(rows.isNotEmpty()){
+                    // A clipped, one-pixel strip supplies width without a full-size
+                    // bitmap. No invalidator is attached before setParsedMarkdown.
+                    val canvas=probe?.takeIf {it.width==width} ?: Canvas(android.graphics.Bitmap.createBitmap(
+                        width,1,android.graphics.Bitmap.Config.ARGB_8888)).also {it.clipRect(0,0,0,0);probe=it}
+                    val metrics=TextPaint(paint)
+                    for(row in rows)row.draw(canvas,document,document.getSpanStart(row),document.getSpanEnd(row),0f,0,0,0,metrics)
+                }
+            }
+            install()
+        }
+        super.onMeasure(widthSpec,heightSpec)
+    }
+
+    private fun decorate(color:Int){
         backgroundInk.color=color
         val spans=text as? Spanned ?: return
         inline=spans.getSpans(0,spans.length,CodeSpan::class.java)
@@ -430,10 +469,6 @@ private class InkReveal {
         if(view.textSize!=px)view.setTextSize(TypedValue.COMPLEX_UNIT_PX,px)
         val extra=(height-view.paint.fontSpacing).coerceAtLeast(0f)
         if(view.lineSpacingExtra!=extra)view.setLineSpacing(extra,1f)
-        if(view.tag!==styled){
-            renderer.setParsedMarkdown(view,styled)
-            view.decorate(inlineColor)
-            view.tag=styled
-        }
+        view.submit(renderer,styled,inlineColor)
     })
 }

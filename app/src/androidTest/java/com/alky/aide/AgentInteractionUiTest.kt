@@ -41,6 +41,50 @@ class AgentInteractionUiTest {
         if(android.os.Build.VERSION.SDK_INT>=33)android.graphics.RuntimeShader(flowShader)
     }
 
+    @Test fun streamingAfterTableKeepsEveryRenderedRowAtItsFinalHeight(){
+        val marker=ReplyReveal("tableTail",0,true)
+        val table="| 模块 | 详细结果 |\n| --- | --- |\n"+
+            "| 构建工具 | 已完成构建和签名并检查多个输出文件，长单元格应该换行 |\n"+
+            "| 测试 | 全部通过 |\n\n"
+        var body by mutableStateOf(table+"正文0")
+        var live by mutableStateOf(true)
+        show {Column {AssistantReply(body,rememberChatMarkdown(),marker,streaming=live)}}.use {scenario->
+            var target:android.widget.TextView?=null
+            ui.waitUntil(6000){
+                scenario.onActivity {activity->
+                    target=(activity.window.decorView as android.view.ViewGroup).descendants
+                        .filterIsInstance<android.widget.TextView>().firstOrNull {it.text.endsWith("正文0") && it.layout!=null}
+                }
+                target!=null
+            }
+            ui.waitForIdle()
+            val view=checkNotNull(target)
+            val tops=mutableListOf<Int>()
+            fun top():Int {
+                val layout=view.layout
+                return layout.getLineTop(layout.getLineForOffset(view.text.indexOf("正文")))
+            }
+            val before=ui.runOnUiThread {top()}
+            val observer=android.view.ViewTreeObserver.OnPreDrawListener {
+                if(view.layout!=null && view.text.contains("正文"))tops.add(top())
+                true
+            }
+            ui.runOnUiThread {view.viewTreeObserver.addOnPreDrawListener(observer)}
+            try {
+                repeat(8){i->
+                    val tail="继续追加说明"+i
+                    ui.runOnUiThread {body+="\n\n"+tail;if(i==7)live=false}
+                    ui.waitUntil(4000){ui.runOnUiThread {view.text.endsWith(tail)}}
+                }
+                ui.waitForIdle()
+                ui.runOnUiThread {
+                    assertTrue(tops.size>=8)
+                    assertEquals(listOf(before),tops.distinct())
+                }
+            } finally {ui.runOnUiThread {view.viewTreeObserver.removeOnPreDrawListener(observer)}}
+        }
+    }
+
     @Test fun streamingMarkdownHoldsSpaceUntilFinalLayout(){
         val marker=ReplyReveal("table",0,true)
         var body by mutableStateOf("未完成的表格\n\n"+"| 模块 | 检查结果 |\n".repeat(12))
