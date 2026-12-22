@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +46,8 @@ internal class ConversationRows {
     }
 }
 
-@Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,bottomInset:androidx.compose.ui.unit.Dp=0.dp) {
+@Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
+    bottomInset:Dp=0.dp,scene:GraphicsLayer?=null) {
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
     val cache=actions?.data?.rows ?: remember {ConversationRows()}
@@ -229,7 +232,9 @@ internal class ConversationRows {
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}, state=list,contentPadding=PaddingValues(bottom=bottomInset)) {
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}
+            .conversationEdges(list,scene,(bottomInset-ComposerGap).coerceAtLeast(0.dp),recent),
+            state=list,contentPadding=PaddingValues(bottom=bottomInset)) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
                 message(visibleRows[i])
             }

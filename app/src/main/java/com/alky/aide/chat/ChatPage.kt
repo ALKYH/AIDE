@@ -52,7 +52,7 @@ val studioSkills=listOf(
         busy || building -> ChatSignal.Running
         else -> ChatSignal.Idle
     }
-    ChatStack(transcript.isNotBlank() && !asking,history={area,inset->
+    ChatStack(transcript.isNotBlank() && !asking,history={area,inset,scene->
         if(transcript.isBlank())Column(area.padding(bottom=inset).verticalScroll(rememberScrollState()),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
             val colors=MaterialTheme.colorScheme
@@ -79,7 +79,7 @@ val studioSkills=listOf(
                 }
             }
             Spacer(Modifier.height(WorkbenchGap))
-        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset)
+        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset,scene=scene)
     }) {layer,origin->
         if(c?.question!=null && c.openQuestion!=null){
             key(c.question){QuestionDock(c.question,c.openQuestion,stop)}

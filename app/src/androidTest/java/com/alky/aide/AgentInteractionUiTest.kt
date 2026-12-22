@@ -4,6 +4,11 @@ import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.view.descendants
 import androidx.compose.ui.Modifier
@@ -146,6 +151,35 @@ class AgentInteractionUiTest {
             timeline.savePlan("alpha",emptyList())
             assertTrue(timeline.readPlan("alpha").isEmpty())
         }finally {context.deleteSharedPreferences(key)}
+    }
+
+    @Test fun conversationContrastFollowsScrollAndResizing(){
+        val list=LazyListState()
+        var height by mutableStateOf(260.dp)
+        show {
+            Box(Modifier.safeDrawingPadding()){
+                LazyColumn(Modifier.width(180.dp).height(height).testTag("edges").background(Color.White)
+                    .conversationEdges(list,null,0.dp,false),state=list){
+                    items(24){Spacer(Modifier.fillMaxWidth().height(60.dp).background(Color.Black))}
+                }
+            }
+        }.use {
+            fun checkEdges(first:Boolean,last:Boolean){
+                ui.waitForIdle()
+                val image=ui.onNodeWithTag("edges").captureToImage().asAndroidBitmap()
+                fun lightness(y:Int)=android.graphics.Color.red(image.getPixel(image.width/2,y))
+                if(first)assertTrue(lightness(2)<15) else assertTrue(lightness(2)>210)
+                if(last)assertTrue(lightness(image.height-3)<15) else assertTrue(lightness(image.height-3)>210)
+                assertTrue(lightness(image.height/2)<15)
+            }
+            checkEdges(true,false)
+            ui.runOnIdle {list.requestScrollToItem(5)}
+            checkEdges(false,false)
+            ui.runOnIdle {height=132.dp}
+            checkEdges(false,false)
+            ui.runOnIdle {list.requestScrollToItem(23)}
+            checkEdges(false,true)
+        }
     }
 
     @Test fun markdownUsesChatScaleAndKeepsBothGutters(){

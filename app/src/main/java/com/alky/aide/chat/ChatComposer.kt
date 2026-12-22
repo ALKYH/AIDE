@@ -35,20 +35,19 @@ internal enum class ChatSignal(val description:String,val tint:Color){
     Done("已完成",Color(0xff75a6ec))
 }
 
+internal val ComposerGap=10.dp
+
 // Sample only the sibling list, never the dock's layer which also contains this input.
 @Composable internal fun ColumnScope.ChatStack(
-    capture:Boolean,history:@Composable (Modifier,Dp)->Unit,composer:@Composable (GraphicsLayer?,()->Offset)->Unit
+    capture:Boolean,history:@Composable (Modifier,Dp,GraphicsLayer?)->Unit,composer:@Composable (GraphicsLayer?,()->Offset)->Unit
 ){
     val density=LocalDensity.current
     val layer=if(capture && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated)rememberGraphicsLayer() else null
     var origin by remember {mutableStateOf(Offset.Zero)}
     var pixels by remember {mutableIntStateOf(0)}
     Box(Modifier.fillMaxWidth().weight(1f)){
-        val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}.drawWithContent {
-            layer.record {this@drawWithContent.drawContent()}
-            drawLayer(layer)
-        }
-        history(Modifier.fillMaxSize().then(sample),with(density){pixels.toDp()}+10.dp)
+        val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}
+        history(Modifier.fillMaxSize().then(sample),with(density){pixels.toDp()}+ComposerGap,layer)
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged {pixels=it.height}){
             composer(layer){origin}
         }
