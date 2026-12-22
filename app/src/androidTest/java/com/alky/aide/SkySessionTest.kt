@@ -29,6 +29,7 @@ class SkySessionTest {
         val mode=InstrumentationRegistry.getArguments().getString("skySession")
         assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt","long","pause"))
         val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val direct=InstrumentationRegistry.getArguments().getString("controlsOnly")=="1"
         val access=InstrumentationRegistry.getArguments().getString("skyAccess")=="1"
         if(access)InstrumentationRegistry.getInstrumentation().getUiAutomation(
             android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -58,6 +59,10 @@ class SkySessionTest {
             for(i in 0 until items.length()){
                 val m=items.getJSONObject(i)
                 val parts=m.optJSONArray("content")
+                if(direct && !live && m.optString("role")=="user"){
+                    val info=m.optString("content").substringAfterLast('\n')
+                    if(info.startsWith("{"))frame=JSONObject(info)
+                }
                 if(parts!=null)for(j in 0 until parts.length()){
                     val part=parts.getJSONObject(j)
                     if(part.has("image_url")){
@@ -65,12 +70,13 @@ class SkySessionTest {
                         require(url.startsWith("data:image/jpeg;base64,/9j/"))
                         images++
                     }
-                    if(part.optString("text").startsWith("{"))frame=JSONObject(part.getString("text"))
+                    val item=part.optString("text").substringAfterLast('\n')
+                    if(item.startsWith("{"))frame=JSONObject(item)
                 }
                 if(m.optString("role")=="tool" || m.optString("type")=="function_call_output")
                     frame=JSONObject(m.getString(if(live)"output" else "content"))
             }
-            require(images==1)
+            require(images==if(direct)0 else 1)
             val current=checkNotNull(frame)
             val controls=current.getString("controls")
             val n=Regex("Count = (\\d+)").find(controls)?.groupValues?.get(1)?.toInt() ?: 0
@@ -119,7 +125,7 @@ class SkySessionTest {
             check(LocalSpeechModel.installed(context)){LocalSpeechModel.notice}
         }
         val request=SkyRequest(if(mode=="refresh")"计数到三" else "点击 Count $goal 次",handoff)
-        val config=SkyLaunch(interrupt,"fixture",base,"",false,ModelEngine.Native,accessibility=access,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
+        val config=SkyLaunch(interrupt,"fixture",base,"",false,ModelEngine.Native,accessibility=access,controlsOnly=direct,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
             speechSource={ctx,ready,onset,partial->
                 withContext(Dispatchers.IO){
                     LocalSpeechModel.useModel(ctx){model->
@@ -151,6 +157,11 @@ class SkySessionTest {
             ActivityScenario.launch<Studio>(Intent(context,Studio::class.java).setAction(Intent.ACTION_SEND)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
                 scenario.onActivity {activity->
+                    if(direct){
+                        start.complete(SystemClock.elapsedRealtime())
+                        SkyDeviceService.start(activity,config,null,request)
+                        return@onActivity
+                    }
                     val launcher=activity.activityResultRegistry.register("sky.test",ActivityResultContracts.StartActivityForResult()){
                         check(it.resultCode==Activity.RESULT_OK)
                         start.complete(SystemClock.elapsedRealtime())

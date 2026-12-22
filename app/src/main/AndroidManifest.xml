@@ -9,6 +9,7 @@
  <uses-permission android:name="android.permission.WAKE_LOCK"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
  <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -46,7 +47,10 @@
    <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
    <meta-data android:name="android.accessibilityservice" android:resource="@xml/sky_accessibility"/>
  </service>
- <service android:name=".SkyDeviceService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="mediaProjection|microphone"/>
+ <service android:name=".SkyDeviceService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="mediaProjection|microphone|specialUse">
+  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+      android:value="User-initiated cross-app phone-use session with visible controls and stop action, without screen capture"/>
+ </service>
  <service android:name=".TurnService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync"/>
  <service android:name=".CodexService" android:process=":codex" android:exported="false"/>
  </application></manifest>

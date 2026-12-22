@@ -57,6 +57,7 @@ internal fun skyCall(answer:JSONObject,tools:Set<String>):SkyCall? {
 internal fun skyInitialRequest(task:String,frame:SkyFrame):JSONObject {
     val info=JSONObject().put("frame",frame.id).put("width",480).put("height",800)
         .put("controls",frame.controls).put("changed",JSONObject.NULL)
+    if(frame.controlsOnly)return msg("user",task+"\n"+info.toString())
     val parts=JSONArray().put(JSONObject().put("type","text").put("text",task))
         .put(JSONObject().put("type","text").put("text",info.toString()))
         .put(JSONObject().put("type","image_url").put("image_url",
@@ -73,6 +74,7 @@ internal fun expireSkyFrame(history:JSONArray,task:String){
     }else{
         check(last.getString("role")=="tool")
         last.remove("aideSkyJpeg")
+        last.remove("aideControlsOnly")
         val changed=JSONObject(last.getString("content")).opt("changed") ?: JSONObject.NULL
         last.put("content",JSONObject().put("expired",true).put("changed",changed).toString())
     }
@@ -129,7 +131,7 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,l
                 }
                 messages.put(msg("tool",text).put("tool_call_id",pending))
                 pending=null
-                if(latest){
+                if(latest && !m.optBoolean("aideControlsOnly")){
                     val jpeg=m.getString("aideSkyJpeg")
                     require(jpeg.startsWith("/9j/") && jpeg.length in 32..310000)
                     val url=JSONObject().put("url","data:image/jpeg;base64,$jpeg")

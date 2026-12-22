@@ -34,7 +34,7 @@ private val launchAndTap=Regex("""^(?:打开|进入|启动|open\s+|launch\s+)\s*
 internal fun SkyTarget.tapInstruction(task:String):String {
     val parts=launchAndTap.matchEntire(task.trim())?.groupValues ?: return task
     val name=parts[1].trim().trim('「','」','“','”','"')
-    if(name!=pkg && !name.equals(label,true))return task
+    if(name!=pkg && !name.equals(label,true) && aliases.none {it.equals(name,true)})return task
     return if(SkyQuickTap.parse(parts[2])!=null)parts[2] else task
 }
 

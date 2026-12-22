@@ -42,8 +42,9 @@ internal object ProjectCommands {
     private fun <T> worker(block:()->T)=FutureTask(block).also { task ->
         Thread(task,"AIDE-device-io").apply {isDaemon=true;start()}
     }
+    fun rootCommand(args:List<String>)=listOf("su","-c","exec "+args.joinToString(" "){"'"+it.replace("'","'\\''")+"'"})
     private fun execute(args:List<String>,input:InputStream?=null,root:Boolean=false):String {
-        val cmd=if(root) listOf("su","-c","exec "+args.joinToString(" "){"'"+it.replace("'","'\\''")+"'"}) else args
+        val cmd=if(root)rootCommand(args) else args
         val process=ProcessBuilder(cmd).redirectErrorStream(true).start()
         try {
             val output=worker {

@@ -29,6 +29,20 @@ class SkyApiTest {
                 .put("function",JSONObject().put("name",name).put("arguments",args))))
     private fun image(id:String,c:String)=SkyReceipt("",SkyFrame(id,"/9j/"+c.repeat(48),"untrusted"),true).toolResult(id)
     private val history=JSONArray().put(msg("user","Tap one")).put(request("first")).put(image("first","A"))
+    @Test fun controlsOnlyFramesRoundTripWithoutImages(){
+        val frame=SkyFrame("node","","button [10,20,60,90] Open",controlsOnly=true)
+        val h=JSONArray().put(msg("system","device")).put(skyInitialRequest("Read",frame))
+        val first=skyChatRequest("m",h,tools).toString()
+        assertTrue(first.contains("Open"))
+        assertFalse(first.contains("image_url"))
+        expireSkyFrame(h,"Read")
+        h.put(request("step")).put(SkyReceipt("",frame.copy(controls="Result"),true).toolResult("step"))
+        val next=skyChatRequest("m",h,tools).toString()
+        assertTrue(next.contains("Result"))
+        assertFalse(next.contains("Open") || next.contains("image_url") || next.contains("aideControlsOnly"))
+        h.getJSONObject(3).remove("aideControlsOnly")
+        assertThrows(org.json.JSONException::class.java){skyChatRequest("m",h,tools)}
+    }
     @Test fun realtimeOnlyIncludesCurrentFrameAndAllowedTools(){
         val url=skyRealtimeUrl("https://example.com/service/v1/responses","gpt-realtime")
         assertEquals("https://example.com/service/v1/realtime?model=gpt-realtime",url.toString())
