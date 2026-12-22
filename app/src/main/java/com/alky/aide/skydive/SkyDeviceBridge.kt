@@ -152,9 +152,9 @@ internal object SkyDeviceRules {
     }
 }
 
-internal class SkyDeviceBridge(preferLive:Boolean=true) {
+internal class SkyDeviceBridge(preferLive:Boolean=true,private val viaSu:Boolean=false) {
     private val treeLock=Any()
-    private var useLive=preferLive
+    private var useLive=preferLive && !viaSu
     private var reader:SkyLiveTree?=null
     internal val liveConnected get()=synchronized(treeLock){reader!=null}
     private val epoch=java.util.concurrent.atomic.AtomicLong()
@@ -187,7 +187,9 @@ internal class SkyDeviceBridge(preferLive:Boolean=true) {
 
     private fun run(args:List<String>,timeout:Long=4):String {
         check(!cancelled){"会话已结束"}
-        val process=ProcessBuilder(args).redirectErrorStream(true).start()
+        // The su fallback uses the same fixed window/tree/input operations.
+        val command=if(viaSu)ProjectCommands.rootCommand(args) else args
+        val process=ProcessBuilder(command).redirectErrorStream(true).start()
         val output=FutureTask {
             process.inputStream.bufferedReader().use {reader->
                 val out=StringBuilder()

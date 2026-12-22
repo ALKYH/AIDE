@@ -39,7 +39,7 @@ internal interface SkyInput {
     val ready:Boolean
     fun skyForeground():String
     fun skyWindow(pkg:String,uid:Int):String
-    fun skyObserve(pkg:String,uid:Int,key:String):String
+    suspend fun skyObserve(pkg:String,uid:Int,key:String):String
     suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)
     fun skyInterrupt()
     fun skyCancel()
@@ -48,21 +48,38 @@ internal class BrokerInput(private val remote:IProjectDevice):SkyInput {
     override val ready get()=runCatching {DeviceAccess.brokerReady()}.getOrDefault(false)
     override fun skyForeground():String=remote.skyForeground()
     override fun skyWindow(pkg:String,uid:Int):String=remote.skyWindow(pkg,uid)
-    override fun skyObserve(pkg:String,uid:Int,key:String):String=remote.skyObserve(pkg,uid,key)
+    override suspend fun skyObserve(pkg:String,uid:Int,key:String):String=remote.skyObserve(pkg,uid,key)
     override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)=
         remote.skyAct(ticket,op,x,y,endX,endY,text)
     override fun skyInterrupt()=remote.skyInterrupt()
     override fun skyCancel()=remote.skyCancel()
 }
 
-// Resolve the user's confirmed step against fresh semantic controls only.
+// Only when the user selects Root without a root broker. Each command
+// remains subject to the device's su grant.
+internal class RootInput:SkyInput {
+    private val caller=android.os.Process.myUid()
+    private val bridge=SkyDeviceBridge(viaSu=true)
+    @Volatile private var stopped=false
+    override val ready get()=!stopped
+    override fun skyForeground()=bridge.foreground(caller)
+    override fun skyWindow(pkg:String,uid:Int)=bridge.window(pkg,uid,caller)
+    override suspend fun skyObserve(pkg:String,uid:Int,key:String)=bridge.observe(pkg,uid,key,caller)
+    override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)=
+        bridge.act(ticket,op,x,y,endX,endY,text,caller)
+    override fun skyInterrupt()=bridge.interrupt()
+    override fun skyCancel(){stopped=true;bridge.cancel()}
+}
+
+// Resolve each step against fresh semantic controls only.
 internal class AccessibilityInput(private val service:SkyAccessibility,private val size:Point):SkyInput {
-    private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val top:Int,val bottom:Int)
+    private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val top:Int,val bottom:Int,val editor:Boolean,val bounds:Rect)
     private data class Pending(val ticket:String,val screen:Screen,val time:Long=SystemClock.elapsedRealtime())
     private val pending=AtomicReference<Pending?>()
     @Volatile private var stopped=false
     override val ready get()=!stopped && SkyAccessibility.connected===service
-    override fun skyInterrupt(){pending.set(null)}
+    @Volatile private var observedWindow:String?=null
+    override fun skyInterrupt(){pending.set(null);observedWindow=null}
     override fun skyCancel(){stopped=true;skyInterrupt()}
     private fun active():Window {
         check(ready && !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
@@ -76,12 +93,14 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val rect=bounds(win)
         check(win.root?.packageName?.toString()==pkg && service.skyTarget(pkg)?.uid==uid)
         check(rect.left==0 && rect.right==size.x && rect.top in 0..size.y/8 && rect.bottom>=size.y*7/8)
-        return "$pkg:$uid:${win.id}:$rect"
+        // Launch animations temporarily resize the same window. Its ID is
+        // stable, while the full geometry remains part of each input ticket.
+        return "$pkg:$uid:${win.id}"
     }
     private fun inspect(pkg:String,uid:Int,key:String,collect:(Node,Rect)->Unit={_,_->}):Screen {
         val win=active()
         val root=checkNotNull(win.root)
-        check(key=="$pkg:$uid:${win.id}:${bounds(win)}" && root.packageName?.toString()==pkg)
+        check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg)
         val w=size.x
         val h=size.y
         val top=bounds(win).top*800/h
@@ -89,11 +108,19 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             .map {bounds(it).top}.plus(bounds(win).bottom).min()*800/h
         val lines=StringBuilder()
         var count=0
+        var editor=false
         fun visit(node:Node,depth:Int){
             if(android.os.Build.VERSION.SDK_INT<33)check(node.refresh()){skyStaleFrame}
             check(++count<=1800 && depth<=60){"页面过于复杂"}
             check(!node.isPassword){"密码页面已停止操作"}
             if(node.isVisibleToUser){
+                if(android.os.Build.VERSION.SDK_INT>=34)check(!node.isAccessibilityDataSensitive){"敏感控件已停止操作"}
+                if(node.isEditable && node.isFocused && node.isEnabled && node.packageName?.toString()==pkg){
+                    editor=true
+                    if(listOfNotNull(node.viewIdResourceName,node.hintText,node.contentDescription).any {
+                        it.contains("search",true) || it.contains("搜索") || it.contains("查找")
+                    })lines.append("Focused search field\n")
+                }
                 val raw=if(node.isEditable)"[input]" else node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}
                 check(!sensitiveLabel.containsMatchIn(raw)){"敏感页面已停止操作"}
                 val r=Rect().also {node.getBoundsInScreen(it)}
@@ -110,14 +137,26 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         }
         visit(root,0)
         check(skyWindow(pkg,uid)==key)
-        return Screen(pkg,uid,key,lines.toString(),top,bottom)
+        return Screen(pkg,uid,key,lines.toString(),top,bottom,editor,bounds(win))
     }
-    override fun skyObserve(pkg:String,uid:Int,key:String):String {
-        val frame=inspect(pkg,uid,key)
+    override suspend fun skyObserve(pkg:String,uid:Int,key:String):String {
+        var frame=inspect(pkg,uid,key)
+        // WindowManager can still animate the launch after the app takes focus.
+        // Settle the first observation locally before spending a model round.
+        if(observedWindow!=key){
+            for(attempt in 0..2){
+                delay(48)
+                val next=inspect(pkg,uid,key)
+                val stable=next==frame && next.controls.isNotBlank()
+                frame=next
+                if(stable)break
+            }
+            observedWindow=key
+        }
         val id=UUID.randomUUID().toString()
         pending.set(Pending(id,frame))
         return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
-            .put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
+            .put("editor",frame.editor).put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
     }
     override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String){
         val prior=checkNotNull(pending.getAndSet(null)){skyStaleFrame}

@@ -30,7 +30,7 @@ internal object DeviceAccess {
         }
     }.getOrDefault("连接已断开")
 
-    private fun rootBroker()=runCatching {brokerReady() && Shizuku.getUid()==0}.getOrDefault(false)
+    internal fun rootBroker()=runCatching {brokerReady() && Shizuku.getUid()==0}.getOrDefault(false)
     internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
         check(brokerReady()){brokerStatus()}
         val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))

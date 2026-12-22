@@ -31,6 +31,8 @@ class SkydiveTest {
         assertNull(phoneChannel("Shizuku",false,true))
         assertNull(phoneChannel("无障碍",true,false))
         assertEquals("无障碍",phoneChannel("无障碍",true,true))
+        assertEquals("Root",phoneChannel("Root",false,true))
+        assertEquals("Root",phoneChannel("Root",true,false))
         assertNull(phoneChannel("unknown",true,true))
     }
 

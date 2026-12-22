@@ -267,6 +267,7 @@ internal class CodexRpc(
         val success=receipt.getBoolean("aideToolSucceeded")
         items.put(obj("type" to "inputText","text" to receipt.getString("content")))
         if(session.skydive){
+            receipt.remove("aideControlsOnly")
             val jpeg=receipt.remove("aideSkyJpeg") as? String
             if(success && jpeg!=null)items.put(obj("type" to "inputImage","imageUrl" to "data:image/jpeg;base64,$jpeg"))
         }else if(success)for(i in index+1 until history.length()){

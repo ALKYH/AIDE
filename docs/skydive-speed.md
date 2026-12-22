@@ -1,5 +1,20 @@
 # phone-use · Android 手机操作延迟
 
+## 默认直连与屏幕共享
+
+Android 17（API 37）x86_64 模拟器，用 [PhoneFlowTest](../app/src/androidTest/java/com/alky/aide/PhoneFlowTest.kt) 在相同对话中交替打开时钟和文件，各四轮。两组都用无障碍通道。计时从点击发送到核验前台后写入对话，不含输入草稿和两轮间隔。这组操作在本机完成，不包含在线推理。
+
+| 模式 | 完成 | 首次请求 | 其余 7 次中位数 | 后续范围 |
+| --- | --- | ---: | ---: | ---: |
+| 默认读取控件 | 8/8 | 1341 ms | 1170 ms | 863–1305 ms |
+| 开启共享 | 8/8 | 6757 ms，含手动确认 | 1642 ms | 1124–1991 ms |
+
+首次请求含服务启动，手动确认时间不可复现。后续请求中位数在这组样本里降低约 29%。两组撤销访问权限后都结束会话。另一次无障碍测试每轮追加「打开 Sky Test，点击 Count」，共完成 12/12 条指令，实际计数从 0 变为 4。直连期间检查系统 MediaProjection 状态为空。使用本地 HTTPS 模拟模型跑通三次工具点击和最终核验，5 次请求都检查了没有图片。该用例模拟工具转交，人工确认了每次点击。
+
+[SkyBridgeBenchmark](../app/src/androidTest/java/com/alky/aide/SkyBridgeBenchmark.kt) 在同一模拟器的 UID 0 测试进程中调用生产设备桥。实时控件连接和逐次导出控件树各完成 6 次计数点击，含事前检查、执行、等待和复查的中位耗时分别为 266 ms 和 4240 ms。两组均拒绝重放旧凭据、打断后继续操作及读取安全窗口。这个基准不含对话、Root 授权管理器、Shizuku 进程连接或模型推理。只有 su 的设备使用较慢的逐次导出路径，有条件时优先选择无障碍或已授权的实时控件通道。
+
+这些数据是小样本回归记录，不能推算特定实体机的延迟和可靠性。
+
 ## phone-use 与 OpenAI 桌面版 Skydive 的区别
 
 [OpenAI 对 Skydive 的技术说明](https://openai.com/index/meet-skydive/)介绍了桌面版 ChatGPT，并在 12 月 18 日补充了 Windows 支持。模型能在动作执行期间持续接收画面，还能直接接收语音 token。服务端推理和设备端控制都做了实时优化。在本机的 [Codex 开源版本 ae78265f08](https://github.com/openai/codex/tree/ae78265f08) 中能看到 Computer Use 配置和工具调度代码，未找到同名的完整 Skydive 实现。公开资料无法确定其具体帧率、编码器和内部传输协议。
@@ -7,13 +22,13 @@
 | 环节 | AIDE Android |
 | --- | --- |
 | 输入 | 文字、本地语音起始打断和听写。暂停后的草稿由用户确认。 |
-| 画面 | MediaProjection 在本机获取画面。按需遮挡悬浮窗、系统边缘和键盘，发送 480 × 800 JPEG、控件和一次性帧 ID。不会连续上传视频或麦克风音频。 |
-| 推理 | 可选 [Realtime WebSocket](https://developers.openai.com/api/docs/guides/voice-websockets?voice-api=realtime) 复用同一任务的连接，按[独立响应和图像输入](https://developers.openai.com/api/docs/guides/realtime-conversations)传入最新画面。Native 使用 Chat Completions。Codex Rust 通过临时 App Server 线程的动态工具与 Responses 通信。首条请求附带画面。单步工具一次执行一个动作，多步规划则允许模型给出一段受约束的语义步骤。设备逐步读取新画面并核验，计划结束或无法继续时再发送当前画面。 |
-| 执行 | 已授权的 Shizuku 服务在每步之前复查前台、UID、窗口边界、控件摘要、敏感区域和帧时效。拒绝过期和重复的操作，不自动重放结果不明的动作。 |
+| 画面 | 默认直接读取控件和坐标，不创建屏幕共享。手动开启共享后，MediaProjection 在本机获取画面。按需遮挡悬浮窗、系统边缘和键盘，发送 480 × 800 JPEG、控件和一次性帧 ID。不会连续上传视频或麦克风音频。 |
+| 推理 | 可选 [Realtime WebSocket](https://developers.openai.com/api/docs/guides/voice-websockets?voice-api=realtime) 复用同一任务的连接，按[独立响应和图像输入](https://developers.openai.com/api/docs/guides/realtime-conversations)传入最新画面。Native 使用 Chat Completions。Codex Rust 通过临时 App Server 线程的动态工具与 Responses 通信。首条请求附带控件与可选图片。单步工具一次执行一个动作，多步规划则允许模型给出一段受约束的语义步骤。设备逐步读取新画面并核验，计划结束或无法继续时再发送当前画面。 |
+| 执行 | 无障碍、已授权的 Shizuku 或 Root 通道在每步之前复查前台、UID、窗口边界、控件摘要、敏感区域和帧时效。拒绝过期和重复的操作，不自动重放结果不明的动作。 |
 
 ## 对照与取舍
 
-[官方技术说明](https://openai.com/index/meet-skydive/)披露了实时视频和语音输入，以及推理栈和设备控制端的共同优化。没有公开能证明桌面版采用本文的 JSON 计划协议。Android 的优化重点是减少等待远端模型的次数。画面变化由本地亮度采样通知执行器，小范围文字变化通过超时后重读控件兜底。查询结果出现前不会把每个加载画面都上传。每次实际输入仍检查最新窗口与控件树，拒绝重复使用旧帧。复杂页面和不支持的动作仍会回到单步模型控制。
+[官方技术说明](https://openai.com/index/meet-skydive/)披露了实时视频和语音输入，以及推理栈和设备控制端的共同优化。没有公开能证明桌面版采用本文的 JSON 计划协议。Android 的优化重点是减少等待远端模型的次数。开启共享后，画面变化由本地亮度采样通知执行器，小范围文字变化通过超时后重读控件兜底。查询结果出现前不会把每个加载画面都上传。每次实际输入仍检查最新窗口与控件树，拒绝重复使用旧帧。复杂页面和不支持的动作仍会回到单步模型控制。
 
 ## 实时路径复测方法
 

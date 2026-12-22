@@ -26,7 +26,7 @@ internal data class SkyTarget(val label:String,val pkg:String,val uid:Int){
         private set
     fun localized(names:List<String>)=apply {aliases=names}
 }
-// A projection belongs to a conversation. Requests carry their own origin and
+// A session belongs to a conversation. Requests carry their own origin and
 // optional result sink, never a persistent list of allowed launcher packages.
 internal data class SkyRequest(val task:String,val handoff:PhoneHandoff?=null,val fromChat:Boolean=true)
 internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
@@ -34,7 +34,7 @@ internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
     val chatModel:String=model,val channel:String="自动",val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
     val accessibility:Boolean=false,val binding:SkyBinding?=null,val plans:Boolean=false,val streamPlans:Boolean=true,
-    val clientFactory:(()->TurnEngine)?=null,
+    val controlsOnly:Boolean=true,val clientFactory:(()->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
     })
@@ -153,6 +153,7 @@ internal fun SharedPreferences.setPhoneAccess(value:String){
 }
 
 internal fun phoneChannel(channel:String,broker:Boolean,accessibility:Boolean):String?=when {
+    channel=="Root" -> "Root"
     (channel=="自动" || channel=="Shizuku") && broker -> "Shizuku"
     (channel=="自动" || channel=="无障碍") && accessibility -> "无障碍"
     else -> null
@@ -161,10 +162,12 @@ internal fun phoneChannel(channel:String,broker:Boolean,accessibility:Boolean):S
 internal fun SharedPreferences.activePhoneChannel()=phoneChannel(getString("phone.channel","自动").orEmpty(),
     runCatching {DeviceAccess.brokerReady()}.getOrDefault(false),SkyAccessibility.connected!=null)
 
+internal fun SharedPreferences.controlsOnly()=getString("phone.share","off")!="on"
+
 internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
     if(binding==null)return true
     return prefs.phoneAccess()==(if(readOnly)phoneWatch else phoneControl) &&
-        prefs.getString("phone.channel","自动")==channel &&
+        prefs.getString("phone.channel","自动")==channel && prefs.controlsOnly()==controlsOnly &&
         prefs.getString("url","")==endpoint && prefs.getString("modelEngine",ModelEngine.Native.name)==engine.name &&
         prefs.getString("chatModel",prefs.getString("model","").orEmpty().ifBlank {offlineModel})==chatModel &&
         (!voice || prefs.getString("phone.voice","off")=="on") &&
@@ -183,13 +186,8 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
         android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
         dismiss()
     }
-    val capture=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
-        val config=pending
-        pending=null
-        val data=result.data
-        if(config==null || result.resultCode!=Activity.RESULT_OK || data==null){
-            fail("未共享屏幕，任务未启动")
-        }else try {
+    fun launchSession(config:SkyLaunch,data:Intent?){
+        try {
             check(handoff?.result?.isActive!=false && binding==SkyBinding.current(context)){"当前对话已切换"}
             check(config.validFor(settings)){"手机操作设置已改变，请重试"}
             SkyDeviceService.start(context,config,data,request)
@@ -197,6 +195,14 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             started()
             dismiss()
         }catch(e:Exception){fail(e.message ?: "无法启动手机操作")}
+    }
+    val capture=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+        val config=pending
+        pending=null
+        val data=result.data
+        if(config==null || result.resultCode!=Activity.RESULT_OK || data==null){
+            fail("未共享屏幕，任务未启动")
+        }else launchSession(config,data)
     }
     LaunchedEffect(request){
         if(pending!=null)return@LaunchedEffect
@@ -227,12 +233,17 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             if(live)skyRealtimeUrl(endpoint,selected) else if(configured)skyServiceUrl(engine,endpoint)
             val voice=settings.getString("phone.voice","off")=="on" && hasMicrophonePermission(context) && SpeechOptions(context).preferred!=null
             val debug=context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
-            pending=SkyLaunch(voice,selected,endpoint,if(configured)key() else "",readOnly,engine,
+            val config=SkyLaunch(voice,selected,endpoint,if(configured)key() else "",readOnly,engine,
                 chatModel=model,channel=settings.getString("phone.channel","自动").orEmpty(),
                 lowEffort=!live && "low" in effortLevels && settings.getString("phone.low."+chatDigest("$engine:$endpoint:$model"),"off")=="on",
                 realtime=live,quickTap=quick,bargeIn=voice && SpeechOptions(context).preferred==SpeechEngine.Vosk && settings.getString("phone.barge","off")=="on",
-                accessibility=channel=="无障碍",binding=binding,streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
-                plans=settings.getString("phone.plan","on")=="on" && configured && channel!="无障碍" && !readOnly)
+                controlsOnly=settings.controlsOnly(),accessibility=channel=="无障碍",binding=binding,streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
+                plans=settings.getString("phone.plan","on")=="on" && configured && (channel!="无障碍" || settings.controlsOnly()) && !readOnly)
+            if(config.controlsOnly){
+                launchSession(config,null)
+                return@LaunchedEffect
+            }
+            pending=config
             val manager=context.getSystemService(MediaProjectionManager::class.java)
             capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                 MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

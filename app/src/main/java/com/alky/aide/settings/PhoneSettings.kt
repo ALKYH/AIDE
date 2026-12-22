@@ -30,6 +30,7 @@ import rikka.shizuku.Shizuku
     val groups by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
     val denied by pref(settings,"agentDeniedTools","")
     val access=remember(mode,groups,denied){settings.phoneAccess()}
+    var share by pref(settings,"phone.share","off")
     var channel by pref(settings,"phone.channel","自动")
     var voice by pref(settings,"phone.voice","off")
     var interrupt by pref(settings,"phone.barge","off")
@@ -86,17 +87,18 @@ import rikka.shizuku.Shizuku
     }
     SettingsSection("手机操作"){
         SettingsChoice("访问权限",listOf(phoneOff,phoneWatch,phoneControl),access,
-            "共享画面和控件文字会发给模型。\n允许操作后可跨应用点击和输入。"){value->
+            "模型任务会发送控件文字和位置。\n允许操作后可自动跨应用操作。"){value->
             settings.setPhoneAccess(value)
             note=""
         }
         SettingsLink("model","模型服务",service){go("模型服务")}
     }
     SettingsSection("设备授权"){
-        SettingsChoice("操作通道",listOf("自动","Shizuku","无障碍"),channel,
+        SettingsChoice("操作通道",listOf("自动","Shizuku","无障碍","Root"),channel,
             when(active){
-                "Shizuku"->"Shizuku 已就绪"
-                "无障碍"->if(access==phoneControl)"无障碍已就绪 · 逐步确认" else "无障碍已就绪"
+                "Root"->"优先使用 Root Shizuku / Sui。仅用 su 时速度较慢，需管理器授权"
+                "Shizuku"->"Shizuku / Sui 已就绪"
+                "无障碍"->"无障碍已就绪"
                 else->"选择一种通道即可，自动优先使用 Shizuku"
             }){channel=it;note=""}
         if(channel!="无障碍" && !broker && active==null)SettingsAction("授权 Shizuku",DeviceAccess.brokerStatus()){
@@ -125,6 +127,9 @@ import rikka.shizuku.Shizuku
             if(SpeechOptions(context).preferred==SpeechEngine.Vosk)
                 SettingsSwitch("说话打断",interrupt=="on",summary="执行时使用本机麦克风监听"){interrupt=if(it)"on" else "off"}
             else SettingsLink("mic","语音识别","使用本地 Vosk 可开启说话打断"){go("语音识别")}
+        }
+        SettingsSwitch("共享屏幕画面",share=="on",summary=if(share=="on")"每次会话由系统确认，模型可接收截图" else "直接读取控件，无需共享。看图任务可开启"){on->
+            share=if(on)"on" else "off"
         }
         SettingsAction(if(advanced)"收起执行偏好" else "执行偏好",if(configured)"多步规划、快捷点击和实时连接" else "多步规划与快捷点击"){advanced=!advanced}
         PanelExpansion(advanced){Column {
@@ -166,7 +171,7 @@ import rikka.shizuku.Shizuku
                 }
             }
         }}
-        SettingsInfo("屏幕共享","启动时由系统确认，当前对话可继续使用。长按浮标停止，空闲 4 分钟自动结束。")
+        SettingsInfo("停止操作","长按浮标或点击通知中的停止。空闲 4 分钟自动结束。")
         if(start!=null)SettingsAction("启动悬浮窗",enabled=ready,click=start)
     }
 }

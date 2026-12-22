@@ -58,7 +58,7 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     }
     fun request(){
         if(clock()-started>=skySegmentMinutes*60_000L)
-            throw SkyPause("本段已达共享确认时间")
+            throw SkyPause("本段已达会话确认时间")
         requests++
     }
     fun retryDelay(network:Boolean):Long {

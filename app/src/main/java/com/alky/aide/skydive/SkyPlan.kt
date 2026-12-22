@@ -11,6 +11,7 @@ internal data class SkyStep(val op:String,val value:String)
 internal object SkyPlan {
     private val navigation=Regex("""搜索|查找|返回|下一页|上一页|更多选项|[上下]一?[年月周天]|Search|Find|Next|Previous|Back|More options|(?:Go to )?(?:next|previous) (?:page|day|week|month|year)""",RegexOption.IGNORE_CASE)
     private val queryIntent=Regex("搜索|查找|搜一下|search|find",RegexOption.IGNORE_CASE)
+    fun navigationLabel(value:String)=navigation.matches(value)
     fun isSearch(task:String)=queryIntent.containsMatchIn(task)
     const val hint="""Output compact JSON in this exact key order, no prose: {"status":"plan","frame":"current frame ID","steps":[["tap","Search"],["type","literal query"],["see","literal query"],["open","package ID"],["see","visible substring"]]}. Include only needed steps (2 to 10). Each complete row can run immediately. Start with the first action INSIDE the foreground app. Never include an open row for the current app. Allowed tap labels: Search, Find, Next, Previous, Back, More options, previous/next page or date navigation, or Chinese equivalents. Use exact labels. Type only a literal query from the task into a focused search box, immediately followed by see of that query. See checks a substring of a visible non-input label. Open only listed task packages. Optional final ["calc","integer expression ending in ="] requires an empty arithmetic keypad. Stop before uncertain steps. Never guess result values. """
 
@@ -42,7 +43,7 @@ internal object SkyPlan {
             val pending=steps.lastOrNull()?.takeIf {it.op=="type"}
             if(pending!=null && step!=SkyStep("see",pending.value))return null
             when(op){
-                "tap"->if(!navigation.matches(value))return null
+                "tap"->if(!navigationLabel(value))return null
                 "type"->if(!isSearch(task) || !task.contains(value) ||
                     runCatching {SkyDeviceRules.validateText(value)}.isFailure)return null
                 "see"->Unit
