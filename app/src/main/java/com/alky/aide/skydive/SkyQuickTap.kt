@@ -44,9 +44,10 @@ internal object SkyKeypad {
     private val expression=Regex("""[0-9]{1,8}(?:[+×÷-][0-9]{1,8}){1,3}=""")
     private val operators=setOf("×","÷","+","-","=")
     fun available(pkg:String,frame:SkyFrame):Boolean {
-        if(pkg !in calculatorPackages)return false
-        val keys=frame.controls.lineSequence().filter {it.startsWith("button ")}.map {it.substringAfter("] ")}.toSet()
-        return keys.containsAll(operators) && (0..9).all {it.toString() in keys} &&
+        if(pkg.isBlank() || "[input]" in frame.controls ||
+            frame.controls.lineSequence().any {it.startsWith("Foreground package: ") && it!="Foreground package: $pkg"})return false
+        val keys=frame.controls.lineSequence().filter {it.startsWith("button ")}.map {it.substringAfter("] ")}.groupingBy {it}.eachCount()
+        return operators.all {keys[it]==1} && (0..9).all {keys[it.toString()]==1} &&
             frame.controls.lineSequence().any {it.startsWith("TextView ") && it.endsWith("] 0")}
     }
     fun valid(keys:String)=keys.length<=18 && expression.matches(keys.replace('*','×').replace('/','÷'))

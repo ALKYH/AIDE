@@ -143,9 +143,11 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,l
         }
     }
     require(pending==null)
-    val planning=history.length()==2 && history.getJSONObject(0).optBoolean("aidePlanOnly")
+    val textOnlyReply=history.length()==2 && history.getJSONObject(0).let {
+        it.optBoolean("aidePlanOnly") || it.optBoolean("aideReviewOnly")
+    }
     return JSONObject().put("model",model).put("messages",messages).apply {
-        if(!planning)put("tools",tools).put("parallel_tool_calls",false)
+        if(!textOnlyReply)put("tools",tools).put("parallel_tool_calls",false)
         if(lowEffort)put("reasoning_effort","low")
     }
 }

@@ -207,7 +207,7 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
             var measured:ContextUsage?=null
             val answer=if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true)){
-                conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText,{value->measured=value},progress)}
+                conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText,{value->measured=value},progress,history.optJSONObject(0)?.optBoolean("aidePlanOnly")==true)}
             }else{
                 val response=conn.readModelJson(8*1024*1024)
                 measured=nativeUsage(response)

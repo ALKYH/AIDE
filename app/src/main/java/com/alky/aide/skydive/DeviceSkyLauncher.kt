@@ -34,12 +34,17 @@ import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 internal const val skyLocalEndpoint="http://127.0.0.1:19879/v1"
-internal data class SkyTarget(val label:String,val pkg:String,val uid:Int)
+internal data class SkyTarget(val label:String,val pkg:String,val uid:Int){
+    // Localized search metadata must not change the identity used for UID checks.
+    var aliases:List<String> = emptyList()
+        private set
+    fun localized(names:List<String>)=apply {aliases=names}
+}
 internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:String,val model:String,val endpoint:String,
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
     val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
-    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,val chatApps:List<SkyTarget> = emptyList(),val plans:Boolean=false,
+    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,val chatApps:List<SkyTarget> = emptyList(),val plans:Boolean=false,val streamPlans:Boolean=true,
     val clientFactory:(()->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
@@ -55,7 +60,7 @@ internal fun List<SkyTarget>.resolveApp(query:String):SkyTarget? {
     val name=query.trim()
     if(name.isBlank())return null
     return singleOrNull {it.pkg==name} ?: singleOrNull {it.label.equals(name,true)}
-        ?: singleOrNull {name in it.aliases()}
+        ?: singleOrNull {it.aliases.any {alias->alias.equals(name,true)}}
 }
 
 internal fun skyLaunchName(task:String):String? {
@@ -64,23 +69,23 @@ internal fun skyLaunchName(task:String):String? {
     return name.trim().trimEnd('」','”','"').ifBlank {null}
 }
 
-// Translate common launcher names locally. Never send the installed app list.
-internal val calculatorPackages=setOf("org.fossify.math","com.android.calculator2","com.google.android.calculator","com.miui.calculator")
-private fun SkyTarget.aliases():List<String> = when(pkg){
-    "com.google.android.deskclock","com.android.deskclock" -> listOf("时钟","闹钟")
-    in calculatorPackages -> listOf("计算器")
-    "com.google.android.calendar","com.android.calendar" -> listOf("日历")
-    "com.android.chrome" -> listOf("谷歌浏览器")
-    "com.google.android.apps.maps" -> listOf("谷歌地图")
-    "com.google.android.apps.photos","com.miui.gallery" -> listOf("相册")
-    else -> emptyList()
+// Read translations supplied by the installed app, without loading its code.
+private fun Context.localizedLabels(info:ApplicationInfo):List<String> {
+    if(info.labelRes==0)return emptyList()
+    val other=runCatching {createPackageContext(info.packageName,0)}.getOrNull() ?: return emptyList()
+    return listOf(java.util.Locale.SIMPLIFIED_CHINESE,java.util.Locale.ENGLISH).mapNotNull {locale->
+        runCatching {
+            val config=android.content.res.Configuration().apply {setLocale(locale)}
+            other.createConfigurationContext(config).getString(info.labelRes).trim().take(40)
+        }.getOrNull()?.takeIf {it.isNotBlank()}
+    }.distinct()
 }
 private val appVerb=Regex("""(?:打开|进入|启动|切换到|切到|回到|转到|使用|在|用|去|\bopen\b|\blaunch\b|\bswitch to\b|\bin\b)\s*[「“"]?""",RegexOption.IGNORE_CASE)
 private val directIntent=Regex("""^(?:(?:请你|请|帮我|替我|麻烦你|麻烦|直接|先|再|接着|然后|在手机上|用手机|please\s+)\s*)*(?:打开|进入|启动|切换到|切到|回到|转到|使用|在|用|去|open\s+|launch\s+|switch to\s+)""",RegexOption.IGNORE_CASE)
 private val advice=Regex("""如何|教程|怎么|能否|可不可以|不要打开|别打开|(?:吗|么)[。？！?!]?$|[?？]|代码|实现|源码|报错|闪退|为何|为什么|写一个|开发|项目|工程|示例|[$`/\\\n]""")
 private fun List<SkyTarget>.atApp(text:String):SkyTarget? {
     fun Char.wordChar()=this in 'A'..'Z' || this in 'a'..'z' || this.isDigit() || this=='_'
-    val name=asSequence().flatMap {sequenceOf(it.label,it.pkg)+it.aliases().asSequence()}
+    val name=asSequence().flatMap {sequenceOf(it.label,it.pkg)+it.aliases.asSequence()}
         .filter {it.length>=2 && text.startsWith(it,true) && !(it.last().wordChar() && text.getOrNull(it.length)?.wordChar()==true)}
         .maxByOrNull {it.length} ?: return null
     return resolveApp(name)
@@ -131,7 +136,8 @@ internal fun Context.skyTargets():List<SkyTarget> {
     val launcher=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     val home=homePackage()
     return packageManager.queryIntentActivities(launcher,0).mapNotNull {info->
-        skyTarget(info.activityInfo.applicationInfo,home)
+        val app=info.activityInfo.applicationInfo
+        skyTarget(app,home)?.localized(localizedLabels(app))
     }.distinctBy {it.pkg}.sortedBy {it.label}
 }
 
@@ -292,7 +298,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
             if(standalone)SettingsAction("语音识别","部署或管理本地语音模型"){leave("语音识别")}
             if(voice)SettingsSwitch("说话打断",barge && canInterrupt,canInterrupt,
                 summary=if(canInterrupt)"仅执行期间本机监听，说话暂停，确认后发送。噪声可能触发暂停" else "请安装并启用本地 Vosk 语音包"){barge=it}
-            if(!readOnly && !accessibility && configured)SettingsSwitch("多步规划",plans=="on",summary="本地逐步核对导航、搜索和应用切换，页面不符时重新读屏"){plans=if(it)"on" else "off"}
+            if(!readOnly && !accessibility && configured)SettingsSwitch("多步规划",plans=="on",summary="边规划边核验导航、搜索和应用切换，页面不符时重新读屏"){plans=if(it)"on" else "off"}
             if(!readOnly)SettingsSwitch("本地快捷点击",quick=="on",summary="如「点击 Count 3 次」，精确匹配唯一按钮，本地执行最多 5 次"){quick=if(it)"on" else "off"}
             if(!local && configured){
                 SettingsSwitch("实时视觉连接",realtime,!testing && pending==null,
@@ -355,7 +361,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 val first=target ?: openOnly ?: selected ?: if(follow && !readOnly)targets.firstRequestedApp(request) else null
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else selectedModel,
                     if(local)skyLocalEndpoint else if(configured)endpoint else "",token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,first,handoff,lowEffort,
-                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop,chatApps=if(loop)scopeApps else emptyList(),plans=plans=="on" && configured && !accessibility && !readOnly)
+                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop,chatApps=if(loop)scopeApps else emptyList(),streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",plans=plans=="on" && configured && !accessibility && !readOnly)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())
