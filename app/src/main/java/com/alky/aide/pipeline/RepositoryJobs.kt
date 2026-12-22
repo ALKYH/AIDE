@@ -151,4 +151,5 @@ internal fun Workspace.finishRepoJob(id:String,result:Bundle?) {
         if(test)putString("repoTestResult",summary.trim())
         else if(ok && !sandbox){if(hasApks)putString("repoArtifactJob",id) else remove("repoArtifactJob")}
     }
+    TaskAlerts.built(context,ok,if(test)"项目测试" else "仓库任务",preferences.getString("repoChatJob","")==id)
 }

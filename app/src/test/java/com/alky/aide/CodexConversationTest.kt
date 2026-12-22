@@ -63,11 +63,11 @@ class CodexConversationTest {
     @Test fun progressAndUsageStayOnTheActiveTurn(){
         val plan="""{"method":"turn/plan/updated","params":{"threadId":"t","turnId":"r","plan":[{"step":"检查","status":"inProgress"}]}}"""
         val usage="""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r","tokenUsage":{"last":{"totalTokens":42},"modelContextWindow":1000}}}"""
-        val plans=mutableListOf<List<String>>();val counts=mutableListOf<String>()
+        val plans=mutableListOf<List<String>>();val counts=mutableListOf<ContextUsage>()
         run(ready+opened+listOf(plan.replace("\"r\"","\"stale\""),plan,usage,done),
             CodexSession(persistent=true,onPlan=plans::add,onUsage=counts::add))
         assertEquals(listOf(listOf("进行中 · 检查")),plans)
-        assertEquals(listOf("42 / 1000 tokens"),counts)
+        assertEquals(listOf(ContextUsage(42,1000)),counts)
     }
     @Test fun dynamicChecklistWaitsForReviewAndReturnsRejection(){
         val event="""{"id":73,"method":"item/tool/call","params":{"threadId":"t","turnId":"r","tool":"aide_update_plan","callId":"p1","arguments":{"plan":[{"step":"检查","status":"inProgress"}]}}}"""

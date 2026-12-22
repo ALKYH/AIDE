@@ -1,6 +1,18 @@
 package com.alky.aide
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import kotlin.math.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,27 +61,37 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
     }
     val state = rememberLazyListState()
     val turns = thread.turns
-    val last = turns.lastOrNull()
+    var folded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val collapsed = folded && !focused && !compact && turns.isNotEmpty()
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress to state.canScrollForward }.collect { (moving, more) ->
-            if (moving) follow = !more
-            if (!more) follow = true
+            if (moving || !more) follow = !more
         }
     }
     LaunchedEffect(turns.size, turns.firstOrNull()?.question, chat.options.follow) {
+        folded = false
         follow = chat.options.follow
         if (follow && turns.isNotEmpty()) state.scrollToItem(turns.lastIndex)
     }
-    LaunchedEffect(last?.answer, last?.receipts?.size, chat.live?.name, follow) {
-        if (chat.options.follow && follow && turns.isNotEmpty() && !state.isScrollInProgress) {
-            withFrameNanos { }
-            val layout = state.layoutInfo
-            val bottom = layout.visibleItemsInfo.lastOrNull { it.index == turns.lastIndex }
-            if (bottom == null) state.scrollToItem(turns.lastIndex)
-            else {
-                val overflow = bottom.offset + bottom.size - layout.viewportEndOffset
-                if (overflow > 0) state.scroll { scrollBy(overflow.toFloat()) }
+    // Follow measured content, without restarting the animation on every token.
+    LaunchedEffect(state, chat.options.follow) {
+        if (!chat.options.follow) return@LaunchedEffect
+        fun overflow(): Int {
+            if (!follow || state.isScrollInProgress) return 0
+            val info = state.layoutInfo
+            val end = info.visibleItemsInfo.lastOrNull() ?: return 0
+            if (end.index < info.totalItemsCount - 1) return info.viewportSize.height
+            return end.offset + end.size - info.viewportEndOffset
+        }
+        snapshotFlow { overflow() }.collect {
+            while (overflow() > 0) {
+                withFrameNanos { }
+                val distance = overflow()
+                if (distance <= 0) break
+                val step = min(state.layoutInfo.viewportSize.height / 18f, distance * .21f).coerceAtLeast(1f)
+                if (state.dispatchRawDelta(step) <= 0f) break
             }
         }
     }
@@ -102,7 +124,7 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                 }
             }
         }
-    } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    } else LazyColumn(Modifier.weight(1f).fillMaxWidth().observeTimelineScroll(state) { folded = it }, state = state, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         itemsIndexed(turns) { index, turn ->
             val running = index == turns.lastIndex && chat.active
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -126,10 +148,12 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                         }
                     }
                 }
-                turn.receipts.forEachIndexed { i, receipt ->
-                    if (chat.options.receipts || receipt.failed) key(i, receipt.name) { ToolReceipt(receipt, false) }
+                val live = chat.live.takeIf { running }
+                repeat(turn.receipts.size + if (live == null) 0 else 1) { i ->
+                    val receipt = turn.receipts.getOrNull(i) ?: checkNotNull(live)
+                    val executing = i == turn.receipts.size
+                    if (executing || chat.options.receipts || receipt.failed) key(i) { ToolReceipt(receipt, executing) }
                 }
-                if (running) chat.live?.let { ToolReceipt(it, true) }
                 if (turn.answer.isNotBlank()) {
                     Text(turn.model.ifBlank { "AIDE" }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary, style = styles.footnote1)
                     SelectionContainer { if (chat.options.markdown) ReplyText(turn.answer) else Text(turn.answer) }
@@ -137,7 +161,8 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
                 if (!chat.active) {
                     if (turn.error.isNotEmpty()) Text(turn.error, style = styles.body2, color = colors.onBackgroundVariant)
                     turn.edits.forEach { edit ->
-                        ToolReceipt(Receipt("已修改 · ${edit.path}", editDiff(edit)), false)
+                        val patch = remember(edit) { editDiff(edit) }
+                        if (patch.isNotEmpty()) ToolReceipt(Receipt(edit.path, patch), false, diff = true)
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Action("从此轮分支") { chat.newThread(index) }
@@ -155,42 +180,58 @@ internal fun ColumnScope.MobileConversation(chat: MobileChat, doc: Document?, sc
     if (chat.notice.isNotEmpty()) Text(chat.notice, Modifier.clickable { chat.notice = "" }, style = styles.body2)
     val draft = thread.draft
     val suggestions = commands.filter { it.first.startsWith(draft, true) && it.first != draft }
-    if (chat.active) top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
-    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-        thread.reference?.let { ref ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                StudioGlyph("file", 16)
-                Text(ref.label.substringAfterLast('/'), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                MobileIcon("close", "移除引用") { chat.attach(null) }
-            }
-        }
-        if (draft.startsWith("/") && suggestions.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                suggestions.forEach { (command, title) -> Action(title) { chat.draft(command) } }
-            }
-        }
-        BasicTextField(draft, chat::draft, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp)
-            .semantics { contentDescription = "消息" }, maxLines = if (compact) 2 else 5,
-            textStyle = styles.body1.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
-            decorationBox = { inner ->
-                Box {
-                    if (draft.isEmpty()) Text(if (chat.active) "补充本轮要求" else "发送消息",
-                        color = colors.onBackgroundVariant, style = styles.body1)
-                    inner()
+    val radius by animateDpAsState(if (collapsed) 32.dp else 26.dp, tween(240))
+    val edge by animateDpAsState(if (collapsed) 8.dp else 12.dp, tween(240))
+    val controls = if (chat.active && draft.isNotBlank() && chat.queued.isEmpty()) 96.dp else 48.dp
+    val inputInset by animateDpAsState(if (collapsed) controls else 0.dp, tween(240))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(radius)).background(colors.surface)
+        .turnGlow(chat.outcome).padding(start = 12.dp, end = edge, top = 8.dp, bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).animateContentSize(tween(240)),
+            verticalArrangement = Arrangement.Center) {
+            AnimatedVisibility(!collapsed) {
+                Column {
+                    thread.reference?.let { ref ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            StudioGlyph("file", 16)
+                            Text(ref.label.substringAfterLast('/'), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            MobileIcon("close", "移除引用") { chat.attach(null) }
+                        }
+                    }
+                    if (draft.startsWith("/") && suggestions.isNotEmpty()) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            suggestions.forEach { (command, title) -> Action(title) { chat.draft(command) } }
+                        }
+                    }
                 }
-            })
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (!chat.active) MobileIcon("plus", "添加上下文与操作") { sheet = "上下文与操作" }
-            Row(Modifier.weight(1f).clickable(enabled = !chat.active) {
-                if (chat.selected.isEmpty()) modelSettings() else sheet = "模型服务"
-            }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.selected.ifBlank { "本地命令" }, Modifier.weight(1f, fill = false).padding(start = 6.dp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary, style = styles.body2)
-                StudioGlyph("down", 14, tint = colors.primary)
             }
-            if (chat.active) MobileIcon("stop", "停止", click = chat::stop)
-            if (!chat.active || draft.isNotBlank()) MobileIcon(if (chat.active) "steer" else "send",
-                if (chat.active) "补充" else "发送", draft.isNotBlank() && chat.queued.isEmpty(), true, ::submit)
+            BasicTextField(draft, chat::draft, Modifier.fillMaxWidth().padding(end = inputInset).onFocusChanged {
+                focused = it.isFocused
+                if (focused) folded = false
+            }.padding(horizontal = 6.dp, vertical = 10.dp)
+                .semantics { contentDescription = "消息" }, maxLines = if (collapsed) 1 else if (compact) 2 else 5,
+                textStyle = styles.body1.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
+                decorationBox = { inner ->
+                    Box {
+                        if (draft.isEmpty()) Text(if (chat.active) "补充本轮要求" else "发送消息",
+                            color = colors.onBackgroundVariant, style = styles.body1)
+                        inner()
+                    }
+                })
+            AnimatedVisibility(!collapsed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = controls), verticalAlignment = Alignment.CenterVertically) {
+                    if (!chat.active) MobileIcon("plus", "添加上下文与操作") { sheet = "上下文与操作" }
+                    Row(Modifier.weight(1f).clickable(enabled = !chat.active) {
+                        if (chat.selected.isEmpty()) modelSettings() else sheet = "模型服务"
+                    }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(chat.selected.ifBlank { "本地命令" }, Modifier.weight(1f, fill = false).padding(start = 6.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary, style = styles.body2)
+                        StudioGlyph("down", 14, tint = colors.primary)
+                    }
+                }
+            }
+        }
+        Row(Modifier.align(Alignment.BottomEnd), verticalAlignment = Alignment.CenterVertically) {
+            SubmitIcons(chat, draft, ::submit)
         }
     }
     WindowBottomSheet(show = sheet.isNotEmpty(), title = sheet, onDismissRequest = { sheet = "" }) {
@@ -252,28 +293,55 @@ internal fun ApprovalSheet(review: Review?) {
 }
 
 @Composable
-private fun ToolReceipt(item: Receipt, running: Boolean) {
-    var expanded by remember(item) { mutableStateOf(false) }
+private fun ToolReceipt(item: Receipt, running: Boolean, diff: Boolean = false) {
+    var expanded by remember(item.name) { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val colors = MiuixTheme.colorScheme
+    val maxHeight = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 2 / 3).toDp() }
+    val flash = remember { Animatable(0f) }
+    var wasRunning by remember { mutableStateOf(false) }
+    val ink = if (item.failed) Color(0xffcf6262) else Color(0xff36a876)
+    LaunchedEffect(running) {
+        if (!running && wasRunning) {
+            flash.animateTo(.15f, tween(125))
+            flash.animateTo(0f, tween(390))
+        }
+        wasRunning = running
+    }
     LaunchedEffect(running, scroll.maxValue) { if (running) scroll.scrollTo(scroll.maxValue) }
-    Card(Modifier.fillMaxWidth().clickable(enabled = !running) { expanded = !expanded },
-        insideMargin = PaddingValues(12.dp)) {
-        Text(item.name + if (running) " · 执行中" else if (expanded) "  ▴" else "  ▾",
-            style = MiuixTheme.textStyles.body2, color = if (item.failed) Color(0xffce5555) else colors.primary)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.onSurface.copy(alpha = .045f))
+        .drawWithCache { onDrawBehind { drawRect(ink, alpha = flash.value) } }
+        .clickable(enabled = !running) { expanded = !expanded }.animateContentSize(tween(270)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(item.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MiuixTheme.textStyles.body2)
+            if (diff) {
+                val lines = remember(item.text) { item.text.lines() }
+                Text("+${lines.count { it.startsWith("+ ") }}", color = ink)
+                Text("  −${lines.count { it.startsWith("- ") }}", color = Color(0xffcf6262))
+            } else if (!running) Text(if (item.failed) "×" else "✓", color = ink)
+            if (!running) StudioGlyph(if (expanded) "up" else "down", 16)
+        }
         if (running || expanded) {
+            val body = remember(item.text, diff) {
+                if (!diff) AnnotatedString(item.text) else buildAnnotatedString {
+                    item.text.lineSequence().forEach { line ->
+                        withStyle(SpanStyle(color = if (line.startsWith("+")) ink else Color(0xffcf6262))) { appendLine(line) }
+                    }
+                }
+            }
             SelectionContainer {
-                Text(item.text, Modifier.fillMaxWidth().heightIn(min = if (running) 124.dp else 0.dp, max = 176.dp)
+                Text(body, Modifier.fillMaxWidth().height(if (running) 124.dp else (maxHeight - 52.dp).coerceAtLeast(100.dp))
                     .verticalScroll(scroll), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
             }
-        } else Text(item.text.trim().lineSequence().lastOrNull().orEmpty(), maxLines = 1,
+        } else if (!diff) Text(item.text.trim().lineSequence().lastOrNull().orEmpty(), maxLines = 1,
             overflow = TextOverflow.Ellipsis, color = colors.onBackgroundVariant, style = MiuixTheme.textStyles.footnote1)
     }
 }
 
 private fun editDiff(edit: FileEdit): String {
-    val left = edit.before.lines()
-    val right = edit.after.lines()
+    fun lines(text: String) = if (text.isEmpty()) emptyList() else text.removeSuffix("\n").lines()
+    val left = lines(edit.before)
+    val right = lines(edit.after)
     val common = minOf(left.size, right.size)
     val start = (0 until common).firstOrNull { left[it] != right[it] } ?: common
     var end = 0
@@ -316,7 +384,7 @@ private fun ReplyText(source: String) {
             }
         }
     }
-    Text(rich, style = MiuixTheme.textStyles.body1)
+    Text(rich, style = MiuixTheme.textStyles.body2, fontSize = 15.sp, lineHeight = 24.sp)
 }
 
 private val inline = Regex("""`[^`]+`|\*\*[^*]+\*\*""")
@@ -351,4 +419,84 @@ internal fun ColumnScope.HistoryList(chat: MobileChat, close: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun SubmitIcons(chat: MobileChat, draft: String, submit: () -> Unit) {
+    val ready = draft.isNotBlank() && chat.queued.isEmpty()
+    if (chat.active) {
+        AnimatedVisibility(ready, enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn() + scaleIn(initialScale = .82f),
+            exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut()) {
+            MobileIcon("steer", "补充", ready, true, submit)
+        }
+        MobileIcon("stop", "停止", click = chat::stop)
+    } else MobileIcon("send", "发送", ready, true, submit)
+}
+
+@Composable private fun Modifier.turnGlow(phase: String): Modifier {
+    val tint = animateColorAsState(when (phase) {
+        "running" -> Color(0xff55c59a)
+        "failed" -> Color(0xffea8290)
+        "done" -> Color(0xff75a6ec)
+        else -> Color.Transparent
+    }, tween(760))
+    val strength = remember { Animatable(0f) }
+    val angle = remember { Animatable(0f) }
+    LaunchedEffect(phase) {
+        if (phase == "running") strength.animateTo(1f, tween(420))
+        else strength.animateTo(0f, tween(if (phase == "stopped") 440 else 21000))
+    }
+    LaunchedEffect(phase) {
+        if (phase == "running") angle.animateTo(angle.value + 1f, infiniteRepeatable(tween(59000, easing = LinearEasing)))
+        else if (phase == "done" || phase == "failed") angle.animateTo(angle.value + .36f, tween(21000))
+    }
+    return drawWithCache {
+        val color = tint.value
+        val stops = Array(49) { n ->
+            val f = n / 48f
+            f to androidx.compose.ui.graphics.lerp(color, Color.White, .44f * exp(-30f*f*f))
+                .copy(alpha = color.alpha * exp(-5.4f*f*f))
+        }
+        val radius = max(size.width * .59f, 1f)
+        val field = Brush.radialGradient(*stops, center = Offset.Zero, radius = radius)
+        onDrawBehind {
+            if (strength.value == 0f) return@onDrawBehind
+            val t = angle.value * (2 * PI).toFloat()
+            fun pool(x: Float, y: Float, opacity: Float) {
+                translate(left = x*size.width, top = y*size.height) {
+                    drawRect(field, Offset(-radius,-radius), androidx.compose.ui.geometry.Size(2*radius,2*radius),
+                        alpha = strength.value*opacity)
+                }
+            }
+            pool(.48f+.43f*sin(t+.52f*sin(2*t)),.86f,.39f)
+            pool(.52f+.5f*cos(t-.4f*cos(3*t)),.14f,.29f)
+        }
+    }
+}
+
+@Composable private fun Modifier.observeTimelineScroll(list:LazyListState,onFold:((Boolean)->Unit)?):Modifier {
+    if(onFold==null)return this
+    val fold by rememberUpdatedState(onFold)
+    val threshold=with(LocalDensity.current){14.dp.toPx()}
+    val observer=remember(list,threshold){
+        object:NestedScrollConnection{
+            var travel=0f
+            override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset{
+                if(source!=NestedScrollSource.UserInput || !list.isScrollInProgress)return Offset.Zero
+                val dy=if(consumed.y==0f && (list.canScrollBackward || list.canScrollForward))available.y else consumed.y
+                if(dy*travel<0f)travel=0f
+                travel+=dy
+                if(abs(travel)>=threshold){
+                    fold(travel>0f)
+                    travel=0f
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available:Velocity):Velocity{
+                travel=0f
+                return Velocity.Zero
+            }
+        }
+    }
+    return nestedScroll(observer)
 }

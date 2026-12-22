@@ -75,27 +75,30 @@ internal object AppleModelHttp : ModelHttp {
         check(!profile.needsKey || key.isNotEmpty()) { "请在模型服务中重新输入 API 密钥" }
         return http.preparePost(modelEndpoint(profile.endpoint)) {
             modelHeaders(key, profile.timeout)
+            if (payload.value("stream") == "true") timeout {
+                requestTimeoutMillis = Long.MAX_VALUE
+                socketTimeoutMillis = profile.timeout * 1000L
+            }
             contentType(ContentType.Application.Json)
             accept(if (payload.value("stream") == "true") ContentType.Text.EventStream else ContentType.Application.Json)
             setBody(payload.toString())
         }.execute { response ->
             response.checkModel()
-            val result = ChatResponse()
+            val result = ModelLines()
             val input = response.bodyAsChannel()
-            val plain = StringBuilder()
-            var length = 0
-            while (true) {
-                val line = input.readLine() ?: break
-                length += line.length + 1
-                require(length <= 2_000_000) { "模型响应超过限制" }
-                if (line.isBlank() || line.startsWith(":") || line.startsWith("event:")) continue
-                if (line.startsWith("data:")) {
-                    val packet = line.drop(5).trim()
-                    if (packet.isNotEmpty()) result.accept(packet, output)
-                    if (packet == "[DONE]") break
-                } else if (plain.isNotEmpty() || line.trimStart().startsWith("{")) plain.append(line)
+            val buffer = ByteArray(16384)
+            val idle = profile.timeout * 1000L
+            var progress = kotlin.time.TimeSource.Monotonic.markNow()
+            while (!result.done) {
+                val wait = idle - progress.elapsedNow().inWholeMilliseconds
+                val count = kotlinx.coroutines.withTimeoutOrNull(wait) {
+                    input.readAvailable(buffer, 0, buffer.size)
+                } ?: error("模型响应超时，请重试")
+                if (count < 0) break
+                val before = result.remaining
+                result.feed(buffer, count, output)
+                if (before != result.remaining) progress = kotlin.time.TimeSource.Monotonic.markNow()
             }
-            if (plain.isNotEmpty()) result.accept(plain.toString(), output)
             result.finish(output)
         }
     }

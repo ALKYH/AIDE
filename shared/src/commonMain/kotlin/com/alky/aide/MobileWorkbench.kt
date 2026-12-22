@@ -17,6 +17,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
@@ -179,6 +181,7 @@ private fun ProjectScreen(
         }
     }
 
+    val historyLock = remember { Mutex() }
     val chat = remember {
         MobileChat(session?.remote, session?.info, initial, { drafts[it]?.dirty == true }, ::refresh).also {
             it.services = services
@@ -186,11 +189,13 @@ private fun ProjectScreen(
             it.profile = prefs.direct
         }
     }
+    suspend fun saveCurrent() = historyLock.withLock { persist(chat.book.forStorage()) }
+    SideEffect { chat.checkpoint = { saveCurrent() } }
     val dirty = drafts.values.any { it.dirty }
     val available = !busy && !chat.active
     LaunchedEffect(chat) {
-        snapshotFlow { chat.book.forStorage() }.conflate().collect { book ->
-            try { persist(book) }
+        snapshotFlow { chat.book.forStorage() }.conflate().collect {
+            try { saveCurrent() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "历史记录保存失败" }
             delay(350)
@@ -252,14 +257,14 @@ private fun ProjectScreen(
                     launchFileAction {
                         val latest = session.remote.info()
                         check(latest.project == session.info.project) { "主机已更换项目，请重新连接" }
-                        persist(chat.book)
+                        saveCurrent()
                         switchSession(session.copy(info = latest))
                     }
                 })
                 BasicComponent(title = "交互式 Shell", summary = if (session.info.terminal)
                     "主机已启用 · 从右上角终端连接" else "主机未启用 · 需要独立的 AIDE_SHELL_TOKEN")
                 BasicComponent(title = "断开并返回本机", enabled = available && !dirty, onClick = {
-                    launchFileAction { persist(chat.book); switchSession(null) }
+                    launchFileAction { saveCurrent(); switchSession(null) }
                 })
             } else Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("在同一仓库编辑文件、管理 Git 和运行任务。本机文件不会自动上传。",
@@ -286,7 +291,7 @@ private fun ProjectScreen(
                     launchFileAction {
                         val project = connect(url, secret)
                         val info = project.info()
-                        persist(chat.book)
+                        saveCurrent()
                         val normalized = bridgeAddress(url)
                         services.set("workspace", normalized, secret, rememberToken, prefs.rememberWorkspace)
                         services.forgetMemory("workspace")

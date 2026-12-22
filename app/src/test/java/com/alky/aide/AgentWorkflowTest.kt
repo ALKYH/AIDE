@@ -1,6 +1,7 @@
 package com.alky.aide
 
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -25,5 +26,19 @@ class AgentWorkflowTest {
         assertEquals("a",history.getJSONObject(0).getString("tool_call_id"))
         assertTrue(history.getJSONObject(0).getString("content").startsWith("01\n"))
         assertEquals("recent",history.getJSONObject(1).getString("content"))
+    }
+    @Test fun longToolLoopsRetainLatestBatchesAndInstructions(){
+        val history=JSONArray().put(msg("system","rules")).put(msg("user","task"))
+        repeat(500){i->
+            val calls=JSONArray().put(JSONObject().put("id","a$i")).put(JSONObject().put("id","b$i"))
+            history.put(msg("assistant","").put("tool_calls",calls))
+            history.put(msg("tool","a").put("tool_call_id","a$i")).put(msg("tool","b").put("tool_call_id","b$i"))
+            trimToolExchanges(history,1200)
+        }
+        assertEquals("rules",history.getJSONObject(0).getString("content"))
+        assertEquals("task",history.getJSONObject(1).getString("content"))
+        assertEquals(8,history.length())
+        assertEquals("a498",history.getJSONObject(2).getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertEquals("b499",history.getJSONObject(7).getString("tool_call_id"))
     }
 }

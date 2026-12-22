@@ -216,7 +216,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
             if(standalone)Text("可直接启动悬浮窗，之后输入「打开 应用名」或说出任务。",style=MaterialTheme.typography.bodyMedium)
             SpeechInput(request,{request=it},Modifier.fillMaxWidth(),label="本次任务",limit=1200,owner=task,
                 active=pending==null)
-            Text("每段最多 $skySegmentMinutes 分钟、$skySegmentRequests 次模型请求。到限可继续，模型报完成后会再次读屏核验，可能增加用量。",style=MaterialTheme.typography.bodySmall)
+            Text("不限请求次数，每 $skySegmentMinutes 分钟确认是否继续共享。模型报完成后会再次读屏核验，可能增加用量。",style=MaterialTheme.typography.bodySmall)
             SettingsSwitch("跨应用执行",follow,summary=if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
             SettingsAction(if(follow)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
                 ?: if(follow)"跟随当前前台 · 点此指定" else "点此选择应用",!resolving && pending==null){

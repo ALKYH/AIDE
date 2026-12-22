@@ -199,7 +199,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     }
 }
 
-private class BackdropOptics(val light:Boolean,val level:Int,val density:Float,val selected:Boolean){
+internal class BackdropOptics(val light:Boolean,val level:Int,val density:Float,val selected:Boolean,val cornerDp:Float=0f){
     private val shader by lazy(LazyThreadSafetyMode.NONE){if(Build.VERSION.SDK_INT>=33)RuntimeShader(dockLensShader) else null}
     private var size=androidx.compose.ui.unit.IntSize.Zero
     private val effects=mutableMapOf<Int,RenderEffect?>()
@@ -209,9 +209,9 @@ private class BackdropOptics(val light:Boolean,val level:Int,val density:Float,v
         if(size!=extent){size=extent;effects.clear()}
         return effects.getOrPut(step){
             if(Build.VERSION.SDK_INT>=33)refraction(requireNotNull(shader),extent.width.toFloat(),extent.height.toFloat(),
-                density,light,level,selected,step/8f)
+                density,light,level,selected,step/8f,cornerDp)
             else if(Build.VERSION.SDK_INT>=31 && !selected){
-                val blur=(5f-level)*density
+                val blur=(if(cornerDp>0f)12f-level else 5f-level)*density
                 BlurEffect(blur,blur,TileMode.Clamp)
             }else null
         }
@@ -219,7 +219,7 @@ private class BackdropOptics(val light:Boolean,val level:Int,val density:Float,v
 }
 
 @Composable
-private fun DockBackdrop(scene:GraphicsLayer,optics:BackdropOptics,originOfScene:()->androidx.compose.ui.geometry.Offset,travel:State<Float>?=null){
+internal fun DockBackdrop(scene:GraphicsLayer,optics:BackdropOptics,originOfScene:()->androidx.compose.ui.geometry.Offset,travel:State<Float>?=null){
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var extent by remember {mutableStateOf(androidx.compose.ui.unit.IntSize.Zero)}
     Box(Modifier.fillMaxSize().onGloballyPositioned {origin=it.positionOnScreen()}.onSizeChanged {extent=it}.graphicsLayer {
@@ -234,15 +234,16 @@ private fun DockBackdrop(scene:GraphicsLayer,optics:BackdropOptics,originOfScene
 }
 
 @RequiresApi(33)
-private fun refraction(shader: RuntimeShader, width: Float, height: Float, density: Float, light: Boolean, level:Int,selected:Boolean,travel:Float): RenderEffect {
+private fun refraction(shader: RuntimeShader, width: Float, height: Float, density: Float, light: Boolean, level:Int,selected:Boolean,travel:Float,cornerDp:Float): RenderEffect {
     shader.setFloatUniform("extent",width,height)
+    shader.setFloatUniform("corner",cornerDp*density)
     shader.setFloatUniform("density",density)
     shader.setFloatUniform("bending",if(selected)8f+level*3f else 4f+level*2.5f)
     shader.setFloatUniform("travel",travel)
     shader.setFloatUniform("shine",if(selected) .66f else if (light) .48f else .26f)
     val lens = android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"scene")
     if(selected)return lens.asComposeRenderEffect() // The small dock texture is already blurred.
-    val radius=(5f-level)*density
+    val radius=(if(cornerDp>0f)12f-level else 5f-level)*density
     val blur = android.graphics.RenderEffect.createBlurEffect(radius,radius,android.graphics.Shader.TileMode.CLAMP)
     return android.graphics.RenderEffect.createChainEffect(lens,blur).asComposeRenderEffect()
 }
@@ -251,15 +252,16 @@ private fun refraction(shader: RuntimeShader, width: Float, height: Float, densi
 private const val dockLensShader = """
 uniform shader scene;
 uniform float2 extent;
+uniform float corner;
 uniform float density;
 uniform float shine;
 uniform float bending;
 uniform float travel;
 half4 main(float2 p) {
-    float radius = extent.y * 0.5;
+    float radius = corner > 0.0 ? min(corner,min(extent.x,extent.y)*0.5) : extent.y*0.5;
     float2 q = p - extent * 0.5;
-    float axis = max(extent.x * 0.5 - radius, 0.0);
-    float2 delta = q - float2(clamp(q.x, -axis, axis), 0.0);
+    float2 axis = max(extent * 0.5 - radius, float2(0.0));
+    float2 delta = q - clamp(q, -axis, axis);
     float2 n = delta / max(length(delta), 0.001);
     float depth = max(radius - length(delta), 0.0);
     float edge = 1.0 - smoothstep(0.0, min(radius, 13.0 * density), depth);

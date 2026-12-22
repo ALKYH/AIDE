@@ -73,6 +73,10 @@ internal class MobileChat(
         ?: info?.models?.firstOrNull().orEmpty()))
         private set
     var services: MobileServices? = null
+    private fun taskState(state: String) { services?.taskState?.invoke(state) }
+    var checkpoint: suspend () -> Unit = {}
+    var outcome by mutableStateOf("")
+        private set
     var localFiles: ProjectFiles? = null
     var profile by mutableStateOf(DirectProfile())
     val options get() = book.options
@@ -181,8 +185,9 @@ internal class MobileChat(
     private suspend fun approve(title: String, details: String): Boolean {
         val gate = Review(title, details, CompletableDeferred())
         review = gate
+        if (outcome == "running") taskState("approval")
         return try { withTimeoutOrNull(180000) { gate.decision.await() } ?: false }
-        finally { review = null }
+        finally { review = null; if (outcome == "running") taskState("running") }
     }
 
     private suspend fun call(name: String, args: JsonObject, manual: Boolean = false): String {
@@ -213,8 +218,9 @@ internal class MobileChat(
             if (name == "ask_user") {
                 val prompt = Clarification(args.value("question"), CompletableDeferred())
                 question = prompt
+                taskState("question")
                 val response = try { withTimeoutOrNull(300000) { prompt.response.await() } }
-                    finally { question = null }
+                    finally { question = null; taskState("running") }
                 receipt = receipt.copy(text = response?.takeIf(String::isNotBlank) ?: "用户已跳过")
                 return receipt.text
             }
@@ -296,7 +302,8 @@ internal class MobileChat(
             !it.question.startsWith("/") && (it.provider == turn.provider ||
                 it.provider.isEmpty() && !direct) }.takeLast(preferences.context).flatMap { it.history() }.toMutableList()
         messages.add(params("role" to "user", "content" to turn.prompt()))
-        repeat(preferences.requests) {
+        while (true) {
+            kotlinx.coroutines.yield()
             val prefix = thread.turns.last().answer.let { if (it.isEmpty()) it else it + "\n\n" }
             val payload = chatRequest(turn.model, messages, preferences, allowed, info?.tasks.orEmpty(), direct)
             fun partial(text: String) { revise { it.copy(answer = prefix + text) } }
@@ -314,14 +321,13 @@ internal class MobileChat(
                 val output = call(fn.value("name"), Json.parseToJsonElement(fn.value("arguments")).jsonObject)
                 messages.add(params("role" to "tool", "tool_call_id" to entry.jsonObject.value("id"), "content" to output))
             }
-            if (queued.isNotBlank() && it + 1 < preferences.requests) {
+            if (queued.isNotBlank()) {
                 val extra = queued
                 messages.add(params("role" to "user", "content" to extra))
                 revise { it.copy(supplements = it.supplements + extra) }
                 queued = ""
             } else if (calls.isEmpty()) return
         }
-        error("已达到本轮工具调用上限")
     }
 
     private fun run(scope: CoroutineScope, operation: suspend () -> Unit) {
@@ -381,6 +387,8 @@ internal class MobileChat(
         val turn = ChatTurn(question, thread.reference, provider = if (command) "command" else provider, model = if (command) "" else selected)
         update(ChatThread(thread.turns + turn.copy(error = "执行中断")))
         run(scope) {
+            outcome = "running"
+            taskState(outcome)
             try {
                 when {
                     command && question.startsWith("/run ") -> call("run_task", params("task" to question.drop(5).trim()), true)
@@ -392,11 +400,24 @@ internal class MobileChat(
                     else -> converse(turn)
                 }
                 revise { it.copy(error = "") }
+                outcome = "done"
             } catch (e: CancellationException) {
+                outcome = "stopped"
                 revise { it.copy(error = "已停止") }
                 throw e
             } catch (e: Exception) {
+                outcome = "failed"
                 revise { it.copy(error = e.message ?: "请求失败") }
+            } finally {
+                // Finish writing this turn before UIKit releases its short background allowance.
+                try {
+                    withContext(NonCancellable) { checkpoint() }
+                } catch (e: Exception) {
+                    notice = "对话保存失败，请检查可用空间"
+                    outcome = "failed"
+                } finally {
+                    taskState(outcome)
+                }
             }
         }
     }

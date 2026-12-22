@@ -34,11 +34,24 @@ internal val ProjectBarHeight=52.dp
 internal enum class HeaderPanel { Projects, History }
 
 @Composable internal fun ProjectBar(title:String,tab:Int,expanded:Boolean,overlay:Boolean,enabled:Boolean,project:()->Unit,
-    leading:@Composable RowScope.(Boolean)->Unit,trailing:@Composable RowScope.()->Unit,terminal:@Composable ()->Unit){
-    StudioProjectBar(tab,overlay,leading,trailing,terminal) {
+    leading:@Composable RowScope.(Int,Boolean)->Unit,trailing:@Composable RowScope.(Int)->Unit,terminal:@Composable ()->Unit){
+    val gutter by animateDpAsState(when(tab){0->chatGutter();1->WorkbenchGutter;else->16.dp},
+        panelSpring(),label="顶栏页边距")
+    StudioProjectBar(tab,overlay,leading={spacious->
+        PanelSwap(tab,Modifier.fillMaxSize(),fixedSize=true){shown->
+            Row(Modifier.fillMaxSize().padding(start=if(shown==0)6.5.dp else 0.dp),
+                verticalAlignment=Alignment.CenterVertically){leading(shown,spacious)}
+        }
+    },trailing={
+        PanelSwap(tab,Modifier.fillMaxSize(),fixedSize=true){shown->
+            Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.End,
+                verticalAlignment=Alignment.CenterVertically){trailing(shown)}
+        }
+    },terminal=terminal,gutter=gutter-6.5.dp,spaciousWidth=340.dp) {
         WorkbenchButton(project,modifier=Modifier.widthIn(max=320.dp).semantics {contentDescription="切换项目";stateDescription=title},enabled=enabled){
                 Text(title,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis)
-                Glyph(if(expanded)"up" else "down",15)
+                val rotation=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="项目菜单箭头")
+                Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",15)}
             }
     }
 }

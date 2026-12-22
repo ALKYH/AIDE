@@ -5,6 +5,27 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class ModelSettingsTest {
+    @Test fun framingIgnoresRepeatedMetadataAndHandlesUtf8Splits() {
+        val events = ModelLines()
+        val line = "data: " + """{"choices":[{"delta":{"content":"答"}}],"extra":"${"x".repeat(2048)}"}""" + "\r\n\r\n"
+        val bytes = line.encodeToByteArray()
+        repeat(1024) { events.feed(bytes, bytes.size) {} }
+        ("data: " + """{"choices":[{"delta":{"content":"案"}}]}""" + "\n\ndata: [DONE]").encodeToByteArray()
+            .forEach { events.feed(byteArrayOf(it), 1) {} }
+        assertEquals("答".repeat(1024) + "案", events.finish {}.value("text"))
+    }
+
+    @Test fun largeReplyAndTruncatedSuffix() {
+        val result = ChatResponse()
+        var visible = ""
+        val long = "答".repeat(140000)
+        result.accept("""{"choices":[{"delta":{"content":"$long"}}]}""") { visible = it }
+        assertFailsWith<IllegalStateException> {
+            result.accept("""{"choices":[{"delta":{"content":"尾"},"finish_reason":"length"}]}""") { visible = it }
+        }
+        assertEquals(long + "尾", visible)
+    }
+
     private class Store : SecretStore {
         val saved = mutableMapOf<String, Pair<String, String>>()
         var writable = true
@@ -16,13 +37,48 @@ class ModelSettingsTest {
         }
     }
 
-    private class FakeHttp : ModelHttp {
+    private class FakeHttp(val steps: Int = 0) : ModelHttp {
         val requests = mutableListOf<JsonObject>()
         override suspend fun models(endpoint: String, key: String) = listOf("model")
         override suspend fun reply(profile: DirectProfile, key: String, payload: JsonObject, output: (String) -> Unit): JsonObject {
             requests.add(payload)
+            if (requests.size <= steps) return buildJsonObject {
+                put("text", "")
+                put("calls", buildJsonArray {
+                    add(buildJsonObject {
+                        put("id", "plan-${requests.size}")
+                        put("type", "function")
+                        put("function", params("name" to "update_plan", "arguments" to
+                            params("steps" to "completed ${requests.size}").toString()))
+                    })
+                })
+            }
             return params("text" to "reply")
         }
+    }
+
+    @Test fun finalAnswerIsSavedBeforeReleasingBackgroundTime() {
+        val states = mutableListOf<String>()
+        val chat = MobileChat(null, null, ChatBook(), { false }) {}
+        chat.services = MobileServices(FakeHttp(), Store()) { states.add(it) }
+        chat.checkpoint = { states.add(chat.thread.turns.last().answer) }
+        chat.use("direct", DirectProfile(modelEndpoint("https://example.org"), "model"))
+        chat.draft("run")
+        chat.send(CoroutineScope(Dispatchers.Unconfined), null)
+        assertEquals(listOf("running", "reply", "done"), states)
+    }
+
+    @Test fun continuedToolCallsCompleteAfterLegacyRequestLimit() {
+        val http = FakeHttp(64)
+        val chat = MobileChat(null, null, ChatBook(), { false }) {}
+        chat.services = MobileServices(http, Store())
+        chat.use("direct", DirectProfile(modelEndpoint("https://example.org"), "model"))
+        chat.draft("continue")
+        chat.send(CoroutineScope(Dispatchers.Unconfined), null)
+        assertEquals(65, http.requests.size)
+        val turn = chat.thread.turns.single()
+        assertEquals(listOf("completed 64"), turn.steps)
+        assertEquals("reply", turn.answer)
     }
 
     @Test fun addressesAndCredentials() {

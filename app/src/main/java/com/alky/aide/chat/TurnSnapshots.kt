@@ -1,5 +1,8 @@
 package com.alky.aide
 
+import org.eclipse.jgit.diff.HistogramDiff
+import org.eclipse.jgit.diff.RawText
+import org.eclipse.jgit.diff.RawTextComparator
 import org.eclipse.jgit.dircache.DirCache
 import org.eclipse.jgit.dircache.DirCacheEditor
 import org.eclipse.jgit.dircache.DirCacheEntry
@@ -11,6 +14,8 @@ import java.io.File
 import java.util.UUID
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+internal data class TurnChange(val path:String,val added:Int,val deleted:Int)
 
 /** One private Git ref per chat turn. Only writes made by that turn enter its tree. */
 internal class TurnSnapshots(private val directory:File,private val resolve:(String)->File) {
@@ -69,19 +74,33 @@ internal class TurnSnapshots(private val directory:File,private val resolve:(Str
         }
         save()
     }
-    @Synchronized fun changes(thread:String,id:String):List<String> = repository { repo ->
-        val files=entries(repo,repo.resolve(ref(thread,id)))
-        files.keys.filter {it.startsWith("after/")}.map {it.removePrefix("after/")}
-            .filter {files["before/$it"]!=files["after/$it"]}.sorted()
+    // Commits are immutable. Retain counts only, never file text or edit lists.
+    private val summaries=object:LinkedHashMap<ObjectId,List<TurnChange>>(48,.75f,true){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<ObjectId,List<TurnChange>>)=size>48
+    }
+    private fun images(repo:Repository,files:Map<String,ObjectId>,path:String):Pair<RawText,RawText>{
+        fun text(key:String)=RawText(files[key]?.let {repo.open(it).bytes} ?: byteArrayOf())
+        require("after/$path" in files) {"本轮没有修改该文件"}
+        return text("before/$path") to text("after/$path")
+    }
+    private fun edits(before:RawText,after:RawText)=HistogramDiff().diff(RawTextComparator.DEFAULT,before,after)
+
+    @Synchronized fun changes(thread:String,id:String):List<TurnChange> = repository {repo->
+        val head=requireNotNull(repo.resolve(ref(thread,id))){"未找到本轮快照"}
+        summaries[head]?.let {return@repository it}
+        val files=entries(repo,head)
+        files.keys.asSequence().filter {it.startsWith("after/")}.map {it.removePrefix("after/")}
+            .filter {files["before/$it"]!=files["after/$it"]}.sorted().map {path->
+                val (before,after)=images(repo,files,path)
+                val diff=edits(before,after)
+                TurnChange(path,diff.sumOf {it.lengthB},diff.sumOf {it.lengthA})
+            }.toList().also {summaries[head]=it}
     }
 
     @Synchronized fun diff(thread:String,id:String,path:String):String = repository { repo ->
         val files=entries(repo,repo.resolve(ref(thread,id)))
-        fun text(key:String) = org.eclipse.jgit.diff.RawText(files[key]?.let {repo.open(it).bytes} ?: byteArrayOf())
-        require("after/$path" in files) { "本轮没有修改该文件" }
-        val before=text("before/$path")
-        val after=text("after/$path")
-        val edits=org.eclipse.jgit.diff.HistogramDiff().diff(org.eclipse.jgit.diff.RawTextComparator.DEFAULT,before,after)
+        val (before,after)=images(repo,files,path)
+        val edits=edits(before,after)
         val out=java.io.ByteArrayOutputStream()
         org.eclipse.jgit.diff.DiffFormatter(out).use { it.format(edits,before,after) }
         val original=if("before/$path" in files)"a/$path" else "/dev/null"

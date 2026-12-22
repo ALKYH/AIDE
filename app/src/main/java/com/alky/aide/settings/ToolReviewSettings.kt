@@ -41,6 +41,9 @@ internal const val reviewLogPage="审查记录"
             SettingsChoice("规则集",ReviewMode.entries.map {it.label},policy.mode.label,policy.mode.help){choice->
                 save(policy.copy(mode=ReviewMode.entries.first {it.label==choice}))
             }
+            LocalConversationGrants.current?.let {grants->
+                if(grants.titles.isNotEmpty())SettingsAction("撤销本对话授权",grants.titles.joinToString("、")){grants.clear()}
+            }
             SettingsLink("settings",reviewOverridesPage,if(policy.tools.isEmpty())"全部跟随规则集" else
                 "禁止 "+policy.tools.count {it.value==ToolRule.Block}+" 项 · 每次询问 "+
                     policy.tools.count {it.value==ToolRule.Ask}+" 项"){go(reviewOverridesPage)}
@@ -147,7 +150,7 @@ private fun termsSummary(items:List<String>,empty:String)=if(items.isEmpty())emp
         for(entry in filtered.take(limit)){
             val tool=reviewTools[entry.id]?.title ?: "未知工具"
             SettingsInfo(tool+" · "+entry.outcome.label,date.format(Date(entry.timestamp)),
-                if(entry.outcome in setOf(ReviewOutcome.Approved,ReviewOutcome.Allowed))"check" else "lock")
+                if(entry.outcome in setOf(ReviewOutcome.Approved,ReviewOutcome.Allowed,ReviewOutcome.Conversation))"check" else "lock")
         }
         if(limit<filtered.size)SettingsAction("查看更多"){limit+=12}
     }

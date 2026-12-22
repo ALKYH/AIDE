@@ -6,13 +6,13 @@
 
 Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑、直连模型和远程开发，Git、构建任务与交互式终端由你自己的开发主机提供。
 
-[![下载 Android APK](https://img.shields.io/badge/Android_APK-2.2.2-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.2/AIDE-v2.2.2-release.apk)
-[![下载 iOS IPA · 需要重签](https://img.shields.io/badge/iOS_IPA-2.2.2_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.2.2/AIDE-v2.2.2-ios-arm64-resign.ipa)
+[![下载 Android APK](https://img.shields.io/badge/Android_APK-2.3.0-267645?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-v2.3.0-release.apk)
+[![下载 iOS IPA · 需要重签](https://img.shields.io/badge/iOS_IPA-2.3.0_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-v2.3.0-ios-arm64-resign.ipa)
 ![KMP](https://img.shields.io/badge/Kotlin-Multiplatform-6549a5?style=flat-square&logo=kotlin&logoColor=white)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-[下载与校验](https://github.com/ALKYH/AIDE/releases/tag/v2.2.2) · [iOS 安装和源码编译](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) · [远程开发主机](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/remote/README.md) · [工具链方案](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
+[下载与校验](https://github.com/ALKYH/AIDE/releases/tag/v2.3.0) · [iOS 安装和源码编译](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) · [远程开发主机](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/remote/README.md) · [工具链方案](docs/toolchain-scheme.md) · [从 GitHub 到 APK](docs/github-gradle.md)
 
 </div>
 
@@ -20,8 +20,8 @@ Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑�
 
 | 平台 | 安装方式 | 在哪里运行项目 |
 | --- | --- | --- |
-| Android 10+ | 下载 Release 中的 `AIDE-v2.2.2-release.apk`，确认签名后安装 | 手机本地工具链或 Termux |
-| iPhone · iOS 16+ | 下载 ARM64 预览版 `AIDE-v2.2.2-ios-arm64-resign.ipa`，用自己的 Apple 开发签名和匹配的描述文件重签后安装 | 连接个人开发主机执行任务 |
+| Android 10+ | 下载 Release 中的 `AIDE-v2.3.0-release.apk`，确认签名后安装 | 手机本地工具链或 Termux |
+| iPhone · iOS 16+ | 下载 ARM64 预览版 `AIDE-v2.3.0-ios-arm64-resign.ipa`，用自己的 Apple 开发签名和匹配的描述文件重签后安装 | 连接个人开发主机执行任务 |
 | Apple Silicon Mac | 下载 [最近成功的模拟器构建](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp+is%3Asuccess) 的 `AIDE-iOS-Simulator`，解压后把 AIDE.app 拖入模拟器 | 可直连本机运行的开发服务 |
 
 > [!WARNING]
@@ -30,11 +30,13 @@ Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑�
 <details>
 <summary>核对 Android 签名和安装包完整性</summary>
 
-在 Android SDK Build Tools 中运行 `apksigner verify --print-certs AIDE-v2.2.2-release.apk`。当前发布证书的 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。各版本文件的 SHA-256 见对应 Release 的校验文件或说明。iOS 包请在重签前校验。
+在 Android SDK Build Tools 中运行 `apksigner verify --print-certs AIDE-v2.3.0-release.apk`。当前发布证书的 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。各版本文件的 SHA-256 见对应 Release 的校验文件或说明。iOS 包请在重签前校验。
 
 </details>
 
-## iOS 2.2.2 开发预览
+## iOS 2.3.0 开发预览
+
+对话新增折叠输入框、状态流光、可展开的工具回执和文件差异。可在对话偏好中开启本地通知。切到后台时向系统申请额外执行时间，系统仍可能暂停长任务。
 
 <p align="center">
   <img src="docs/images/ios-220-editor.png" width="30%" alt="iOS 本机 Kotlin 编辑器">
@@ -46,9 +48,9 @@ Android 可在手机上构建和安装应用。iOS 预览版支持本机编辑�
 - **直接与模型对话。** 点「配置模型服务」，填写兼容 Chat Completions 的地址，获取模型列表或手填模型 ID。测试连接并保存后即可发问。支持流式回复、补充、停止、历史分支和按轮撤销。文件读写、Git 和任务调用需要逐次批准。
 - **连接已有仓库。** 在「设置 → 开发环境」连接自己的主机，查看提交图、暂存和提交、切换分支、拉取与推送。在「产出」运行主机配置的任务。独立授权后，顶栏终端可交互操作远程 Bash。构建产物保留在主机上。
 
-iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp)。[共享层和模拟器测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml?query=branch%3Aios-v2.2.2)
+iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp)。[共享层和模拟器测试](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml?query=branch%3Aios-v2.3.0)
 
-## Android 2.2.2
+## Android 2.3.0
 
 <div align="center">
 
@@ -62,7 +64,14 @@ iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-k
 
 </div>
 
-### 2.2.2 新功能
+### 2.3.0 新功能
+
+- **长任务与后台提醒**　在线助手执行期间可从通知栏返回对话或停止本轮。任务结束、需要确认或构建完成时，后台通知只显示状态。可在「设置 → 对话偏好」管理提醒。
+- **发送队列**　长按发送键并拖到插入位置，松手排队。点按编辑，长按重排，左滑删除。离开插入区域松手可取消。
+- **流式对话**　追加正文前先测量 Markdown 表格，减少重排跳动。输入框随滚动折叠，流光提示本轮状态，发送键外环显示上下文用量。工具卡支持原地展开，文件统计可查看增删行。
+- **长回复**　在线模型的持续有效输出可刷新等待时间。服务端截断时保留已收到的文字，不执行残缺的工具调用。
+
+### 2.2.2 功能
 
 - **独立启动 Skydive**　从桌面打开，授权后直接在悬浮窗输入任务，无需打开项目。可在本地打开应用或点击名称唯一的按钮。[使用与授权说明](docs/skydive-device.md)
 - **长任务与实时交互**　执行过程中保留目标和进度，结束前重新读取画面核对结果。证据不足时暂停并说明原因。可选用实时模型连接和本地语音打断。
@@ -71,7 +80,7 @@ iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-k
 ### Android 基础功能
 
 - **工具详情与终端**　点右上角终端图标查看当前工具、运行时间、参数摘要和日志。切换到「终端命令」可在项目目录里运行手动命令。在「管理环境」下载或导入[内置 Termux Bash](docs/termux-bash.md)。支持 ARM64 和 x86_64。完整包管理、JDK、Gradle 和独立工具链继续使用外部 Termux。
-- **工具安全审查**　在「设置 → 工具安全审查」选择敏感操作审批、逐次审批或只读模式。可为单个工具设置禁止或每次询问，并限制敏感文件、路径和命令片段。审批仅对当前请求有效，关闭弹窗视为拒绝。审查记录只保留时间、工具和决定。命令片段匹配不能隔离脚本，执行前仍要核对命令及权限。
+- **工具安全审查**　在「设置 → 工具安全审查」选择敏感操作审批、逐次审批或只读模式。可为单个工具设置禁止或每次询问，并限制敏感文件、路径和命令片段。可选「仅允许这次」或「本对话内始终允许」。对话授权仅适用于同一工具，可在此页撤销，切换项目、对话或模型后失效。敏感文件与逐次审批规则仍需单独确认，关闭弹窗视为拒绝。审查记录只保留时间、工具和决定。命令片段匹配不能隔离脚本，执行前仍要核对命令及权限。
 - **对话**　工具输出在卡片内自动跟随，点按可展开至视口高度的三分之二。在线助手可提出选择题，点选、编辑或跳过均可。多步骤任务支持按轮保存和展开清单。支持工具调用的模型可以使用 `/clarify` 发起需求澄清。
 - **手机操作与语音**　悬浮窗收起时只显示一个可拖动图标，展开后显示当前输出和三个操作入口。可在「设置 → 语音识别」部署普通话离线模型。
 
@@ -83,9 +92,13 @@ iOS 端源码位于 [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-k
 
 ## 在 Android 上从一个项目开始
 
-1. 在 Android 10 或更高版本安装 AIDE。首次引导中选择工作区目录；运行和安装应用时，再按提示启用所需权限。
+1. 在 Android 10 或更高版本安装 AIDE。首次引导的「生成你的工具链」可以离线选择现有方案，也可以填写构建需求，用配置好的模型生成并预览方案。保存方案不会执行命令。JADX 和 Apktool 仅在需要时从设置中下载。
 2. 点顶栏的项目名，新建项目、打开最近项目，或输入 GitHub 仓库地址。进入「工作区」，从文件树打开源码。切至 Git 面板即可查看工作区变更，点文件在编辑器中对照红绿 diff。
 3. 打开「产出」，从左上角切换到「构建」，选择项目使用的工具链。Android 工程可运行 Gradle 任务、查看日志和 APK，再签名、导出或请求安装。Node.js、Rust 等项目则按方案中列出的命令运行并取回声明的产物。
+
+在对话列表里用手指下滑时，输入框收成一行，上滑或点文字即可展开。任务结束后可点联想文字旁的 × 忽略本次建议。每轮末尾显示私有快照统计的新增、删除行数，展开可查看各文件明细。短按发送键直接发送，长按会展开提示词队列。草稿会从输入框飞出，变成单行气泡。按住拖到队列里，看到光标后松手即可插入。移出队列松手，气泡会回到输入框并保留草稿。执行中也可以排队，补充和停止仍作用于当前轮次。用队列摘要右侧的按钮暂停或继续。点开摘要，轻点气泡可编辑，长按上下拖动可调整顺序，向左滑过删除阈值再松手可移除。编辑时仅在原输入框位置显示所选请求，保存或取消后恢复队列与草稿。原输入框为空时也可取回原请求。队列按项目和对话分开，仅在当前应用进程内保留。切换对话、停止或任务失败后，先前的队列会暂停。附件在实际发送时仍需按原规则审批。
+
+使用远程模型时，对话和工作区助手在输入停顿后显示灰色续写，任务完成后也会建议下一条消息。点灰字、按 Tab 或右方向键采纳，仍需手动发送。联想默认开启，会将未发送的短草稿和最近一轮的请求、回复片段发给当前模型服务，可能产生费用。可在「模型服务 → 输入联想」关闭。本地助手不发起联想请求。工具卡片用勾和叉表示完成与失败，展开可查看工具原名、参数和输出。
 
 要先看界面，在「产出」左上角选择「预览」，按文件名或路径搜索 HTML 或 Android 布局 XML。也可以在编辑器的「工作区操作」中点「预览当前文件」。预览工具栏可刷新内容、收起底栏或进入全屏。按返回键退出全屏，从「预览操作」可以回到工作区编辑。
 

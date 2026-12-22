@@ -34,7 +34,8 @@ internal suspend fun generateScheme(model:TurnEngine,schema:String,prompt:String
 }
 
 @Composable internal fun ToolchainPage(ws:Workspace,locked:Boolean,selected:String,choose:(String)->Unit,
-    run:(ToolchainScheme)->Unit,incoming:String?,consumeIncoming:()->Unit,generate:suspend (String)->ToolchainScheme,modelSettings:()->Unit,
+    run:(ToolchainScheme)->Unit,incoming:String?,consumeIncoming:()->Unit,generate:suspend (String)->ToolchainScheme,modelForm:@Composable ()->Unit,
+    generatorRequested:Boolean,consumeGenerator:()->Unit,
     android:@Composable (@Composable ()->Unit)->Unit){
     val prefs=ws.preferences
     val catalog by pref(prefs,"scheme.catalog","[]")
@@ -59,10 +60,14 @@ internal suspend fun generateScheme(model:TurnEngine,schema:String,prompt:String
     fun editor(raw:String,id:String="",target:String="编辑方案"){
         draft=raw;original=id;page=target;error="";prompt=""
     }
-    LaunchedEffect(incoming,enabled,page){
+    var modelOpen by rememberSaveable {mutableStateOf(false)}
+    LaunchedEffect(incoming,enabled,page,generatorRequested){
         if(incoming!=null && enabled && page.isEmpty()){
             editor(incoming,target="方案预览")
             consumeIncoming()
+        }else if(generatorRequested && enabled && page.isEmpty()){
+            editor("",target="AI 生成方案")
+            consumeGenerator()
         }
     }
     val importFile=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -104,17 +109,31 @@ internal suspend fun generateScheme(model:TurnEngine,schema:String,prompt:String
         }catch(e:Exception){error=e.localizedMessage ?: "方案无效"}
     }
     if(page.isNotEmpty()){
-        BackHandler(onBack=::leaveEditor)
+        BackHandler(enabled=!modelOpen,onBack=::leaveEditor)
+        ModelSheet(modelOpen,{modelOpen=false},modelForm)
         SettingsPageLayout(page,::leaveEditor){
-            if(page=="AI 生成方案")SettingsSection("构建需求"){SettingsForm{
-                AideInput(prompt,{prompt=it.take(4000)},label="描述语言、步骤和期望产物",maxLines=4,enabled=!generating)
-                WorkbenchButton({generating=true;error="";generation=scope.launch{
-                    try{val proposal=generate(prompt);draft=proposal.json();page="方案预览"}
-                    catch(e:CancellationException){throw e}catch(e:Exception){error=e.localizedMessage.orEmpty()}
-                    finally{generating=false}
-                }},enabled=!generating && prompt.isNotBlank()){Text(if(generating)"正在生成…" else "生成草案")}
-                WorkbenchButton(modelSettings,enabled=!generating){Text("模型设置")}
-            }}else if(page=="方案预览"){
+            if(page=="AI 生成方案")SettingsSection("构建需求"){
+                if(prompt.isBlank())SettingsLink("skill","填入示例","Node.js · 测试、构建并导出文件"){
+                    prompt="用 Termux 执行 npm ci、npm test 和 npm run build，导出 dist/index.html。"
+                }
+                SettingsForm{
+                    AideInput(prompt,{prompt=it.take(4000)},label="描述语言、步骤和期望产物",maxLines=4,enabled=!generating)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        WorkbenchButton({modelOpen=true},Modifier.weight(1f),enabled=!generating,
+                            emphasis=WorkbenchEmphasis.Secondary){Text("模型设置")}
+                        WorkbenchButton({
+                            generating=true
+                            error=""
+                            generation=scope.launch{
+                                try{val proposal=generate(prompt);draft=proposal.json();page="方案预览"}
+                                catch(e:CancellationException){throw e}catch(e:Exception){error=e.localizedMessage.orEmpty()}
+                                finally{generating=false}
+                            }
+                        },Modifier.weight(1f),enabled=!generating && prompt.isNotBlank(),
+                            emphasis=WorkbenchEmphasis.Primary){Text(if(generating)"正在生成…" else "生成草案")}
+                    }
+                }
+            }else if(page=="方案预览"){
                 val proposed=remember(draft){ToolchainScheme.parse(draft)}
                 SettingsSection(proposed.name){
                     SettingsInfo(proposed.engine.title,proposed.id)

@@ -21,7 +21,7 @@ fun MainViewController(documents: String, initialPage: String, widgets: AppleWid
     val services = MobileServices(AppleModelHttp, object : SecretStore {
         override fun read(slot: String, endpoint: String) = widgets.readSecret(slot, endpoint)
         override fun save(slot: String, endpoint: String, secret: String) = widgets.saveSecret(slot, endpoint, secret)
-    })
+    }, widgets::taskState)
     val fixture = if (fixtureToken.isNotEmpty() && initialPage == "Terminal")
         appleRemote("http://127.0.0.1:18765", fixtureToken) else null
     return ComposeUIViewController {

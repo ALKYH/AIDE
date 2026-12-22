@@ -5,15 +5,24 @@ import java.io.FilterReader
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val eventLimit=2*1024*1024
+private const val payloadLimit=4*1024*1024
+internal const val truncatedReply="模型已达到输出上限，请从断点继续"
+
 // Complete tool arguments before handing anything to the existing tool dispatcher.
-internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject {
+internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject =
+    readChatEvents(source,onText,{})
+
+internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(ContextUsage)->Unit,onProgress:()->Unit={}):JSONObject {
     // Bound reads before readLine allocates an entire malformed, unterminated event.
     val reader=object:FilterReader(source){
-        private var remaining=2*1024*1024
+        private var lineSize=0
         override fun read(buffer:CharArray,offset:Int,length:Int):Int{
-            val read=super.read(buffer,offset,minOf(length,remaining+1))
-            if(read>0)remaining-=read
-            require(remaining>=0){"模型响应过长"}
+            val read=super.read(buffer,offset,length)
+            for(i in offset until offset+read){
+                if(buffer[i]=='\n' || buffer[i]=='\r')lineSize=0
+                else require(++lineSize<=eventLimit){"单个模型事件过大"}
+            }
             return read
         }
     }.buffered()
@@ -22,6 +31,14 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject {
     val text=StringBuilder()
     val event=StringBuilder()
     var finished=false
+    var remaining=payloadLimit
+    var truncated=false
+    fun account(chunk:String):String {
+        if(chunk.isNotEmpty())onProgress()
+        remaining-=chunk.length
+        require(remaining>=0){"模型正文和工具参数超过 4 Mi 字符，请分段输出"}
+        return chunk
+    }
     var done=false
     var published=0
     var lastPublish=0L
@@ -32,21 +49,22 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject {
         if(payload=="[DONE]"){done=true;return}
         val json=JSONObject(payload)
         check(!json.has("error")){"模型返回流错误"}
+        nativeUsage(json)?.let(onUsage)
         val choices=json.optJSONArray("choices") ?: return
         val choice=(0 until choices.length()).map {choices.getJSONObject(it)}.firstOrNull {it.optInt("index",0)==0} ?: return
         val delta=choice.optJSONObject("delta")
         if(delta!=null){
-            if(!delta.isNull("content"))text.append(delta.getString("content"))
+            if(!delta.isNull("content"))text.append(account(delta.getString("content")))
             val chunks=delta.optJSONArray("tool_calls")
             if(chunks!=null)for(i in 0 until chunks.length()){
                 val part=chunks.getJSONObject(i)
                 val slot=part.getInt("index")
                 require(slot in 0..127){"工具调用序号无效"}
                 val call=calls.getOrPut(slot){Call()}
-                if(!part.isNull("id"))call.id=part.getString("id")
+                if(!part.isNull("id"))call.id=account(part.getString("id"))
                 part.optJSONObject("function")?.let {fn->
-                    if(!fn.isNull("name"))call.name.append(fn.getString("name"))
-                    if(!fn.isNull("arguments"))call.arguments.append(fn.getString("arguments"))
+                    if(!fn.isNull("name"))call.name.append(account(fn.getString("name")))
+                    if(!fn.isNull("arguments"))call.arguments.append(account(fn.getString("arguments")))
                 }
             }
         }
@@ -54,17 +72,23 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject {
         if(text.length!=published && now-lastPublish>=120_000_000L){
             onText(text.toString());published=text.length;lastPublish=now
         }
-        if(!choice.isNull("finish_reason"))finished=true
+        if(!choice.isNull("finish_reason")){
+            finished=true
+            if(choice.optString("finish_reason")=="length")truncated=true
+        }
     }
     while(!done){
         val line=reader.readLine() ?: break
         if(line.isEmpty())consume() else if(line.startsWith("data:")){
             if(event.isNotEmpty())event.append('\n')
-            event.append(line.removePrefix("data:").removePrefix(" "))
+            val start=if(line.startsWith("data: "))6 else 5
+            require(event.length+line.length-start<=eventLimit){"单个模型事件过大"}
+            event.append(line,start,line.length)
         }
     }
     if(event.isNotEmpty())consume()
     if(text.length!=published)onText(text.toString())
+    check(!truncated){truncatedReply}
     check(done || finished){"模型输出中断"}
     return JSONObject().put("role","assistant").apply {
         put("content",if(text.isEmpty() && calls.isNotEmpty())JSONObject.NULL else text.toString())

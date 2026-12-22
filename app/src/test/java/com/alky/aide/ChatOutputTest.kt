@@ -38,6 +38,37 @@ class ChatOutputTest {
         assertTrue(chatLines("").isEmpty())
     }
 
+    @Test fun activeStreamOutlivesIdleDeadlineAndStallsCancelWork(){
+        kotlinx.coroutines.runBlocking {
+            withModelProgress(500){progress->
+                repeat(4){kotlinx.coroutines.delay(155);progress()}
+            }
+        }
+        var cancelled=false
+        assertThrows(java.net.SocketTimeoutException::class.java){
+            kotlinx.coroutines.runBlocking {
+                withModelProgress<Unit>(100){
+                    try {kotlinx.coroutines.awaitCancellation()} finally {cancelled=true}
+                }
+            }
+        }
+        assertTrue(cancelled)
+    }
+
+    @Test fun streamFramingDoesNotConsumeTheAnswerBudget(){
+        val chunk=event("""{"content":"好","metadata":"${"x".repeat(2048)}"}""")
+        val result=readChatEvents((chunk.repeat(1100)+"data: [DONE]\n\n").reader()){}
+        assertEquals("好".repeat(1100),result.getString("content"))
+    }
+
+    @Test fun outputLimitKeepsTextButDoesNotDispatchPartialTools(){
+        val updates=mutableListOf<String>()
+        val cut=event("""{"content":"已完成部分","tool_calls":[{"index":0,"id":"a","function":{"name":"write_file","arguments":"{"}}]}""")+
+            "data: {\"choices\":[{\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
+        assertThrows(IllegalStateException::class.java){readChatEvents(cut.reader(),updates::add)}
+        assertEquals("已完成部分",updates.last())
+    }
+
     @Test fun oversizedSingleEventIsRejected(){
         assertThrows(IllegalArgumentException::class.java){
             readChatEvents("x".repeat(2*1024*1024+1).reader()){}
@@ -51,5 +82,15 @@ class ChatOutputTest {
             assertEquals("成",readLogTail(file,5))
             assertEquals(file.readText(),readLogTail(file,4096))
         }finally{file.delete()}
+    }
+    @Test fun usageOnlyStreamEventUpdatesTheRingWithoutReplacingTheReply(){
+        val counts=mutableListOf<ContextUsage>()
+        val text="data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"+
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":200,\"completion_tokens\":25,\"context_window\":900}}\n\ndata: [DONE]\n\n"
+        val response=readChatEvents(text.reader(),{},counts::add)
+        assertEquals("ok",response.getString("content"))
+        assertEquals(.25f,counts.single().fraction!!,0f)
+        assertNull(ContextUsage(3).fraction)
+        assertEquals(1f,ContextUsage(200,100).fraction!!,0f)
     }
 }

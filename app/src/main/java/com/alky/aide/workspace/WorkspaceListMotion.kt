@@ -62,10 +62,10 @@ internal val LocalWorkspaceListMotion=compositionLocalOf<WorkspaceListMotion?> {
     val index=change.index.takeUnless {layer=="工作区"}
     val work=change.worktree.takeUnless {layer=="暂存区"}
     Row(modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-        Glyph("file",18)
+        Glyph("file",18,tint=MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)){
-            Text(change.path,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
+            Text(change.path,color=MaterialTheme.colorScheme.onSurface,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
             val old=if(layer=="暂存区")change.indexFrom else change.worktreeFrom ?: change.indexFrom
             val summary=old?.let {"原路径 · $it"} ?: listOfNotNull(index?.let {"暂存区 · $it"},work?.let {"工作区 · $it"}).joinToString("　")
             Text(summary,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -106,8 +106,8 @@ internal val LocalWorkspaceListMotion=compositionLocalOf<WorkspaceListMotion?> {
 
 @Composable private fun FileLabel(path:String,folder:Boolean,showPath:Boolean,modifier:Modifier=Modifier){
     Row(modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-        Glyph(if(folder)"files" else "file",17)
-        Text(if(showPath)path else path.substringAfterLast('/'),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
+        Glyph(if(folder)"files" else "file",17,tint=MaterialTheme.colorScheme.onSurface)
+        Text(if(showPath)path else path.substringAfterLast('/'),Modifier.weight(1f),color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.bodyMedium,
             maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }

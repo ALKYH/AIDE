@@ -1,5 +1,12 @@
 package com.alky.aide
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
@@ -12,11 +19,24 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.flow.first
 
-@Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier) {
+@Composable internal fun LineCounts(added:Int,deleted:Int){
+    val dark=MaterialTheme.colorScheme.surface.luminance()<.5f
+    val style=chatLabel().copy(fontFamily=FontFamily.Monospace,fontWeight=FontWeight.SemiBold)
+    Row(Modifier.padding(horizontal=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Text("+$added",style=style,maxLines=1,softWrap=false,color=if(dark)Color(0xff78dda2) else Color(0xff14764b))
+        Text("-$deleted",style=style,maxLines=1,softWrap=false,color=if(dark)Color(0xffff9993) else Color(0xffb53338))
+    }
+}
+
+@Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
+    bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,onFold:((Boolean)->Unit)?=null) {
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
     val cache=actions?.data?.rows ?: remember {ConversationRows()}
@@ -24,7 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
     val thread=actions?.data?.thread
     var toolDetails by rememberSaveable(thread){mutableStateOf<String?>(null)}
     var viewportPx by remember {mutableIntStateOf(0)}
-    val viewport=with(LocalDensity.current){viewportPx.toDp()}
+    val available=(viewportPx-with(LocalDensity.current){bottomInset.roundToPx()}).coerceAtLeast(0)
+    val viewport=with(LocalDensity.current){available.toDp()}
     fun toggleTool(id:String){toolDetails=if(toolDetails==id)null else id}
     val marker=LocalReplyReveal.current
     val stream=marker?.takeIf {it.live && it.thread==thread && it.offset>=transcript.length}
@@ -37,30 +58,71 @@ import androidx.compose.ui.text.font.FontWeight
     val lastItem=visibleRows.lastIndex
     val currentUser=remember(visibleRows){visibleRows.lastOrNull {it.role=="你"}?.offset}
     val list=rememberLazyListState(initialFirstVisibleItemIndex=lastItem.coerceAtLeast(0))
+    // Reveal the growing card on the same frames as the height change. Waiting
+    // for the final size hides the entire transition for the last visible row.
+    val detailsIndex=remember(visibleRows,toolDetails){
+        if(toolDetails==null)-1 else visibleRows.indexOfFirst {it.role=="工具" && it.body=="@$toolDetails"}
+    }
+    LaunchedEffect(toolDetails,detailsIndex,available){
+        if(detailsIndex<0 || available==0)return@LaunchedEffect
+        val goal=available*2/3
+        snapshotFlow {list.layoutInfo}.first {layout->
+            val row=layout.visibleItemsInfo.firstOrNull {it.index==detailsIndex}
+            if(row==null || list.isScrollInProgress)true else {
+                val overflow=row.offset+row.size-layout.viewportEndOffset+layout.afterContentPadding
+                if(overflow>0)list.dispatchRawDelta(overflow.toFloat())
+                row.size>=goal
+            }
+        }
+    }
     val renderer=rememberChatMarkdown()
     var follow by rememberSaveable(thread){mutableStateOf(true)}
     LaunchedEffect(list,thread){
         var wasMoving=false
         snapshotFlow {list.isScrollInProgress to list.canScrollForward}.collect {(moving,canAdvance)->
-            if(moving || wasMoving)follow=!canAdvance
+            // Moving the list to expose details isn't a request to stop following.
+            if(!canAdvance || (toolDetails==null && (moving || wasMoving)))follow=!canAdvance
             wasMoving=moving
         }
     }
-    // Anchor history from the top. A growing last reply cannot move a paragraph being read.
-    // Follow actual measured text, including tables and asynchronous image layout.
+    // Track the moving text edge, not the changing height of the Markdown
+    // document. One frame loop absorbs bursts, including the final undo row.
+    val replyTail by rememberUpdatedState(marker!=null && visibleRows.lastOrNull()?.offset==marker.offset)
     LaunchedEffect(list,thread){
-        snapshotFlow {
-            val layout=list.layoutInfo
-            val last=layout.visibleItemsInfo.lastOrNull()
+        fun following()=toolDetails==null && follow && !list.isScrollInProgress
+        snapshotFlow {if(following())list.layoutInfo else null}.collect {layout->
+            val last=layout?.visibleItemsInfo?.lastOrNull() ?: return@collect
             val index=layout.totalItemsCount-1
-            if(toolDetails!=null || !follow || list.isScrollInProgress || last==null || index<0) null
-            else index to if(last.index<index)null else
-                (last.offset+last.size-layout.viewportEndOffset).coerceAtLeast(0)
-        }.collect {target->
-            if(target!=null){
-                val (index,distance)=target
-                if(distance==null)list.requestScrollToItem(index)
-                else if(distance>0)list.dispatchRawDelta(distance.toFloat())
+            if(last.index<index && !replyTail){
+                list.requestScrollToItem(index)
+                return@collect
+            }
+            fun overflow():Int{
+                val info=list.layoutInfo
+                val tail=info.visibleItemsInfo.lastOrNull() ?: return 0
+                if(info.totalItemsCount!=index+1)return 0
+                if(tail.index<index && replyTail)return info.viewportSize.height.coerceAtLeast(1)
+                if(tail.index!=index)return 0
+                return tail.offset+tail.size-info.viewportEndOffset+info.afterContentPadding
+            }
+            if(!replyTail){
+                val distance=overflow()
+                if(distance>0)list.dispatchRawDelta(distance.toFloat())
+            }else if(overflow()>0){
+                var previous=0L
+                while(following() && replyTail && overflow()>0){
+                    val now=withFrameNanos {it}
+                    if(!following())break
+                    val distance=overflow()
+                    if(distance<=0)break
+                    val elapsed=if(previous==0L)16f else ((now-previous)/1_000_000f).coerceIn(1f,48f)
+                    previous=now
+                    // A tall table or image may arrive in a single measure pass.
+                    val cap=list.layoutInfo.viewportSize.height*(elapsed/320f).coerceAtMost(.09f)
+                    val advance=if(distance<=3)distance.toFloat() else
+                        maxOf(1f,minOf(cap,distance*(1f-kotlin.math.exp(-elapsed/85f))))
+                    if(list.dispatchRawDelta(advance)<=0f)break
+                }
             }
         }
     }
@@ -112,7 +174,7 @@ import androidx.compose.ui.text.font.FontWeight
                                 color=MaterialTheme.colorScheme.primary)
                         }
                         val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
-                        if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset})
+                        if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
                     }
                 }
                 val id=if(actions!=null && undoOffset!=null)actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null
@@ -123,16 +185,37 @@ import androidx.compose.ui.text.font.FontWeight
                         }
                     val undone=actions.data.isUndone(id)
                     val pendingJob by pref(actions.data.prefs,"pendingTurn.$id","")
-                    val changed by produceState<List<String>>(emptyList(),id,actions.busy,undone){
-                        if(!actions.busy)value=actions.changes(id)
+                    // Opening the assistant must not require a healthy snapshot
+                    // repository. A deleted or unreadable object affects this turn only.
+                    var retry by remember(thread,id){mutableIntStateOf(0)}
+                    var unavailable by remember(thread,id){mutableStateOf(false)}
+                    val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry){
+                        if(!actions.busy){
+                            try {
+                                value=actions.changes(id)
+                                unavailable=false
+                            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                            catch(e:Exception){
+                                android.util.Log.w("AIDE","Turn snapshot unavailable: "+e.javaClass.simpleName)
+                                unavailable=true
+                                value=emptyList()
+                            }
+                        }
                     }
                     var expanded by rememberSaveable(id){mutableStateOf(false)}
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){
-                            if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
-                                Glyph("diff",16);Spacer(Modifier.width(6.dp))
-                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
-                                Glyph(if(expanded)"up" else "down",14)
+                            if(unavailable)Text("本轮快照不可用",style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            else androidx.compose.animation.AnimatedVisibility(changed.isNotEmpty(),enter=fadeIn(tween(190))+slideInVertically(tween(215)){it/6},
+                                exit=fadeOut(tween(130))){
+                                val totals=remember(changed){changed.sumOf {it.added} to changed.sumOf {it.deleted}}
+                                val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="变更详情")
+                                WorkbenchButton({expanded=!expanded}){
+                                    Glyph("diff",16);Spacer(Modifier.width(6.dp))
+                                    Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
+                                    LineCounts(totals.first,totals.second)
+                                    Box(Modifier.graphicsLayer {rotationZ=angle.value}){Glyph("down",14)}
+                                }
                             }
                         }
                         if(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id"))Box{
@@ -142,20 +225,36 @@ import androidx.compose.ui.text.font.FontWeight
                         }
                         if(undone)Text("本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
                             color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        else if(unavailable)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
                         else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
                     }
-                    if(expanded)changed.forEach { name->ChatActionRow("file",name,opensPage=true){actions.viewChange(id,name)} }
+                    PanelExpansion(expanded && changed.isNotEmpty()){
+                        Column(Modifier.fillMaxWidth()){
+                            changed.forEach {file->
+                                ChatActionRow("file",file.path,opensPage=true,change=file){actions.viewChange(id,file.path)}
+                            }
+                        }
+                    }
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}, state=list) {
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}
+            .observeComposerScroll(list,onFold).chatBackdrop(scene).conversationEdges(list,recent),
+            state=list,contentPadding=PaddingValues(bottom=bottomInset)) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
                 message(visibleRows[i])
             }
         }
-    if(!follow)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
-        WorkbenchButton({toolDetails=null;follow=true},emphasis=WorkbenchEmphasis.Secondary){
-            Glyph("down",15);Text("回到最新")
+    val detailsOffscreen by remember(list,detailsIndex){
+        derivedStateOf {detailsIndex>=0 && list.layoutInfo.visibleItemsInfo.none {it.index==detailsIndex}}
+    }
+    AnimatedVisibility((!follow && toolDetails==null) || detailsOffscreen,
+        modifier=Modifier.align(Alignment.BottomEnd).padding(bottom=bottomInset).padding(6.dp),
+        enter=fadeIn(tween(145))+scaleIn(panelSpring(),.8f)+slideInVertically(panelSpring()){it/4},
+        exit=fadeOut(tween(125))+scaleOut(tween(155),.85f)){
+        Surface(shape=androidx.compose.foundation.shape.CircleShape,
+            color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=3.dp){
+            ActionIcon("down","回到底部"){toolDetails=null;follow=true}
         }
     }
     }

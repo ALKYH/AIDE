@@ -19,7 +19,8 @@ internal data class DirectProfile(
 @Serializable
 internal data class ChatOptions(
     val context: Int = 16,
-    val requests: Int = 10,
+    // Retained only to decode settings saved before continuous tool calls.
+    @Deprecated("Request caps no longer apply") val requests: Int = 10,
     val instruction: String = "",
     val stream: Boolean = true,
     val temperature: Double? = null,
@@ -67,7 +68,8 @@ internal interface SecretStore {
 }
 
 /** One memory-only secret per purpose, bound to its exact endpoint. */
-internal class MobileServices(val http: ModelHttp, private val store: SecretStore) {
+internal class MobileServices(val http: ModelHttp, private val store: SecretStore,
+    val taskState: (String) -> Unit = {}) {
     private val memory = mutableMapOf<String, Pair<String, String>>()
     fun secret(slot: String, endpoint: String, saved: Boolean): String {
         if (endpoint.isBlank()) return ""
@@ -140,7 +142,14 @@ internal class ChatResponse {
     private var complete = false
     private var published = 0
     private val started = kotlin.time.TimeSource.Monotonic.markNow()
-    private var last = -100L
+    private var last = -120L
+    var remaining = 4 * 1024 * 1024
+        private set
+    private fun StringBuilder.acceptPart(part: String) {
+        require(part.length <= remaining) { "模型正文和工具参数超过 4 Mi 字符，请分段输出" }
+        remaining -= part.length
+        append(part)
+    }
 
     fun accept(raw: String, output: (String) -> Unit) {
         if (raw == "[DONE]") { complete = true; return }
@@ -149,11 +158,10 @@ internal class ChatResponse {
         val choice = packet["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: return
         val delta = (choice["delta"] ?: choice["message"])?.jsonObject
         val content = delta?.get("content")
-        if (content is JsonPrimitive) text.append(content.contentOrNull.orEmpty())
-        if (content is JsonArray) content.forEach { text.append(it.jsonObject.value("text")) }
-        require(text.length <= 128000) { "模型回复过长" }
+        if (content is JsonPrimitive) text.acceptPart(content.contentOrNull.orEmpty())
+        if (content is JsonArray) content.forEach { text.acceptPart(it.jsonObject.value("text")) }
         val now = started.elapsedNow().inWholeMilliseconds
-        if (text.length > published && now - last >= 40) {
+        if (text.length > published && now - last >= 120) {
             output(text.toString())
             published = text.length
             last = now
@@ -164,14 +172,17 @@ internal class ChatResponse {
             val slot = part.value("index").toIntOrNull() ?: index
             require(slot in 0..7) { "工具调用数量超限" }
             val call = calls.getOrPut(slot) { Call() }
-            call.id.append(part.value("id"))
+            call.id.acceptPart(part.value("id"))
             (part["function"] as? JsonObject)?.let {
-                call.name.append(it.value("name"))
-                call.arguments.append(it.value("arguments"))
+                call.name.acceptPart(it.value("name"))
+                call.arguments.acceptPart(it.value("arguments"))
             }
         }
         when (choice.value("finish_reason")) {
-            "length" -> error("回复被截断，请缩短上下文或提高输出上限")
+            "length" -> {
+                if (text.length > published) output(text.toString())
+                error("模型已达到输出上限，请从断点继续")
+            }
             "content_filter" -> error("模型服务未返回可用内容")
             "" -> if ("message" in choice) complete = true
             else -> complete = true
@@ -199,5 +210,53 @@ internal class ChatResponse {
                 }
             }
         }
+    }
+}
+
+/** Frame UTF-8 before decoding so arbitrary network splits never damage a character. */
+internal class ModelLines {
+    private var bytes = ByteArray(8192)
+    private var used = 0
+    private val plain = StringBuilder()
+    private val response = ChatResponse()
+    val remaining get() = response.remaining
+    var done = false
+        private set
+
+    fun feed(buffer: ByteArray, count: Int, output: (String) -> Unit) {
+        for (n in 0 until count) {
+            if (done) return
+            val b = buffer[n]
+            if (b == 10.toByte() || b == 13.toByte()) {
+                flush(output)
+            } else {
+                if (used == bytes.size) {
+                    require(used < 8 * 1024 * 1024) { "模型数据过大，请分段请求" }
+                    bytes = bytes.copyOf(used * 2)
+                }
+                bytes[used++] = b
+            }
+        }
+    }
+
+    private fun flush(output: (String) -> Unit) {
+        if (used == 0) return
+        val line = bytes.decodeToString(0, used)
+        used = 0
+        if (line.startsWith("data:")) {
+            val packet = line.drop(5).trim()
+            require(packet.length <= 2 * 1024 * 1024) { "单个模型事件过大" }
+            if (packet.isNotEmpty()) response.accept(packet, output)
+            done = packet == "[DONE]"
+        } else if (plain.isNotEmpty() || line.trimStart().startsWith("{")) {
+            require(plain.length + line.length <= 8 * 1024 * 1024) { "模型数据过大，请分段请求" }
+            plain.append(line)
+        }
+    }
+
+    fun finish(output: (String) -> Unit): JsonObject {
+        flush(output)
+        if (plain.isNotEmpty()) response.accept(plain.toString(), output)
+        return response.finish(output)
     }
 }

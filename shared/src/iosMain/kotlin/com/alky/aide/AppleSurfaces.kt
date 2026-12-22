@@ -10,6 +10,7 @@ import platform.UIKit.UIView
 
 /** Swift owns UIKit views only. Authorization, transport and lifetime belong to the project. */
 interface AppleWidgets {
+    fun taskState(state: String)
     fun readSecret(slot: String, endpoint: String): String
     fun saveSecret(slot: String, endpoint: String, secret: String): Boolean
     fun makeGlass(): UIView

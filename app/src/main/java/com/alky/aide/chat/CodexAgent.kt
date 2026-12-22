@@ -346,7 +346,7 @@ internal class CodexRpc(
                     val usage = p.optJSONObject("tokenUsage") ?: continue
                     val tokens = usage.optJSONObject("last")?.optLong("totalTokens", -1) ?: -1
                     val limit = usage.optLong("modelContextWindow", -1)
-                    if (tokens >= 0) session.onUsage(if (limit > 0) "$tokens / $limit tokens" else "$tokens tokens")
+                    if (tokens >= 0) session.onUsage(ContextUsage(tokens,limit.takeIf {it>0}))
                 }
                 m.optString("method") == "item/agentMessage/delta" -> {
                     if(reviewResult!=null)continue

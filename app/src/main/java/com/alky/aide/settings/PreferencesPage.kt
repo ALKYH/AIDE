@@ -83,10 +83,30 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
             "Termux" -> termux()
             "语音识别" -> SpeechSettings()
             "对话偏好" -> {
-                var trace by pref(settings,"trace","开");var steps by pref(settings,"steps","16")
+                var alerts by pref(settings,"taskAlerts","开")
+                SettingsSection("后台运行"){
+                    ToggleRow("任务与确认通知",alerts=="开"){alerts=if(it)"开" else "关"}
+                    SettingsLink("settings","系统通知设置","后台完成、失败或需要你确认时提醒，通知中隐藏对话和代码。"){
+                        ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,ctx.packageName))
+                    }
+                    SettingsInfo("长任务","运行中的在线对话使用前台服务。锁屏时如经常中断，请检查系统对 AIDE 和 Termux 的电池限制。")
+                }
+                var trace by pref(settings,"trace","开")
                 SettingsSection("工具调用"){
-                    SettingSlider("每轮最大工具步数",steps.toIntOrNull() ?: 16,1..32){steps=it.toString()}
+                    SettingsInfo("连续调用","工具调用不限轮数，可随时停止。长任务可能增加模型用量。")
                     ToggleRow("显示工具记录",trace=="开"){trace=if(it)"开" else "关"}
+                }
+                val endpoint by pref(settings,"url","")
+                val defaultModel by pref(settings,"model","")
+                val model by pref(settings,"chatModel",defaultModel)
+                if(endpoint.isNotBlank() && model.isNotBlank() && model!=offlineModel)SettingsSection("上下文窗口"){
+                    var capacity by pref(settings,windowKey(endpoint,model),"")
+                    SettingsInfo(model,"优先使用服务返回的窗口大小。服务未提供时可填写模型容量，留空自动识别。")
+                    SettingsForm {
+                        Field(capacity,{if(it.isEmpty() || (it.length<=10 && (it.toLongOrNull() ?: 0)>0))capacity=it},
+                            "上下文容量（tokens）",keyboardType=androidx.compose.ui.text.input.KeyboardType.Number)
+                    }
                 }
             }
             "个性化", "外观" -> AppearanceSettings(settings)

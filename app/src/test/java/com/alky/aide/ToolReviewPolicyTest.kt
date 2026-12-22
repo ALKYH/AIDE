@@ -29,6 +29,17 @@ class ToolReviewPolicyTest {
         }
     }
 
+    @Test fun conversationApprovalRequiresAnEligibleToolAndSafeArguments(){
+        assertTrue(defaults.evaluate("write_file",args("app/Main.kt")).canRemember)
+        assertFalse(defaults.evaluate("write_file",args("app/.env")).canRemember)
+        assertFalse(defaults.evaluate("operate_phone",JSONObject()).canRemember)
+        assertFalse(defaults.evaluate("skydive_observe",JSONObject()).canRemember)
+        assertFalse(defaults.copy(mode=ReviewMode.Strict).evaluate("write_file",args("app/Main.kt")).canRemember)
+        val ask=defaults.copy(tools=mapOf("write_file" to ToolRule.Ask))
+        assertFalse(ask.evaluate("write_file",args("app/Main.kt")).canRemember)
+        assertFalse(ask.evaluate("create_run_kotlin",JSONObject()).canRemember)
+    }
+
     @Test fun explicitRestrictionsAreNeverLoosenedBySwitchingModes(){
         for(mode in ReviewMode.entries){
             val policy=ToolReviewPolicy(mode,mapOf("read_file" to ToolRule.Ask,"git_diff" to ToolRule.Block),

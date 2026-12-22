@@ -119,6 +119,6 @@ internal class ChatTimeline(val prefs:SharedPreferences){
 }
 internal data class TimelineActions(val data:ChatTimeline,val busy:Boolean,val undo:(String)->Unit,
     val pendingCall:String?,val proposal:String,val decide:(Boolean)->Unit,
-    val changes:suspend (String)->List<String>,val viewChange:(String,String)->Unit,val fork:((String)->Unit)?,
+    val changes:suspend (String)->List<TurnChange>,val viewChange:(String,String)->Unit,val fork:((String)->Unit)?,
     val locate:(ReviewLocation)->Unit)
 internal val LocalTimeline=compositionLocalOf<TimelineActions?> {null}

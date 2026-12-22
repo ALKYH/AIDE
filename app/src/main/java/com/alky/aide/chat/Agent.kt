@@ -6,25 +6,40 @@ import java.net.URL
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resumeWithException
 
+// Heartbeats and empty deltas cannot keep a stalled model alive.
+internal suspend fun <T:Any> withModelProgress(idleMillis:Long=130_000L,block:suspend (()->Unit)->T):T=coroutineScope {
+    val progress=AtomicLong(System.nanoTime())
+    val work=async {block {progress.set(System.nanoTime())}}
+    while(!work.isCompleted){
+        val remaining=idleMillis-TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-progress.get())
+        if(remaining<=0)throw java.net.SocketTimeoutException("模型请求超时，可以重试")
+        withTimeoutOrNull(remaining){work.await()}?.let {return@coroutineScope it}
+    }
+    work.await()
+}
+
 private val modelWorkers=ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,ArrayBlockingQueue(4)).apply {
     allowCoreThreadTimeOut(true)
 }
 
-private fun HttpsURLConnection.readModelJson():JSONObject {
+private fun HttpsURLConnection.readModelJson(limit:Int=2*1024*1024):JSONObject {
     val bytes=inputStream.use { stream ->
         val out=java.io.ByteArrayOutputStream()
         val buffer=ByteArray(8192)
         while(true){
             val count=stream.read(buffer)
             if(count<0)break
-            require(out.size()+count<=2*1024*1024){"模型响应超过 2 MB"}
+            require(out.size()+count<=limit){"模型数据超过 ${limit/1024/1024} MiB，请分段请求"}
             out.write(buffer,0,count)
         }
         out.toByteArray()
@@ -94,6 +109,10 @@ interface TurnEngine : java.io.Closeable {
 
 class Agent(val endpoint:String,val model:String,val token:String,private val phoneLowEffort:Boolean=false,
     private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) : TurnEngine {
+    internal var lastUsage:ContextUsage?=null
+        private set
+    internal val windows=JSONObject()
+    private var requestUsage=true
     private fun open(address: String): HttpsURLConnection =
         connect(URL(address)).apply {
             instanceFollowRedirects=false
@@ -114,11 +133,12 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             val caps=JSONObject()
             for(i in 0 until models.length()){
                 val entry=models.optJSONObject(i) ?: continue
+                val id=entry.optString("id")
+                if(id.isNotBlank())entry.windowTokens()?.let {windows.put(id,it)}
                 val levels=entry.optJSONArray("supported_reasoning_efforts") ?: entry.optJSONArray("supportedReasoningEfforts") ?: continue
                 val supported=(0 until levels.length()).map {index->
                     levels.optJSONObject(index)?.optString("reasoningEffort") ?: levels.optString(index)
                 }.filter {it.matches(Regex("[a-z][a-z0-9_-]{0,31}"))}
-                val id=entry.optString("id")
                 if(id.isNotBlank() && supported.isNotEmpty())caps.put(id,JSONArray(supported.distinct()))
             }
             onCapabilities(caps)
@@ -127,11 +147,11 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
         } finally { conn.disconnect() }
     }
 
-    override suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?) = withTimeout(130_000L) {
+    override suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?) = withModelProgress<JSONObject> {progress->
         suspendCancellableCoroutine { wait ->
             val connection=AtomicReference<HttpsURLConnection?>()
             val task=Runnable {
-                if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText) { conn ->
+                if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText,progress) { conn ->
                     connection.set(conn)
                     if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
                 } })
@@ -147,9 +167,9 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
     }
 
     fun step(history:JSONArray,allowed:Set<String>, opened:(HttpsURLConnection)->Unit={}):JSONObject =
-        request(history,allowed,null,opened)
+        request(history,allowed,null,opened=opened)
 
-    private fun request(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?,opened:(HttpsURLConnection)->Unit):JSONObject {
+    private fun request(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?,progress:()->Unit={},forceJson:Boolean=false,opened:(HttpsURLConnection)->Unit):JSONObject {
         val conn=open(chatEndpoint(endpoint))
         try {
             opened(conn)
@@ -163,23 +183,44 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
                     if(enabled.length()>0)it.put("tools",enabled)
                 }
             }
-            if(onText!=null){
+            if(onText!=null && !forceJson){
                 payload.put("stream",true)
+                if(requestUsage)payload.put("stream_options",JSONObject().put("include_usage",true))
                 conn.setRequestProperty("Accept","text/event-stream, application/json")
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            if(onText!=null && conn.responseCode in listOf(400,422)){
+            val bytes=payload.toString().toByteArray()
+            conn.outputStream.use { it.write(bytes) }
+            if(onText!=null && !forceJson && conn.responseCode in listOf(400,422)){
                 val reason=conn.errorStream?.bufferedReader()?.use {reader->
                     val buffer=CharArray(1024)
                     val n=reader.read(buffer)
                     if(n>0)String(buffer,0,n) else ""
                 }.orEmpty()
-                if("stream" in reason.lowercase())return request(history,allowed,null,opened)
+                if(requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){
+                    requestUsage=false
+                    return request(history,allowed,onText,progress,opened=opened)
+                }
+                if("stream" in reason.lowercase())return request(history,allowed,onText,progress,true,opened)
             }
             require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
-            if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true))
-                return conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText)}
-            return conn.readModelJson().getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            var measured:ContextUsage?=null
+            val answer=if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true)){
+                conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText,{value->measured=value},progress)}
+            }else{
+                val response=conn.readModelJson(8*1024*1024)
+                measured=nativeUsage(response)
+                val choice=response.getJSONArray("choices").getJSONObject(0)
+                val message=choice.getJSONObject("message")
+                if(choice.optString("finish_reason")=="length"){
+                    if(!message.isNull("content"))onText?.invoke(message.optString("content"))
+                    error(truncatedReply)
+                }
+                message
+            }
+            // Estimate text only. Base64 image size is unrelated to vision token cost.
+            lastUsage=measured ?: if((0 until history.length()).any {history.optJSONObject(it)?.optJSONArray("content")!=null})null
+                else ContextUsage((bytes.size.toLong()+answer.toString().toByteArray().size+2)/3,estimated=true)
+            return answer
         } finally {conn.disconnect()}
     }
 }

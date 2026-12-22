@@ -24,11 +24,12 @@ class AgentSelectionTest {
     }
     @Test fun discoverModelsUsesSameServiceAndKey() {
         val url=URL("https://example.invalid/proxy/v1/models?api-version=test")
-        val reply=Reply(url,"""{"data":[{"id":"z"},{"id":"a"},{"id":"a"},{}]}""")
+        val reply=Reply(url,"""{"data":[{"id":"z","context_length":64000},{"id":"a"},{"id":"a"},{}]}""")
         val agent=Agent("https://example.invalid/proxy/v1/?api-version=test","","key") { target ->
             assertEquals(url.toString(),target.toString());reply
         }
         assertEquals(listOf("a","z"),agent.listModels())
+        assertEquals(64000,agent.windows.getInt("z"))
         assertEquals("GET",reply.requestMethod)
         assertFalse(reply.instanceFollowRedirects)
         assertEquals("Bearer key",reply.getRequestProperty("Authorization"))

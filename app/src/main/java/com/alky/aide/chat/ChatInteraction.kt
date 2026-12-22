@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -51,9 +52,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
             Text("$completed/"+steps.size,style=MaterialTheme.typography.labelMedium,color=theme.primary)
             Text(current.orEmpty(),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
                 maxLines=1,overflow=TextOverflow.Ellipsis,color=theme.onSurfaceVariant)
-            Glyph(if(expanded)"up" else "down",16,tint=theme.outline)
+            val rotation=androidx.compose.animation.core.animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="清单箭头")
+            Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",16,tint=theme.outline)}
         }
-        if(expanded){
+        PanelExpansion(expanded){
             val state=rememberLazyListState()
             LaunchedEffect(active){if(live && active!=null)state.scrollToItem((active-1).coerceAtLeast(0))}
             val height=(LocalConfiguration.current.screenHeightDp*.23f).coerceIn(92f,212f)

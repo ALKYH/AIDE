@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class ReviewMode(val label:String,val help:String){
-    Standard("敏感操作审批","常规读取可直接执行。写入、执行代码、安装、敏感文件和设备访问须逐次审批。"),
+    Standard("敏感操作审批","常规读取可直接执行。其他工具可按对话授权，敏感文件和设备共享仍须逐次审批。"),
     Strict("逐次审批","每次调用都需要确认。需要自动连续操作的手机任务将被阻止。"),
     ReadOnly("只读","只允许检查项目和对话交互。关闭写入、构建、终端执行及设备访问。")
 }
@@ -14,7 +14,7 @@ internal enum class ToolRule(val label:String){
 }
 
 internal enum class ReviewEffect { Allow, Ask, Block }
-internal data class ReviewResult(val effect:ReviewEffect,val reason:String)
+internal data class ReviewResult(val effect:ReviewEffect,val reason:String,val canRemember:Boolean=false)
 
 internal data class ReviewTool(
     val id:String,val title:String,val group:String,val risk:String?=null,val readOnly:Boolean=risk==null
@@ -133,7 +133,11 @@ internal data class ToolReviewPolicy(
                 if(blockedCommands.any {text.contains(normalizeCommand(it),true)})return block("命令或代码匹配禁止规则。")
             }
         }
-        if(tool.risk!=null)return ask(tool.risk)
+        if(tool.risk!=null){
+            val reusable=mode!=ReviewMode.Strict && rule(id)!=ToolRule.Ask &&
+                linked.none {rule(it)==ToolRule.Ask} && id!="operate_phone" && !name.startsWith("skydive_")
+            return ReviewResult(ReviewEffect.Ask,tool.risk,reusable)
+        }
         if(rule(id)==ToolRule.Ask)return ask("单项规则要求每次调用都审批。")
         if(mode==ReviewMode.Strict)return ask("逐次审批规则要求确认本次调用。")
         return ReviewResult(ReviewEffect.Allow,"符合当前规则集。")

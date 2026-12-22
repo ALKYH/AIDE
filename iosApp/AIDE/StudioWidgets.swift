@@ -1,6 +1,7 @@
 import AideShared
 import UIKit
 import Security
+import UserNotifications
 
 // Keep effects alive throughout gestures. Only the geometry changes per frame.
 final class GlassSurface: UIVisualEffectView {
@@ -85,7 +86,79 @@ final class GlassDock: UIView {
 final class StudioWidgets: NSObject, AppleWidgets {
     private weak var host: UIViewController?
     private var panel: TerminalPanel?
-    init(host: UIViewController) { self.host = host; super.init() }
+    init(host: UIViewController) {
+        self.host = host
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didActivate),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    private var backgroundID: UIBackgroundTaskIdentifier = .invalid
+    private var taskPhase = ""
+    private let alertID = "aide.turn"
+
+    private func endBackgroundTime() {
+        guard backgroundID != .invalid else { return }
+        let id = backgroundID
+        backgroundID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    @objc private func didActivate() {
+        endBackgroundTime()
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [alertID])
+        center.removeDeliveredNotifications(withIdentifiers: [alertID])
+    }
+
+    @objc private func didEnterBackground() {
+        if taskPhase == "running" && backgroundID == .invalid {
+            backgroundID = UIApplication.shared.beginBackgroundTask(withName: "AIDE conversation") { [weak self] in
+                self?.endBackgroundTime()
+            }
+        }
+        if taskPhase == "approval" || taskPhase == "question" { notifyTask(taskPhase) }
+    }
+
+    private func notifyTask(_ phase: String) {
+        let titles = ["approval": "助手需要操作授权", "question": "助手需要你回答问题",
+                      "done": "助手已完成本轮任务", "failed": "本轮执行失败"]
+        guard let title = titles[phase] else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = "返回 AIDE 查看对话"
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: alertID, content: content, trigger: nil),
+            withCompletionHandler: nil)
+    }
+
+    func taskState(state: String) {
+        if state == "settings" {
+            let center = UNUserNotificationCenter.current()
+            center.getNotificationSettings { settings in
+                if settings.authorizationStatus == .notDetermined {
+                    center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+                } else {
+                    DispatchQueue.main.async {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+            }
+            return
+        }
+        taskPhase = state
+        if UIApplication.shared.applicationState == .background {
+            if state == "running" { didEnterBackground() } else { notifyTask(state) }
+        }
+        if state != "running" { endBackgroundTime() }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        endBackgroundTime()
+    }
 
     private func identity(_ slot: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,

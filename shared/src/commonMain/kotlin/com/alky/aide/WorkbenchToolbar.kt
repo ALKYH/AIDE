@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 
 val WorkbenchGutter = 14.dp
 val WorkbenchGap = 8.dp
@@ -24,9 +25,9 @@ val WorkbenchGap = 8.dp
 
 @Composable fun StudioProjectBar(tab:Int,overlay:Boolean,
     leading:@Composable RowScope.(Boolean)->Unit,trailing:@Composable RowScope.()->Unit,
-    terminal:@Composable ()->Unit,project:@Composable ()->Unit){
-    BoxWithConstraints(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=4.dp)){
-        val spacious=maxWidth>=372.dp && !overlay
+    terminal:@Composable ()->Unit,gutter:Dp=4.dp,spaciousWidth:Dp=372.dp,project:@Composable ()->Unit){
+    BoxWithConstraints(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=gutter)){
+        val spacious=maxWidth>=spaciousWidth && !overlay
         val side=when(tab){0,1->96.dp;2->80.dp;else->48.dp}
         val budget=(maxWidth/2-24.dp).coerceAtLeast(0.dp)
         val clearance by animateDpAsState(minOf(side,budget),top.yukonga.miuix.kmp.anim.folmeSpring(damping=.9f,response=.38f),label="顶栏避让")

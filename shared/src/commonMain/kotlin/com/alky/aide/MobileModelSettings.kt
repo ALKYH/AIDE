@@ -231,12 +231,16 @@ internal fun ConversationPreferences(chat: MobileChat, permissions: Boolean) {
             if (confirm) BasicComponent(title = "取消", onClick = { confirm = false })
         }
     } else {
+        chat.services?.let { services ->
+            StudioSection("后台运行") {
+                BasicComponent(title = "任务与确认通知", summary = "允许在后台完成、失败或等待确认时提醒。后台运行时间由系统决定。",
+                    onClick = { services.taskState("settings") })
+            }
+        }
         StudioSection("上下文") {
             PreferenceChoice("历史轮数", listOf(0, 4, 8, 16, 32), config.context, enabled,
                 { if (it == 0) "仅当前消息" else "$it 轮" }) { chat.configure(config.copy(context = it)) }
-            PreferenceChoice("每轮模型请求上限", listOf(2, 5, 10, 12), config.requests, enabled) {
-                chat.configure(config.copy(requests = it))
-            }
+            BasicComponent(title = "工具调用不限轮数", summary = "长任务可能增加模型用量，可随时停止。")
             FormBody {
                 TextField(config.instruction, { chat.configure(config.copy(instruction = it.take(4000))) },
                     Modifier.fillMaxWidth(), enabled = enabled, label = "项目指令", maxLines = 6)
