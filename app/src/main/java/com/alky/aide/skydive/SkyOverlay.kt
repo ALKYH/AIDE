@@ -85,6 +85,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private var anchorY=height/5
     private var expanded=false
     private var ended=false
+    private var waitingForTask=false
     private val cardWidth=minOf(width-dp(24),dp(312))
     private fun place(){
         if(closed || !panel.isAttachedToWindow)return
@@ -179,6 +180,10 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     }
     private val returnHome=icon("returnApp","返回 AIDE",accent,accentBg).apply {
         setOnClickListener {
+            if(waitingForTask && !interrupting && inputWait==null){
+                returnToChat()
+                return@setOnClickListener
+            }
             try {
                 context.startActivity(Intent(context,Studio::class.java).setAction(TaskAlerts.route).putExtra("page",0).addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -193,7 +198,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             when {
                 editing -> wait?.complete(null)
                 wait!=null -> voiceAction?.invoke() ?: wait.complete(null)
-                !voiceEnabled -> Toast.makeText(context,"请在手机操作面板开启「悬浮窗语音」",Toast.LENGTH_SHORT).show()
+                !voiceEnabled -> Toast.makeText(context,"请在设置 → phone-use 开启悬浮窗语音",Toast.LENGTH_SHORT).show()
                 else -> request(SkyEntry.Voice)
             }
         }
@@ -269,6 +274,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         feedback(latestOutput)
     }
     suspend fun task(value:String)=withContext(Dispatchers.Main.immediate){
+        waitingForTask=false
         hide()
         title="AIDE"
         message.text=summary("正在执行")
@@ -658,9 +664,11 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
 
     suspend fun idle(answer:String="")=withContext(Dispatchers.Main.immediate){
         result(answer,true)
+        waitingForTask=true
     }
 
     fun result(text:String,continuing:Boolean=false){
+        waitingForTask=false
         hide()
         resumeTask.visibility=View.GONE
         ended=!continuing

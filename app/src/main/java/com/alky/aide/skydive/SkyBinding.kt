@@ -12,11 +12,6 @@ internal data class SkyBinding(val project:String,val thread:String){
             return SkyBinding(project,prefs.getString("chatThread","first") ?: "first")
         }
     }
-    fun currentTask(context:Context):String {
-        val chat=context.getSharedPreferences(projectPrefs(project),0).getString("chat","").orEmpty()
-        return chatLines(chat).lastOrNull {it.text.startsWith("你 · ")}?.text
-            ?.removePrefix("你 · ")?.removePrefix("/device ")?.take(1200).orEmpty()
-    }
     suspend fun record(context:Context,task:String,result:String)=withContext(Dispatchers.Main.immediate){
         if(current(context)!=this@SkyBinding || task.isBlank())return@withContext
         val prefs=context.getSharedPreferences(projectPrefs(project),0)

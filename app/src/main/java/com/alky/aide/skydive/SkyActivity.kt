@@ -34,36 +34,33 @@ class SkyActivity:ComponentActivity(){
             val selected by pref(settings,"chatModel",model.ifBlank {offlineModel})
             val engineName by pref(settings,"modelEngine",ModelEngine.Native.name)
             val engine=ModelEngine.entries.firstOrNull {it.name==engineName} ?: ModelEngine.Native
-            val mode by pref(settings,"deviceMode",DeviceMode.STANDARD.name)
             val capabilities by pref(settings,"modelCapabilities."+chatDigest(endpoint),"{}")
             val levels=remember(capabilities,selected){
                 val list=runCatching {JSONObject(capabilities).optJSONArray(selected)}.getOrNull()
                 if(list==null)emptyList() else List(list.length()){list.optString(it)}
             }
-            var draft by rememberSaveable {mutableStateOf("")}
             var page by rememberSaveable {mutableStateOf("")}
             AideTheme(settings,dark){
                 Surface(Modifier.fillMaxSize()){
                     if(page.isEmpty()){
-                        DeviceSkyLauncher(draft,null,settings,DeviceMode.from(mode),engine,selected,endpoint,levels,
-                            {session.key(this@SkyActivity,endpoint)},::finish,{}, {text,destination->
-                                draft=text
-                                page=destination
-                            },standalone=true)
+                        DeviceSkyLauncher("",null,settings,engine,selected,endpoint,levels,
+                            {session.key(this@SkyActivity,endpoint)},::finish,{}, {page=it},standalone=true)
                     }else Box(Modifier.safeDrawingPadding()){
-                        BackHandler {page=""}
-                        SettingsPageLayout(page,{page=""}){
-                            if(page=="语音识别")SpeechSettings()
+                        fun back(){if(page==phonePage)finish() else page=phonePage}
+                        BackHandler {back()}
+                        SettingsPageLayout(page,::back){
+                            if(page==phonePage)PhoneSettings(settings,{page=it}){page=""}
+                            else if(page=="语音识别")SpeechSettings()
                             else ModelSettings(endpoint,model,alternatives,selected,engine,session,{
                                 settings.edit().putString("chatModel",offlineModel).apply()
-                                page=""
+                                page=phonePage
                             },{
                                 settings.edit().putString("url","").putString("model","").putString("modelList","")
                                     .putString("chatModel",offlineModel).remove("modelEngine").apply()
                             }){url,id,choices,provider->
                                 settings.edit().putString("url",url).putString("model",id).putString("modelList",choices)
                                     .putString("chatModel",id).putString("modelEngine",provider.name).apply()
-                                page=""
+                                page=phonePage
                             }
                         }
                     }

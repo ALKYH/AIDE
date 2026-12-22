@@ -118,8 +118,8 @@ class SkySessionTest {
             withTimeout(60000){while(withContext(Dispatchers.Main){LocalSpeechModel.progress!=null})delay(100)}
             check(LocalSpeechModel.installed(context)){LocalSpeechModel.notice}
         }
-        val config=SkyLaunch(target,interrupt,if(mode=="refresh")"计数到三" else "点击 Count $goal 次","fixture",base,"",
-            false,false,ModelEngine.Native,handoff=handoff,accessibility=access,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
+        val request=SkyRequest(if(mode=="refresh")"计数到三" else "点击 Count $goal 次",handoff)
+        val config=SkyLaunch(interrupt,"fixture",base,"",false,ModelEngine.Native,accessibility=access,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
             speechSource={ctx,ready,onset,partial->
                 withContext(Dispatchers.IO){
                     LocalSpeechModel.useModel(ctx){model->
@@ -154,7 +154,7 @@ class SkySessionTest {
                     val launcher=activity.activityResultRegistry.register("sky.test",ActivityResultContracts.StartActivityForResult()){
                         check(it.resultCode==Activity.RESULT_OK)
                         start.complete(SystemClock.elapsedRealtime())
-                        SkyDeviceService.start(activity,config,checkNotNull(it.data))
+                        SkyDeviceService.start(activity,config,checkNotNull(it.data),request)
                     }
                     launcher.launch(activity.getSystemService(MediaProjectionManager::class.java)
                         .createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()))
