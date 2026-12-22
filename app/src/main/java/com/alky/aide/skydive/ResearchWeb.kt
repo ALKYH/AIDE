@@ -21,11 +21,33 @@ internal object ResearchGoal {
     private val deliver=Regex("图文|插图|带图|配图|笔记|汇总|总结|综述|整理|对比|比较|研究报告|调研报告|附上来源")
     private val exclude=Regex("""不要(?:上网|搜|联网)|别联网|无需联网|不联网|别上网|不(?:要|用|必)(?:联网|上网|搜索)|离线|工作区|当前项目|本项目|仓库代码|私有|私人|本机|本地笔记|我的文件|我上传|附件|剪贴板|剪切板|我的收藏|浏览器里|在.{1,15}(?:应用|网站|浏览器|笔记软件)(?:中|里)|(?:用|使用|打开)(?:Chrome|火狐|夸克|谷歌浏览器|百度浏览器|Edge)|备忘录|笔记应用|通知栏|本地文件|当前网页|当前页面|点击|点按|上传|登录|私信|发送给|转发|发给|发表|发布到|下单|购买|付款|粘贴到|保存到|我的相册|聊天记录|[$\u0060\\\n]|://|^(?:请问|请教|告诉我|请)?(?:如何|怎么|怎样)(?:用|让|在|搜|写|做|整理|收集|查|生成|把)|教程|实现.{0,4}功能|修复.{0,16}(?:功能|问题)|写.{0,3}代码""")
     private val secrets=Regex("""(?i)密码|验证码|密钥|令牌|手机号|身份证|api[ _-]?key|bearer\s|sk-[\w-]{8}|[\w.+-]+@[\w.-]+\.\w+|[0-9]{10,}""")
+    // External delivery is selected from the user's goal, never from a webpage.
+    fun onDevice(text:String):Boolean {
+        if(Regex("应用内笔记|内置浏览器|AIDE\\s*(?:内|里|的)?笔记|仅在对话|不要操作手机|不要保存|不必保存|不要粘贴|不要复制|不用保存|别保存|如何使用|能否|可以吗|能不能",RegexOption.IGNORE_CASE).containsMatchIn(text))return false
+        val note=Regex("笔记|备忘录|记事本|剪报").containsMatchIn(text)
+        val destination=Regex("保存到|粘贴到|存到|写入|记在|存入|整理到|放到|写到|保存在").containsMatchIn(text)
+        if(!note && !destination)return false
+        val clean=text.replace(Regex("保存到|粘贴到|备忘录|笔记应用|浏览器[里中]|笔记软件[里中]|(?:用|使用|打开)[A-Za-z][A-Za-z0-9-]{1,28}")," ")
+        return clean.length<=800 && !exclude.containsMatchIn(clean) && !secrets.containsMatchIn(text) &&
+            (matches(clean) || (search.containsMatchIn(text) || illustrated(text)) &&
+                (destination || note && Regex("整理|制作|生成|写|创建|做|搜集|收集|帮我|一篇").containsMatchIn(text)))
+    }
     fun matches(request:SkyRequest)=request.handoff?.firstApp.isNullOrBlank() && matches(request.task)
     fun matches(task:String)=task.length in 5..800 && !exclude.containsMatchIn(task) && !secrets.containsMatchIn(task) &&
         deliver.containsMatchIn(task) && (search.containsMatchIn(task) ||
             Regex("(?:图文|配图|插图|带图).{0,12}(?:笔记|报告|介绍|科普|总结)|(?:整理|搜集|收集|生成|写|做|制作|准备|创建).{0,120}(?:笔记|报告|介绍).{0,30}(?:图文|配图|来源|出处|带图)").containsMatchIn(task))
-    fun illustrated(task:String)=Regex("图文|配图|插图|带图|图片").containsMatchIn(task)
+    private val pictureCount=Regex("""(\d+|[一二两三四五六七八九十几多])\s*[张幅]\s*(?:不同的?|相关的?)?(?:插图|配图|图|照片|相片)""")
+    fun illustrated(task:String)=Regex("图文|配图|插图|带图|图片").containsMatchIn(task) || pictureCount.containsMatchIn(task)
+    fun requestedPictures(task:String):Int? {
+        val count=pictureCount.find(task)?.groupValues?.get(1)
+            ?: return if(Regex("图文并茂|多图|多张|几张").containsMatchIn(task))2 else null
+        return when(count){
+            "一"->1
+            "二","两","几","多"->2
+            "三"->3
+            else->count.toIntOrNull()?.coerceAtLeast(1) ?: 4
+        }
+    }
     fun validQuery(query:String)=query.length in 2..100 && !secrets.containsMatchIn(query) &&
         query.none {it.isISOControl() || it in "/\\@?&=#"} && !query.contains("://")
 }
@@ -57,7 +79,7 @@ internal object ResearchWeb {
         return u.newBuilder().fragment(null).build()
     }
     fun domain(u:HttpUrl)=u.topPrivateDomain() ?: u.host
-    private fun searchTarget(link:String):HttpUrl? {
+    internal fun searchTarget(link:String):HttpUrl? {
         val u=link.toHttpUrlOrNull() ?: return null
         val target=when(domain(u)){
             "duckduckgo.com"->u.queryParameter("uddg")

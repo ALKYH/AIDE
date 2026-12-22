@@ -83,12 +83,7 @@ internal class ResearchRun private constructor(private val context:Context,priva
             !policy.deviceAllowed(SkyTool.Observe.wire,JSONObject()) || !policy.deviceAllowed(SkyTool.OpenApp.wire,JSONObject()))
             throw ResearchIssue("对话或手机操作权限已改变")
     }
-    private fun engine():TurnEngine=when(config.engine){
-        ModelEngine.Native->Agent(skyServiceUrl(config.engine,config.endpoint.trimEnd('/').removeSuffix("/realtime")),config.chatModel,config.key,phoneLowEffort=config.lowEffort)
-        ModelEngine.Codex->CodexAgent(context,config.endpoint,config.chatModel,config.key).apply {
-            configure(CodexSession(projectKey=chatDigest("research-$nonce"),effort=if(config.lowEffort)"low" else null))
-        }
-    }
+    private fun engine():TurnEngine=config.researchEngine(context,nonce)
     private fun timing(stage:String){
         if(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0)
             Log.d("ReaderTiming","$stage ms=${SystemClock.elapsedRealtime()-started}")
@@ -244,3 +239,10 @@ class ResearchBrowser:ComponentActivity(){
         }
     }
 }
+
+internal fun SkyLaunch.researchEngine(context:Context,nonce:String):TurnEngine=when(engine){
+        ModelEngine.Native->Agent(skyServiceUrl(engine,endpoint.trimEnd('/').removeSuffix("/realtime")),chatModel,key,phoneLowEffort=lowEffort)
+        ModelEngine.Codex->CodexAgent(context,endpoint,chatModel,key).apply {
+            configure(CodexSession(projectKey=chatDigest("research-$nonce"),effort=if(lowEffort)"low" else null))
+        }
+    }

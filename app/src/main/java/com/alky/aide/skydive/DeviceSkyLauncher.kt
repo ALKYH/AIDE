@@ -12,6 +12,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -86,7 +88,7 @@ internal fun List<SkyTarget>.firstRequestedApp(task:String)=requestedApps(task).
 private val inAppAction=Regex("查看|搜索|查找|切换|点击|计算|算出|找出|打开|读取|看看|查一下|输入")
 private val nextStep=Regex("""^(?:然后|接着|再|继续|下一步)[，, ]*(?:点击|点按|向上滑|向下滑|切换到|返回上一页|查看当前页面|读取当前画面)""")
 internal fun List<SkyTarget>.naturalPhoneTask(text:String,active:Boolean=false):String? {
-    if(ResearchGoal.matches(text))return text
+    if(ResearchGoal.onDevice(text) || ResearchGoal.matches(text))return text
     if(text.length !in 2..1200 || advice.containsMatchIn(text))return null
     if(active && nextStep.containsMatchIn(text))return text
     val prefix=directIntent.find(text) ?: return null
@@ -210,12 +212,32 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             fail("未共享屏幕，任务未启动")
         }else launchSession(config,data)
     }
-    LaunchedEffect(request){
+    var choices by remember(request){mutableStateOf(emptyList<SkyTarget>())}
+    var notePreference by pref(settings,NoteTargets.preference,"")
+    if(choices.isNotEmpty()){
+        var selected by remember(choices){mutableStateOf(choices.first())}
+        WorkspaceDialog(dismiss,"选择笔记应用",text={
+            Column {
+                SettingsChoice("保存到",choices.map {it.label},selected.label,
+                    "会使用系统剪贴板，并把图片交给所选应用。下次沿用，可在 phone-use 设置中更改。"){name->
+                    selected=choices.first {it.label==name}
+                }
+            }
+        },confirmButton={WorkbenchButton({choices=emptyList();notePreference=selected.pkg}){Text("选择并继续")}},
+            dismissButton={WorkbenchButton(dismiss){Text("取消")}})
+    }
+    LaunchedEffect(request,notePreference){
         if(pending!=null)return@LaunchedEffect
         try {
             val access=settings.phoneAccess()
             val channel=settings.activePhoneChannel()
-            val research=ResearchGoal.matches(request)
+            val external=ResearchGoal.onDevice(request.task)
+            val research=!external && ResearchGoal.matches(request)
+            if(external && (access!=phoneControl || SkyAccessibility.connected==null || !Settings.canDrawOverlays(context))){
+                android.widget.Toast.makeText(context,"操作浏览器和笔记需要允许操作、无障碍及悬浮窗",android.widget.Toast.LENGTH_LONG).show()
+                configure(phonePage)
+                return@LaunchedEffect
+            }
             if(access==phoneOff || (research && access!=phoneControl) ||
                 (!research && (channel==null || !Settings.canDrawOverlays(context)))){
                 configure(phonePage)
@@ -228,7 +250,15 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             val configured=model.isNotBlank() && model!=offlineModel && endpoint.isNotBlank()
             val quick=settings.getString("phone.quick","on")=="on"
             val readOnly=access==phoneWatch
-            if(research && !configured){configure("模型服务");return@LaunchedEffect}
+            if((research || external) && !configured){configure("模型服务");return@LaunchedEffect}
+            if(external){
+                val options=withContext(Dispatchers.IO){NoteTargets.apps(context,ResearchGoal.illustrated(task))}
+                if(options.isEmpty()){fail("未找到可接收这类资料的笔记应用");return@LaunchedEffect}
+                if(NoteTargets.resolve(options,task,notePreference)==null){
+                    choices=options
+                    return@LaunchedEffect
+                }
+            }
             if(!configured && request.task.isNotEmpty()){
                 val local=!readOnly && (skyLaunchName(request.task)!=null || quick && (SkyQuickTap.parse(request.task)!=null ||
                     withContext(Dispatchers.IO){

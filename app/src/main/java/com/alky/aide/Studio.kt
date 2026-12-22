@@ -655,7 +655,7 @@ class Studio:ComponentActivity(){
                 deviceTask=null
                 phoneHandoff?.takeUnless {it.started}?.result?.complete("用户已拒绝")
             },
-            {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status=if(ResearchGoal.matches(deviceTask.orEmpty()))"已打开资料浏览器" else "手机操作已启动，可在悬浮窗中停止"},
+            {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status=if(ResearchGoal.onDevice(deviceTask.orEmpty()))"正在操作手机浏览器" else if(ResearchGoal.matches(deviceTask.orEmpty()))"已打开资料浏览器" else "手机操作已启动，可在悬浮窗中停止"},
             {page->
                 phoneHandoff?.result?.complete("请在设置中完成手机操作授权，再发送任务")
                 deviceTask=null

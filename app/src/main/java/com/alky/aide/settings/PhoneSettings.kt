@@ -92,7 +92,16 @@ import rikka.shizuku.Shizuku
             note=""
         }
         SettingsLink("model","模型服务",service){go("模型服务")}
-        SettingsInfo("网页资料与笔记","允许操作后，可直接说“整理一篇关于极光的图文笔记”。关键词发往 DuckDuckGo 和 Bing，网页摘录交给对话模型。笔记保存在应用内，无需设备授权。")
+        var notePackage by pref(settings,NoteTargets.preference,"")
+        val editors by produceState<List<SkyTarget>>(emptyList(),context){
+            value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){NoteTargets.apps(context,true)}
+        }
+        val names=listOf("自动识别")+editors.map {it.label}
+        SettingsChoice("图文笔记应用",names,names[editors.indexOfFirst {it.pkg==notePackage}+1],
+            "使用系统浏览器和已安装的笔记应用，需要无障碍和悬浮窗。可在目标里指定笔记应用。"){
+            notePackage=editors.getOrNull(names.indexOf(it)-1)?.pkg.orEmpty()
+        }
+        SettingsInfo("网页资料与笔记","搜索关键词会发给搜索引擎，公开网页摘录交给当前模型。操作会覆盖剪贴板，图片经系统分享交给笔记应用，保存位置和同步由该应用决定。说“生成 AIDE 笔记”可仅在应用内整理。")
     }
     SettingsSection("设备授权"){
         SettingsChoice("操作通道",listOf("自动","Shizuku","无障碍","Root"),channel,
