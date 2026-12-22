@@ -143,8 +143,11 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,l
         }
     }
     require(pending==null)
-    return JSONObject().put("model",model).put("messages",messages).put("tools",tools)
-        .put("parallel_tool_calls",false).apply {if(lowEffort)put("reasoning_effort","low")}
+    val planning=history.length()==2 && history.getJSONObject(0).optBoolean("aidePlanOnly")
+    return JSONObject().put("model",model).put("messages",messages).apply {
+        if(!planning)put("tools",tools).put("parallel_tool_calls",false)
+        if(lowEffort)put("reasoning_effort","low")
+    }
 }
 
 internal const val skyProbeTask="AIDE vision check. Call skydive_observe once with {}. Read the two large digits in the image and reply with only those digits. No other tools."

@@ -8,6 +8,22 @@ import org.junit.Test
 import java.io.StringWriter
 
 class SkydiveTest {
+    @Test fun plansAreScopedToLiteralQueriesAndCurrentScreens(){
+        val clock=SkyTarget("Clock","com.google.android.deskclock",10120)
+        val calc=SkyTarget("Calculator","org.fossify.math",10121)
+        val task="打开时钟，点添加城市，搜索「东京」，再打开计算器"
+        val screen=SkyFrame("now","","button [1,2,3,4] [input]\nTextView [1,2,3,4] 日本东京都东京")
+        val json="""{"status":"plan","frame":"now","steps":[["tap","添加城市"],["type","东京"],["see","东京"],["open","org.fossify.math"],["calc","12×3="]]}"""
+        fun parse(data:String)=SkyPlan.parse(data,screen,task,clock.pkg,listOf(clock,calc),true)
+        assertEquals(5,parse(json)?.size)
+        assertEquals("日本东京都东京",SkyPlan.evidence(screen,"东京"))
+        assertNull(SkyPlan.evidence(screen,"input"))
+        assertNull(parse("""{"status":"done"}"""))
+        for((old,new) in listOf("now" to "stale","东京" to "大阪","添加城市" to "发送","type" to "shell",
+            "org.fossify.math" to "third.app","12×3=" to "C1+2=", "see" to "type"))
+            assertTrue(parse(json.replace(old,new))!!.isEmpty())
+    }
+
     @Test fun naturalRequestsResolveInstalledAppsOnly(){
         val clock=SkyTarget("Clock","com.google.android.deskclock",10120)
         val calc=SkyTarget("Calculator","org.fossify.math",10121)

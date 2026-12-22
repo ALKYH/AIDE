@@ -178,7 +178,8 @@ private class DevicePort(
         val image=capture.jpeg(overlay,frame.getInt("appTop"),frame.getInt("keyboardTop"))
         guard()
         timing("capture-and-guard",captureStart)
-        val controls="Foreground package: "+selected.pkg+"\n"+frame.getString("controls")
+        val controls="Foreground package: "+selected.pkg+"\n"+
+            (if(frame.optBoolean("editor"))"Focused editable field\n" else "")+frame.getString("controls")
         return SkyFrame(frame.getString("frame"),image,controls)
     }
     override suspend fun apply(action:SkyAction) {
@@ -210,6 +211,7 @@ private class DevicePort(
             if(e.message==skyStaleFrame)throw SkyChanged()
             throw e
         }
+        if(op==3)delay(210)
         afterInput=true
         timing("act-and-settle",start)
         // The bridge waits for a target UI event or its bounded settling interval.
@@ -227,6 +229,8 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
     val boundary=if(port.follow && !watch)"Open or switch apps when needed with skydive_open_app(frame,text). Use an exact app label or package. Verify the current foreground each time."
         else "Stay in this foreground window."
     val hints=if(port.follow && !watch)port.appHints(task).joinToString {it.pkg} else ""
+    val planApps=if(port.follow && !watch)port.appHints(task).requestedApps(task) else emptyList()
+    fun planning()=(planApps.size>1 || SkyPlan.isSearch(task)) && config.plans && !watch && !config.accessibility && !run.planned && !run.checking && run.steps==0
     fun goal()=task+run.previousScreens()
     fun keypad(frame:SkyFrame)=config.quickTap && !watch && !config.accessibility && !run.keypadSent &&
         SkyKeypad.available(port.target,frame)
@@ -235,11 +239,14 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         else ""
     fun startHistory(frame:SkyFrame):JSONArray {
         val instructions="Use the supplied Android screenshot and frame ID directly. $skyFrameInstructions"
-        return JSONArray().put(msg("system","$instructions $policy $boundary"+
-            " Only type ordinary ASCII. Never interact with account, payment, security or system settings."+
+        val planOnly=planning() && config.engine==ModelEngine.Native && !config.realtime
+        val mode=if(planOnly)"Plan only. Do not use tool calls. Return JSON. If planning is uncertain return {\"status\":\"single\"}." else policy
+        val system=msg("system","$instructions $mode $boundary"+
+            " Type ordinary Chinese or ASCII directly via skydive_type, including Chinese searches. Never type secrets. Never interact with account, payment, security or system settings."+
             " Do not send messages, post, delete data, submit forms or change permissions."+
-            " Prefer a direct tool call without narration. "+(if(hints.isEmpty())"" else "Launcher package IDs for this task: $hints. ")+keypadHint(frame)+run.instructions()))
-            .put(skyInitialRequest(goal(),frame))
+            (if(planOnly)" " else " Prefer a direct tool call without narration. ")+(if(hints.isEmpty())"" else "Launcher package IDs for this task: $hints. ")+keypadHint(frame)+run.instructions()+(if(planning())SkyPlan.hint else ""))
+        if(planOnly)system.put("aidePlanOnly",true)
+        return JSONArray().put(system).put(skyInitialRequest(goal(),frame))
     }
     val quick=if(config.quickTap && !watch)SkyQuickTap.parse(task) else null
     check(quick!=null || config.endpoint.isNotBlank()){"请配置模型服务，当前仅支持快捷点击"}
@@ -275,6 +282,86 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
             check(port.target==original)
             return "已向「${quick.label}」发送 ${quick.count} 次点击 · 已逐步复查，业务结果请核对画面"
         }
+        suspend fun localAction(op:SkyTool,args:JSONObject):Boolean {
+            val original=port.target
+            val receipt=turn.execute("step-${++serial}",op.wire,args,::approve)
+            run.record(op.parse(args),frame,receipt.frame,original)
+            frame=receipt.frame
+            return receipt.changed==true && (if(op==SkyTool.OpenApp)port.target==args.getString("text") else port.target==original)
+        }
+        suspend fun enterKeys(keys:String){
+            val original=port.target
+            run.keypadSent=true
+            for(key in keys){
+                if(port.target!=original)throw SkyPause("已离开计算器，停止输入")
+                val args=SkyQuickTap(key.toString(),1).resolve(frame) ?: throw SkyPause("按键已变化，停止输入")
+                if(!localAction(SkyTool.Tap,args))throw SkyPause("算式输入未确认，请检查当前画面")
+            }
+        }
+        suspend fun executePlan(steps:List<SkyStep>){
+            run.planned=true
+            run.planSummary="Invalid plan, no steps dispatched"
+            val start=SystemClock.elapsedRealtime()
+            val original=port.target
+            var expected=original
+            for((index,step) in steps.withIndex()){
+                currentCoroutineContext().ensureActive()
+                run.planSummary="Stopped before step ${index+1} of ${steps.size}"
+                if(port.target!=expected)throw SkySwitch()
+                port.progress(run,"本地核验 ${index+1}/${steps.size}")
+                suspend fun ready():Boolean {
+                    if(port.capture.changed)frame=observe()
+                    if(port.target!=expected)throw SkySwitch()
+                    return when(step.op){
+                        "tap"->SkyQuickTap(step.value,1).resolve(frame)!=null
+                        "type"->frame.controls.lineSequence().any {it=="Focused search field"}
+                        "see"->SkyPlan.evidence(frame,step.value)!=null
+                        "calc"->keypad(frame)
+                        "open"->true
+                        else->false
+                    }
+                }
+                // Wait for asynchronous suggestions locally rather than sending the
+                // empty loading screen back to the model. Never replay input.
+                var matches=ready()
+                val waits=if(step.op=="see")listOf(180L,350L,650L,1000L,1500L,1800L) else listOf(180L,320L)
+                for(wait in waits){
+                    if(matches)break
+                    port.capture.awaitChange(wait)
+                    frame=observe()
+                    matches=ready()
+                }
+                if(!matches)break
+                port.timing("plan-$index-${step.op}",start)
+                val args=JSONObject().put("frame",frame.id)
+                run.planSummary="Attempted step ${index+1} (${step.op}); do not repeat it"
+                when(step.op){
+                    "tap"->if(!localAction(SkyTool.Tap,SkyQuickTap(step.value,1).resolve(frame) ?: break))break
+                    "type"->{
+                        // SkyChanged here means an expired pre-dispatch ticket.
+                        // Other failures can be ambiguous and must stop the plan.
+                        try {localAction(SkyTool.Type,args.put("text",step.value))}
+                        catch(_:SkyChanged){
+                            delay(150)
+                            frame=observe()
+                            if(!ready())break
+                            localAction(SkyTool.Type,args.put("frame",frame.id))
+                        }
+                    }
+                    "see"->Unit
+                    "open"->{
+                        expected=planApps.resolveApp(step.value)?.pkg ?: break
+                        if(!localAction(SkyTool.OpenApp,args.put("text",expected)))break
+                    }
+                    "calc"->{
+                        val keys=SkyKeypad.plan(args.put("status","keypad").put("keys",step.value).toString(),frame,port.target) ?: break
+                        enterKeys(keys)
+                    }
+                }
+                run.planSummary="Completed ${index+1} of ${steps.size} steps"
+            }
+            port.timing("local-plan",start)
+        }
         var history=startHistory(frame)
         var observedAt=SystemClock.elapsedRealtime()
         while(true){
@@ -301,19 +388,18 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
             val call=skyCall(answer,turn.tools)
             if(call==null){
                 val reply=(answer.opt("content") as? String).orEmpty()
+                val steps=if(planning())SkyPlan.parse(reply,frame,task,port.target,planApps,config.quickTap) else null
+                if(steps==null && history.getJSONObject(0).optBoolean("aidePlanOnly") &&
+                    runCatching {JSONObject(reply).optString("status")}.getOrNull() !in setOf("done","blocked","keypad")){
+                    run.planned=true
+                    run.planSummary="No actions dispatched"
+                    history=startHistory(frame)
+                    continue
+                }
                 val keys=if(keypad(frame))SkyKeypad.plan(reply,frame,port.target) else null
-                if(keys!=null){
-                    val original=port.target
-                    run.keypadSent=true
+                if(steps!=null || keys!=null){
                     if(client is CodexAgent){client.close();client=null}
-                    for((i,key) in keys.withIndex()){
-                        if(port.target!=original)throw SkyPause("已离开计算器，停止输入")
-                        val args=SkyQuickTap(key.toString(),1).resolve(frame) ?: throw SkyPause("按键已变化，停止输入")
-                        val receipt=turn.execute("key-$serial-$i",SkyTool.Tap.wire,args,::approve)
-                        run.record(SkyTool.Tap.parse(args),frame,receipt.frame,original)
-                        frame=receipt.frame
-                        if(port.target!=original || receipt.changed!=true)throw SkyPause("算式输入未确认，请检查当前画面")
-                    }
+                    if(steps!=null)executePlan(steps) else enterKeys(checkNotNull(keys))
                     history=startHistory(frame)
                     observedAt=SystemClock.elapsedRealtime()
                     continue
@@ -339,6 +425,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 val receipt=turn.execute(call.id,call.name,call.args,::approve)
                 run.record(action,frame,receipt.frame,original)
                 frame=receipt.frame
+                if(run.steps==1 && action.op==SkyTool.Tap)history.put(1,msg("user",goal()))
                 if(history.length()>=24 || action.op==SkyTool.OpenApp || (!hadKeypad && keypad(frame))){
                     // Roll the model context, retaining the goal, counters, recent
                     // dispatches and the newest validated frame, never previous JPEGs.

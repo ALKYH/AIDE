@@ -79,10 +79,20 @@ internal class SkyLiveTree private constructor(
         finally {thread.quitSafely()}
     }
 
+    fun insert(pkg:String,text:String){
+        check(target==pkg && ui.clearCache()){skyStaleFrame}
+        val root=checkNotNull(ui.rootInActiveWindow){skyStaleFrame}
+        val field=checkNotNull(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)){"输入框已失焦"}
+        check(root.packageName?.toString()==pkg && field.windowId==root.windowId &&
+            field.packageName?.toString()==pkg){skyStaleFrame}
+        check(field.insertSkyText(text)){"控件不支持直接输入，请手动完成"}
+    }
+
     private fun selectTarget(pkg:String){
         val info=checkNotNull(ui.serviceInfo)
         info.packageNames=arrayOf(pkg)
-        info.flags=info.flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()
+        info.flags=(info.flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()) or
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         ui.serviceInfo=info
         target=pkg
     }

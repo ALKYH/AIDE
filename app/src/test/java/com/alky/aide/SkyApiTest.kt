@@ -10,6 +10,16 @@ import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
 
 class SkyApiTest {
+    @Test fun planningDoesNotAdvertisePerStepCallsOrLeakClientFlags(){
+        val system=msg("system","device").put("aidePlanOnly",true)
+        val first=JSONArray().put(system).put(skyInitialRequest("查询",SkyFrame("id","/9j/xyz","")))
+        val request=skyChatRequest("m",first,tools)
+        assertFalse(request.has("tools"))
+        assertFalse(request.has("parallel_tool_calls"))
+        assertFalse(request.toString().contains("aidePlanOnly"))
+        system.remove("aidePlanOnly")
+        assertEquals(2,skyChatRequest("m",first,tools).getJSONArray("tools").length())
+    }
     private val observe=SkyTool.Observe.wire
     private val tap=SkyTool.Tap.wire
     private val tools=setOf(observe,tap)

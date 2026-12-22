@@ -39,7 +39,7 @@ internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:S
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
     val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
-    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,val chatApps:List<SkyTarget> = emptyList(),
+    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,val chatApps:List<SkyTarget> = emptyList(),val plans:Boolean=false,
     val clientFactory:(()->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
@@ -173,6 +173,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
     val providerKey=remember(endpoint,engine){chatDigest("$engine:$endpoint")}
     var stream by pref(settings,"phone.realtime.$providerKey","off")
     var liveModel by pref(settings,"phone.liveModel.$providerKey","gpt-realtime-2.1")
+    var plans by pref(settings,"phone.plan","on")
     var quick by pref(settings,"phone.quick","on")
     var barge by remember {mutableStateOf(false)}
     val canInterrupt=remember(LocalSpeechModel.revision){SpeechOptions(context).preferred==SpeechEngine.Vosk}
@@ -291,6 +292,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
             if(standalone)SettingsAction("语音识别","部署或管理本地语音模型"){leave("语音识别")}
             if(voice)SettingsSwitch("说话打断",barge && canInterrupt,canInterrupt,
                 summary=if(canInterrupt)"仅执行期间本机监听，说话暂停，确认后发送。噪声可能触发暂停" else "请安装并启用本地 Vosk 语音包"){barge=it}
+            if(!readOnly && !accessibility && configured)SettingsSwitch("多步规划",plans=="on",summary="本地逐步核对导航、搜索和应用切换，页面不符时重新读屏"){plans=if(it)"on" else "off"}
             if(!readOnly)SettingsSwitch("本地快捷点击",quick=="on",summary="如「点击 Count 3 次」，精确匹配唯一按钮，本地执行最多 5 次"){quick=if(it)"on" else "off"}
             if(!local && configured){
                 SettingsSwitch("实时视觉连接",realtime,!testing && pending==null,
@@ -353,7 +355,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 val first=target ?: openOnly ?: selected ?: if(follow && !readOnly)targets.firstRequestedApp(request) else null
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else selectedModel,
                     if(local)skyLocalEndpoint else if(configured)endpoint else "",token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,first,handoff,lowEffort,
-                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop,chatApps=if(loop)scopeApps else emptyList())
+                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop,chatApps=if(loop)scopeApps else emptyList(),plans=plans=="on" && configured && !accessibility && !readOnly)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

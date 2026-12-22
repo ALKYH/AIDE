@@ -21,7 +21,7 @@ internal enum class SkyTool(val wire:String, val grant:String, val purpose:Strin
     Observe("skydive_observe","sandbox_frame","Read the selected Android window. Returns controls, JPEG (480x800) and a one-use frame ID."),
     Tap("skydive_tap","sandbox_tap","Tap a pixel in the latest frame.","frame","x","y"),
     Swipe("skydive_swipe","sandbox_swipe","Swipe from x,y to endX,endY on the latest frame.","frame","x","y","endX","endY"),
-    Type("skydive_type","sandbox_type","Insert plain non-secret text into the focused field.","frame","text"),
+    Type("skydive_type","sandbox_type","Insert ordinary Chinese or English text into the focused non-secret field.","frame","text"),
     OpenApp("skydive_open_app","device_launch","Open or switch to a launcher application by its exact visible name or package. Use text for that name. Only for apps needed for this task. Check the returned foreground.","frame","text"),
     Back("skydive_back","sandbox_back","Request Back in the selected app only.","frame");
 
