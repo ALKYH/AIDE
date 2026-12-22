@@ -185,17 +185,30 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
             AnimatedVisibility(summary,
                 enter=expandVertically(tween(190),Alignment.Bottom)+fadeIn(tween(140)),
                 exit=shrinkVertically(tween(165),Alignment.Bottom)+fadeOut(tween(90))){
-                val label=if(queue.paused)"队列已暂停" else "等待发送"
+                // Keep the last real summary while shrinking after the last dispatch.
+                var last by remember {mutableStateOf("" to "")}
+                val head=queue.waiting.firstOrNull()
+                val summaryText=if(head==null)last else {
+                    val label=if(queue.paused)"队列已暂停" else "等待发送"
+                    (label+" · "+queue.waiting.size to head.label).also {SideEffect {last=it}}
+                }
                 val opacity=animateFloatAsState(if(picker.dragging)0f else 1f,tween(130,
                     delayMillis=if(picker.dragging)0 else 120),label="队列摘要")
-                Surface(Modifier.graphicsLayer {alpha=opacity.value}.padding(bottom=6.dp).fillMaxWidth(),shape=RoundedCornerShape(18.dp),
+                Surface(Modifier.graphicsLayer {alpha=opacity.value}.padding(bottom=6.dp).fillMaxWidth(),shape=ComposerShape,
                     color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=2.dp){
                     Row(Modifier.clickable(enabled=editing==null){picker.open(null,false)}.padding(start=14.dp,end=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Glyph("queue",17,"提示词队列")
-                        Text(label+" · "+queue.waiting.size,style=chatLabel())
-                        Text(queue.waiting.firstOrNull()?.label.orEmpty(),Modifier.weight(1f),maxLines=1,
-                            style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
+                        AnimatedContent(summaryText,Modifier.weight(1f),transitionSpec={
+                            (fadeIn(tween(150,60))+slideInVertically(tween(220)){it/3}) togetherWith
+                                (fadeOut(tween(105))+slideOutVertically(tween(150)){-it/3})
+                        },label="队列切换"){(label,request)->
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Text(label,style=chatLabel())
+                                Text(request,Modifier.weight(1f),maxLines=1,style=chatLabel(),
+                                    color=MaterialTheme.colorScheme.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
+                            }
+                        }
                         ActionIcon(if(queue.paused)"play" else "pause",if(queue.paused)"继续发送" else "暂停队列"){
                             queue.paused=!queue.paused
                         }
@@ -233,8 +246,10 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                 properties=PopupProperties(focusable=false,dismissOnClickOutside=!picker.dragging)){
                 val bounds=Modifier.width(with(density){width.toDp()})
                 val limit=with(density){top.toDp()-32.dp}.coerceIn(66.dp,340.dp)
-                val enter=if(managing)fadeIn(tween(140))+slideInVertically(panelSpring()){it/5} else fadeIn(tween(95))
-                val exit=if(managing)fadeOut(tween(150))+slideOutVertically(tween(165)){it/5}
+                val pivot=TransformOrigin(.5f,1f)
+                val enter=if(managing)fadeIn(tween(170))+slideInVertically(panelSpring()){it/8}+
+                    scaleIn(panelSpring(),.94f,pivot) else fadeIn(tween(95))
+                val exit=if(managing)fadeOut(tween(165))+slideOutVertically(tween(190)){it/8}+scaleOut(tween(190),.96f,pivot)
                     else fadeOut(tween(145,delayMillis=160))
                 AnimatedVisibility(shown,enter=enter,exit=exit){
                     if(managing)QueueManager(queue,scroll,bounds,limit,picker::close){picker.editing=it}
@@ -294,7 +309,7 @@ internal val queueInset=9.dp
             scaleY=.84f+.16f*p
             alpha=p
             translationY=10.dp.toPx()*(1f-p)
-        },shape=RoundedCornerShape(26.dp),color=colors.surfaceContainerHigh,
+        },shape=ComposerShape,color=colors.surfaceContainerHigh,
             border=BorderStroke(1.dp,colors.outlineVariant.copy(alpha=.32f)),shadowElevation=5.dp){
             Box(Modifier.padding(queueInset).onGloballyPositioned {picker.viewport=it}.verticalScroll(scroll)){
                 Box(Modifier.fillMaxWidth().height(queuePitch*count)){

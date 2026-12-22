@@ -41,7 +41,7 @@ import kotlin.math.roundToInt
                 if(dy*travel<0f)travel=0f
                 travel+=dy
                 if(abs(travel)>=threshold){
-                    fold(travel<0f)
+                    fold(travel>0f)
                     travel=0f
                 }
                 return Offset.Zero

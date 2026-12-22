@@ -37,6 +37,42 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun composerLightKeepsItsPositionWhenStatusChanges(){
+        var signal by mutableStateOf(ChatSignal.Idle)
+        show {
+            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
+                Box(Modifier.fillMaxWidth().testTag("composer-light")){
+                    ComposerSurface(signal,null,{androidx.compose.ui.geometry.Offset.Zero}){Spacer(Modifier.height(96.dp))}
+                }
+            }
+        }.use {
+            ui.waitForIdle()
+            ui.mainClock.autoAdvance=false
+            try {
+                fun sample(ms:Long):IntArray{
+                    ui.mainClock.advanceTimeBy(ms)
+                    val bitmap=ui.onNodeWithTag("composer-light").captureToImage().asAndroidBitmap()
+                    // Sample the moving pools away from the border and text.
+                    return IntArray(9){i->bitmap.getPixel(bitmap.width*(i%3+1)/4,bitmap.height*(i/3+1)/4)}
+                }
+                fun distance(a:IntArray,b:IntArray)=a.indices.sumOf {i->
+                    listOf(0,8,16).sumOf {shift->kotlin.math.abs(((a[i] shr shift) and 255)-((b[i] shr shift) and 255))}
+                }
+                ui.runOnUiThread {signal=ChatSignal.Running}
+                val green=sample(1800)
+                ui.runOnUiThread {signal=ChatSignal.Failed}
+                val first=sample(64)
+                val red=sample(900)
+                ui.runOnUiThread {signal=ChatSignal.Done}
+                val blue=sample(900)
+                assertTrue(distance(green,first)<distance(green,red))
+                assertTrue(distance(red,blue)>30)
+                ui.runOnUiThread {signal=ChatSignal.Idle}
+                sample(650)
+            }finally{ui.mainClock.autoAdvance=true}
+        }
+    }
+
     @Test fun generatedSchemeRequiresPreviewAndManualSave(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val id=java.util.UUID.randomUUID().toString()
@@ -103,6 +139,15 @@ class AgentInteractionUiTest {
                 assertEquals("全部通过",requests.last().turn?.reply)
                 assertEquals("",input)
             }
+            ui.onNodeWithContentDescription("清除本次联想").performTouchInput {click()}
+            ui.mainClock.advanceTimeBy(1300)
+            ui.onNodeWithContentDescription("清除本次联想").assertDoesNotExist()
+            ui.runOnIdle {
+                assertEquals("",input)
+                assertEquals(2,requests.size)
+                session.completed("执行测试","复测通过")
+            }
+            ui.mainClock.advanceTimeBy(900)
             field.performTouchInput {click(androidx.compose.ui.geometry.Offset(20f,centerY))}
             ui.runOnIdle {assertEquals("展示测试结果",input)}
         }
@@ -255,7 +300,7 @@ class AgentInteractionUiTest {
         timeline.openTurn(0,"broken")
         var readable=false
         val actions=TimelineActions(timeline,false,{},null,"",{},
-            {if(readable)listOf("Main.kt") else throw java.io.IOException("snapshot unavailable")},{_,_->},null,{})
+            {if(readable)listOf(TurnChange("Main.kt",14,3)) else throw java.io.IOException("snapshot unavailable")},{_,_->},null,{})
         val open=mutableStateOf(false)
         try {
             show {
@@ -273,7 +318,11 @@ class AgentInteractionUiTest {
                         ui.runOnUiThread {readable=true}
                         ui.onNodeWithContentDescription("重试读取快照").performClick()
                         ui.onNodeWithContentDescription("撤销本轮").assertExists()
-                        ui.onNodeWithText("已修改 1 个文件").assertExists()
+                        ui.onNodeWithText("+14").assertExists()
+                        ui.onNodeWithText("-3").assertExists()
+                        ui.onNodeWithText("已修改 1 个文件").performClick()
+                        ui.onAllNodesWithText("+14").assertCountEquals(2)
+                        ui.onAllNodesWithText("-3").assertCountEquals(2)
                     }
                     ui.onNodeWithContentDescription("收起工作区助手").performClick()
                     ui.waitForIdle()
@@ -328,14 +377,11 @@ class AgentInteractionUiTest {
             history.performTouchInput {swipeDown(durationMillis=620)}
             ui.waitForIdle()
             ui.onNodeWithContentDescription("回到底部").assertIsDisplayed()
-            // The last part of the list is behind the floating editor.
-            history.performTouchInput {swipeUp(startY=height*.62f,endY=height*.16f,durationMillis=680)}
-            ui.waitForIdle()
             menu.assertIsNotDisplayed()
             send.assertIsDisplayed()
             assertTrue(draft.fetchSemanticsNode().boundsInWindow.center.y>expanded)
             draft.assertTextContains("保留我的草稿")
-            history.performTouchInput {swipeDown(durationMillis=680)}
+            history.performTouchInput {swipeUp(startY=height*.62f,endY=height*.16f,durationMillis=680)}
             ui.waitForIdle()
             menu.assertIsDisplayed()
             draft.assertTextContains("保留我的草稿")

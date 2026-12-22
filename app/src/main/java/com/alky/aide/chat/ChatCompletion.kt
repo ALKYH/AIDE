@@ -1,6 +1,11 @@
 package com.alky.aide
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
@@ -20,6 +25,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -53,6 +59,14 @@ internal class CompletionSession(private val predict:suspend (CompletionQuery)->
     }
 
     fun edited(){followUp=false}
+
+    fun dismissFollowUp(){
+        followUp=false
+        if(last?.prefix==""){
+            last=null
+            predicted=""
+        }
+    }
 
     fun query(value:TextFieldValue,focused:Boolean):CompletionQuery?{
         if(!value.selection.collapsed || value.selection.end!=value.text.length || value.composition!=null)return null
@@ -112,10 +126,12 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     val suffix=inlineSuggestion(session,value,focused)
     val colors=MaterialTheme.colorScheme
     val grey=if(colors.surface.luminance()>.5f)Color(0xff858b89) else Color(0xffa1a7a5)
-    val transformation=remember(suffix,grey){
-        if(suffix.isEmpty())VisualTransformation.None else CompletionPreview(suffix,grey)
+    val inline=suffix.takeIf {value.text.isNotEmpty()}.orEmpty()
+    val transformation=remember(inline,grey){
+        if(inline.isEmpty())VisualTransformation.None else CompletionPreview(inline,grey)
     }
     var layout by remember {mutableStateOf<TextLayoutResult?>(null)}
+    val touch=LocalTouch.current
     val accept by rememberUpdatedState {
         val next=value.text+suffix
         draft.change(TextFieldValue(next,TextRange(next.length)))
@@ -153,8 +169,24 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
             maxLines=maxLines,textStyle=chatBody().copy(color=colors.onSurface),cursorBrush=SolidColor(colors.primary),
             visualTransformation=transformation,onTextLayout={layout=it},
             decorationBox={inner->Box{
-                if(value.text.isEmpty() && suffix.isEmpty())Text(hint,style=chatBody(),color=colors.onSurfaceVariant,maxLines=1)
                 inner()
+                if(value.text.isEmpty()){
+                    AnimatedContent(suffix,transitionSpec={
+                        (fadeIn(tween(155,65))+slideInVertically(tween(200)){it/5}) togetherWith
+                            fadeOut(tween(105)) using SizeTransform(clip=false){_,_->tween(190)}
+                    },label="后续联想"){suggestion->
+                        if(suggestion.isEmpty())Text(hint,style=chatBody(),color=colors.onSurfaceVariant,maxLines=1)
+                        else Row(verticalAlignment=Alignment.CenterVertically){
+                            val active=suggestion==suffix
+                            Text(suggestion,Modifier.weight(1f,fill=false).clickable(enabled=active){accept()},
+                                style=chatBody(),color=grey,maxLines=maxLines,overflow=TextOverflow.Ellipsis)
+                            Box(Modifier.size(32.dp,22.dp).clickable(enabled=active){
+                                touch?.play(TouchCue.Close)
+                                session?.dismissFollowUp()
+                            },contentAlignment=Alignment.Center){Glyph("close",15,"清除本次联想",grey)}
+                        }
+                    }
+                }
             }})
     }
 }

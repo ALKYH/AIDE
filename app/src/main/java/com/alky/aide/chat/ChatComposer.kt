@@ -2,6 +2,7 @@ package com.alky.aide
 
 import android.os.Build
 import androidx.compose.animation.core.*
+import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -36,6 +37,8 @@ internal enum class ChatSignal(val description:String,val tint:Color){
 }
 
 private val ComposerGap=10.dp
+internal val ComposerRadius=26.dp
+internal val ComposerShape=RoundedCornerShape(ComposerRadius)
 
 // Sample only the sibling list, never the dock's layer which also contains this input.
 @Composable internal fun ColumnScope.ChatStack(
@@ -60,8 +63,8 @@ private val ComposerGap=10.dp
     val light=colors.surface.luminance()>.5f
     val display=LocalDisplay.current
     val glass=display.style==VisualStyle.GLASS
-    val radius=if(display.style==VisualStyle.CLASSIC)17.dp else 26.dp
-    val shape=RoundedCornerShape(radius)
+    val radius=ComposerRadius
+    val shape=ComposerShape
     val density=LocalDensity.current.density
     val level=display.glassLevel
     val surface=lerp(colors.surface,if(light)Color.White else colors.surfaceContainerHigh,.55f)
@@ -98,43 +101,63 @@ private val ComposerGap=10.dp
             }
         }
         Spacer(Modifier.matchParentSize().background(surface.copy(alpha=coating)))
-        if(signal!=ChatSignal.Idle)androidx.compose.animation.Crossfade(
-            targetState=signal,modifier=Modifier.matchParentSize(),animationSpec=tween(240),label="执行状态"
-        ){phase->FlowLight(phase,Modifier.fillMaxSize(),light)}
+        FlowLight(signal,Modifier.matchParentSize(),light)
         body()
     }
 }
 
-// Gaussian alpha stops are cached. Only the positions of the three light fields
-// change during drawing, without invalidating the chat list or blurring the text.
+private const val flowPeriod=59_000
+private const val flowTail=21_000
+
+// Preserve the current position, hue and intensity across interruptions. The
+// infinite animation only runs during execution, and the tail eventually rests.
 @Composable private fun FlowLight(signal:ChatSignal,modifier:Modifier,light:Boolean){
-    val running=signal==ChatSignal.Running
-    val clock=if(running){
-        rememberInfiniteTransition(label="对话流光").animateFloat(0f,1f,
-            infiniteRepeatable(tween(11800,easing=LinearEasing)),label="流光相位")
-    }else key(signal){
-        val tail=remember {Animatable(0f)}
-        LaunchedEffect(Unit){tail.animateTo(1f,tween(4200,easing=FastOutSlowInEasing))}
-        tail.asState()
+    val phase=remember {Animatable(0f)}
+    val strength=remember {Animatable(0f)}
+    val tint=remember {ColorAnimatable(signal.tint)}
+    LaunchedEffect(signal){
+        if(signal==ChatSignal.Idle)return@LaunchedEffect
+        if(tint.value.alpha==0f)tint.snapTo(signal.tint)
+        else tint.animateTo(signal.tint,tween(760,easing=FastOutSlowInEasing))
     }
+    LaunchedEffect(signal){
+        if(signal==ChatSignal.Idle){
+            strength.animateTo(0f,tween(540))
+        }else{
+            strength.animateTo(1f,tween(420))
+            if(signal!=ChatSignal.Running)strength.animateTo(.18f,tween(flowTail,easing=FastOutSlowInEasing))
+        }
+    }
+    LaunchedEffect(signal){
+        when(signal){
+            ChatSignal.Running->{
+                phase.snapTo(phase.value%1f)
+                phase.animateTo(phase.value+1f,infiniteRepeatable(tween(flowPeriod,easing=LinearEasing)))
+            }
+            ChatSignal.Idle->Unit
+            else->phase.animateTo(phase.value+.36f,tween(flowTail,easing=FastOutSlowInEasing))
+        }
+    }
+    val lit by remember {derivedStateOf {strength.value>0f}}
+    if(!lit)return
     Spacer(modifier.graphicsLayer().drawWithCache {
-        // A narrow white core and a wider, softer halo share a single shader.
+        // Only rebuild the shader when tint or size changes, never on motion.
+        val hue=tint.value
         val stops=Array(25){i->
             val x=i/24f
             val core=exp(-30f*x*x)
-            val color=lerp(signal.tint,Color.White,core*if(light).52f else .36f)
+            val color=lerp(hue,Color.White,core*if(light).52f else .36f)
             x to color.copy(alpha=if(i==24)0f else exp(-5.4f*x*x))
         }
         val radius=(size.width*.68f).coerceAtLeast(1f)
         val field=Brush.radialGradient(*stops,center=Offset.Zero,radius=radius)
         onDrawBehind {
-            val f=clock.value
-            val t=f*(if(running)2f else .72f)*PI.toFloat()
-            val strength=(if(light).45f else .48f)*(if(running)1f else 1f-.82f*f*f)
+            val t=phase.value*2f*PI.toFloat()
+            val opacity=(if(light).45f else .48f)*strength.value
             fun pool(x:Float,y:Float,amount:Float){
                 translate(x*size.width,y*size.height){
                     scale(1f,(size.height*1.36f/radius).coerceIn(.35f,1.2f),Offset.Zero){
-                        drawRect(field,Offset(-radius,-radius),Size(radius*2,radius*2),alpha=amount*strength)
+                        drawRect(field,Offset(-radius,-radius),Size(radius*2,radius*2),alpha=amount*opacity)
                     }
                 }
             }

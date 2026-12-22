@@ -1,5 +1,12 @@
 package com.alky.aide
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.clickable
@@ -43,6 +50,15 @@ internal class ConversationRows {
             previous=transcript
         }
         return if(onlyRecent)recent else all
+    }
+}
+
+@Composable internal fun LineCounts(added:Int,deleted:Int){
+    val dark=MaterialTheme.colorScheme.surface.luminance()<.5f
+    val style=chatLabel().copy(fontFamily=FontFamily.Monospace,fontWeight=FontWeight.SemiBold)
+    Row(Modifier.padding(horizontal=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Text("+$added",style=style,maxLines=1,softWrap=false,color=if(dark)Color(0xff78dda2) else Color(0xff14764b))
+        Text("-$deleted",style=style,maxLines=1,softWrap=false,color=if(dark)Color(0xffff9993) else Color(0xffb53338))
     }
 }
 
@@ -195,7 +211,7 @@ internal class ConversationRows {
                     // repository. A deleted or unreadable object affects this turn only.
                     var retry by remember(thread,id){mutableIntStateOf(0)}
                     var unavailable by remember(thread,id){mutableStateOf(false)}
-                    val changed by produceState<List<String>>(emptyList(),thread,id,actions.busy,undone,retry){
+                    val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry){
                         if(!actions.busy){
                             try {
                                 value=actions.changes(id)
@@ -212,10 +228,16 @@ internal class ConversationRows {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){
                             if(unavailable)Text("本轮快照不可用",style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            else if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
-                                Glyph("diff",16);Spacer(Modifier.width(6.dp))
-                                Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
-                                Glyph(if(expanded)"up" else "down",14)
+                            else androidx.compose.animation.AnimatedVisibility(changed.isNotEmpty(),enter=fadeIn(tween(190))+slideInVertically(tween(215)){it/6},
+                                exit=fadeOut(tween(130))){
+                                val totals=remember(changed){changed.sumOf {it.added} to changed.sumOf {it.deleted}}
+                                val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="变更详情")
+                                WorkbenchButton({expanded=!expanded}){
+                                    Glyph("diff",16);Spacer(Modifier.width(6.dp))
+                                    Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
+                                    LineCounts(totals.first,totals.second)
+                                    Box(Modifier.graphicsLayer {rotationZ=angle.value}){Glyph("down",14)}
+                                }
                             }
                         }
                         if(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id"))Box{
@@ -228,7 +250,13 @@ internal class ConversationRows {
                         else if(unavailable)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
                         else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
                     }
-                    if(expanded)changed.forEach { name->ChatActionRow("file",name,opensPage=true){actions.viewChange(id,name)} }
+                    PanelExpansion(expanded && changed.isNotEmpty()){
+                        Column(Modifier.fillMaxWidth()){
+                            changed.forEach {file->
+                                ChatActionRow("file",file.path,opensPage=true,change=file){actions.viewChange(id,file.path)}
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -242,7 +270,10 @@ internal class ConversationRows {
     val detailsOffscreen by remember(list,detailsIndex){
         derivedStateOf {detailsIndex>=0 && list.layoutInfo.visibleItemsInfo.none {it.index==detailsIndex}}
     }
-    if((!follow && toolDetails==null) || detailsOffscreen)Box(Modifier.align(Alignment.BottomEnd).padding(bottom=bottomInset).padding(6.dp)){
+    AnimatedVisibility((!follow && toolDetails==null) || detailsOffscreen,
+        modifier=Modifier.align(Alignment.BottomEnd).padding(bottom=bottomInset).padding(6.dp),
+        enter=fadeIn(tween(145))+scaleIn(panelSpring(),.8f)+slideInVertically(panelSpring()){it/4},
+        exit=fadeOut(tween(125))+scaleOut(tween(155),.85f)){
         Surface(shape=androidx.compose.foundation.shape.CircleShape,
             color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=3.dp){
             ActionIcon("down","回到底部"){toolDetails=null;follow=true}

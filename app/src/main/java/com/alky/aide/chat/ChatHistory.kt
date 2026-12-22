@@ -28,28 +28,31 @@ import java.util.UUID
         change(text);dismiss()
     }
     var choosingTurn by remember(current){mutableStateOf(false)}
-    LazyColumn(Modifier.fillMaxSize()){
-        if(choosingTurn){
-            item {WorkspacePanelHeader("选择分支起点",null){ActionIcon("back","返回最近对话"){choosingTurn=false}}}
-            items(forkTurns,key={it.first}){(id,question)->
-                ChatActionRow("graph",question){dismiss();fork(id)}
+    val history=rememberLazyListState()
+    PanelSwap(choosingTurn,Modifier.fillMaxSize(),direction={_,forking->if(forking)1 else -1},fixedSize=true){forking->
+        LazyColumn(Modifier.fillMaxSize(),state=if(forking)rememberLazyListState() else history){
+            if(forking){
+                item {WorkspacePanelHeader("选择分支起点",null){ActionIcon("back","返回最近对话"){choosingTurn=false}}}
+                items(forkTurns,key={it.first}){(id,question)->
+                    ChatActionRow("graph",question){dismiss();fork(id)}
+                }
+                return@LazyColumn
             }
-            return@LazyColumn
-        }
-        item {WorkspacePanelHeader("最近对话",null){ActionIcon("plus","新对话"){select(UUID.randomUUID().toString(),"")}}}
+            item {WorkspacePanelHeader("最近对话",null){ActionIcon("plus","新对话"){select(UUID.randomUUID().toString(),"")}}}
 
-        items(recent,key={it.key}){(id,body)->
-            val title=body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50) ?: "新对话"
-            val last=body.lineSequence().filter {it.startsWith("你 · ") || it.startsWith("助手 · ")}.lastOrNull()
-                ?.substringAfter(" · ")?.trim()?.take(70)?.takeUnless {it==title}
-            val summary=listOfNotNull("当前对话".takeIf {id==current},last).joinToString(" · ").ifEmpty {null}
-            top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,onClick={select(id,body)},
-                startAction={Box(Modifier.padding(end=10.dp)){Glyph("chat",18)}},endActions={if(id==current)Glyph("check",18)})
-            if(id==current){
-                if(forkTurns.isNotEmpty())ChatActionRow("graph","从此轮分支","选择已完成的轮次",opensPage=true){choosingTurn=true}
-                if(compact!=null)ChatActionRow("compact","压缩上下文","当前对话"){dismiss();compact()}
+            items(recent,key={it.key}){(id,body)->
+                val title=body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50) ?: "新对话"
+                val last=body.lineSequence().filter {it.startsWith("你 · ") || it.startsWith("助手 · ")}.lastOrNull()
+                    ?.substringAfter(" · ")?.trim()?.take(70)?.takeUnless {it==title}
+                val summary=listOfNotNull("当前对话".takeIf {id==current},last).joinToString(" · ").ifEmpty {null}
+                top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,onClick={select(id,body)},
+                    startAction={Box(Modifier.padding(end=10.dp)){Glyph("chat",18)}},endActions={if(id==current)Glyph("check",18)})
+                if(id==current){
+                    if(forkTurns.isNotEmpty())ChatActionRow("graph","从此轮分支","选择已完成的轮次",opensPage=true){choosingTurn=true}
+                    if(compact!=null)ChatActionRow("compact","压缩上下文","当前对话"){dismiss();compact()}
+                }
             }
+            if(clearArchive!=null)item {MenuRow("history","清除引擎存档","仅当前项目"){dismiss();clearArchive()}}
         }
-        if(clearArchive!=null)item {MenuRow("history","清除引擎存档","仅当前项目"){dismiss();clearArchive()}}
     }
 }

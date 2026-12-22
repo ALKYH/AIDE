@@ -1534,11 +1534,11 @@ class Studio:ComponentActivity(){
                 if(!fullPreview)ProjectBar(projectTitle,tab,headerPanel==HeaderPanel.Projects,headerPanel!=null || directoryState.value,!busy && !installing,project={
                     directoryState.value=false;assistantOpen=false
                     headerPanel=if(headerPanel==HeaderPanel.Projects)null else HeaderPanel.Projects
-                },leading={spacious->
-                    if(tab==0){
+                },leading={shown,spacious->
+                    if(shown==0){
                         DisposableEffect(Unit){onDispose {chatLogoBounds=null}}
                         AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha})
-                    }else if(tab==1 && !apkProject){
+                    }else if(shown==1 && !apkProject){
                         WorkspaceDirectoryButton(previewMode,expand={headerPanel=null;directoryState.value=false;expandWorkspace()}){
                             if(saveForNavigation()){headerPanel=null;assistantOpen=false;directoryState.value=!directoryState.value}
                         }
@@ -1548,12 +1548,12 @@ class Studio:ComponentActivity(){
                             ActionIcon("play","构建项目",!busy && schemeJob.isEmpty() && repoState!="running" && chatBuildState!="building"){buildFromEditor(false)}
                         }
                     }
-                    if(tab==2)OutputModeButton(output){headerPanel=null}
-                },trailing={
-                    if(tab==0)ActionIcon("history","对话历史",!busy && (chatBuildState !in listOf("building","ready") || !prefs.getBoolean("chatBuildInstall",true))){
+                    if(shown==2)OutputModeButton(output){headerPanel=null}
+                },trailing={shown->
+                    if(shown==0)ActionIcon("history","对话历史",!busy && (chatBuildState !in listOf("building","ready") || !prefs.getBoolean("chatBuildInstall",true))){
                         headerPanel=if(headerPanel==HeaderPanel.History)null else HeaderPanel.History
                     }
-                    if(tab==1 && !apkProject){
+                    if(shown==1 && !apkProject){
                             Box{
                                 ActionIcon("more","工作区操作"){headerPanel=null;directoryState.value=false;editorMenu=true}
                                 WorkbenchMenu(editorMenu,{editorMenu=false},buildList {

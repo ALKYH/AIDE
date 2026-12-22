@@ -34,23 +34,32 @@ internal val ProjectBarHeight=52.dp
 internal enum class HeaderPanel { Projects, History }
 
 @Composable internal fun ProjectBar(title:String,tab:Int,expanded:Boolean,overlay:Boolean,enabled:Boolean,project:()->Unit,
-    leading:@Composable RowScope.(Boolean)->Unit,trailing:@Composable RowScope.()->Unit,terminal:@Composable ()->Unit){
-    BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(horizontal=4.dp)){
-        val spacious=maxWidth>=372.dp && !overlay
+    leading:@Composable RowScope.(Int,Boolean)->Unit,trailing:@Composable RowScope.(Int)->Unit,terminal:@Composable ()->Unit){
+    // Match the wordmark and the visible 35 dp terminal tile to the body.
+    // Keep the full 48 dp hit target and the project selector centered.
+    val gutter by animateDpAsState(when(tab){0->chatGutter();1->WorkbenchGutter;else->16.dp},
+        panelSpring(),label="顶栏页边距")
+    BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(horizontal=gutter-6.5.dp)){
+        val spacious=maxWidth>=340.dp && !overlay
         val side=when(tab){0,1->96.dp;2->80.dp;else->48.dp}
         val budget=(maxWidth/2-24.dp).coerceAtLeast(0.dp)
         val clearance by animateDpAsState(minOf(side,budget),panelSpring(),label="顶栏避让")
-        Row(Modifier.align(Alignment.CenterStart).width(clearance).clipToBounds(),verticalAlignment=Alignment.CenterVertically){
-            leading(spacious)
+        PanelSwap(tab,Modifier.align(Alignment.CenterStart).width(clearance).fillMaxHeight(),fixedSize=true){shown->
+            Row(Modifier.fillMaxSize().padding(start=if(shown==0)6.5.dp else 0.dp),
+                verticalAlignment=Alignment.CenterVertically){leading(shown,spacious)}
         }
         Box(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal=clearance+2.dp),contentAlignment=Alignment.Center){
             WorkbenchButton(project,modifier=Modifier.widthIn(max=320.dp).semantics {contentDescription="切换项目";stateDescription=title},enabled=enabled){
                 Text(title,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis)
-                Glyph(if(expanded)"up" else "down",15)
+                val rotation=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="项目菜单箭头")
+                Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",15)}
             }
         }
-        Row(Modifier.align(Alignment.CenterEnd).padding(end=48.dp).width((clearance-48.dp).coerceAtLeast(0.dp)).clipToBounds(),
-            horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){trailing()}
+        PanelSwap(tab,Modifier.align(Alignment.CenterEnd).padding(end=48.dp)
+            .width((clearance-48.dp).coerceAtLeast(0.dp)).fillMaxHeight(),fixedSize=true){shown->
+            Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.End,
+                verticalAlignment=Alignment.CenterVertically){trailing(shown)}
+        }
         Box(Modifier.align(Alignment.CenterEnd)){terminal()}
     }
 }

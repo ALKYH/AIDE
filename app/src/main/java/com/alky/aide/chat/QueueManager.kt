@@ -35,7 +35,7 @@ import kotlin.math.roundToInt
     close:()->Unit,edit:(PendingPrompt)->Unit){
     val colors=MaterialTheme.colorScheme
     Surface(modifier.padding(bottom=8.dp).heightIn(max=limit),
-        shape=RoundedCornerShape(26.dp),color=colors.surfaceContainerHigh,
+        shape=ComposerShape,color=colors.surfaceContainerHigh,
         border=BorderStroke(1.dp,colors.outlineVariant.copy(alpha=.32f)),shadowElevation=5.dp){
         Box(Modifier.padding(queueInset)){QueueRows(queue,scroll,close,edit)}
     }
@@ -49,7 +49,7 @@ import kotlin.math.roundToInt
     val focus=remember {FocusRequester()}
     val colors=MaterialTheme.colorScheme
     val valid=remember(value.text){item.copy(text=value.text).queueable}
-    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(26.dp),color=colors.surface,
+    Surface(Modifier.fillMaxWidth(),shape=ComposerShape,color=colors.surface,
         border=BorderStroke(1.dp,colors.primary.copy(alpha=.35f)),shadowElevation=3.dp){
         Column(Modifier.padding(horizontal=10.dp,vertical=9.dp)){
             BasicTextField(value,{value=it},Modifier.fillMaxWidth().focusRequester(focus)
