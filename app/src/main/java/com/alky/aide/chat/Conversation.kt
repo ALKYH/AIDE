@@ -250,7 +250,11 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                             role=="助手" && body.startsWith("Skydive · ") -> "phone-use · "+body.removePrefix("Skydive · ")
                             else -> body
                         }
-                        if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
+                        if(content.isNotEmpty())AssistantReply(ResearchFiles.display(content),renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
+                        ResearchFiles.id(content)?.let {noteId->
+                            val ctx=androidx.compose.ui.platform.LocalContext.current
+                            MenuRow("file","打开资料笔记","离线阅读 · 查看来源 · 导出"){ResearchFiles.open(ctx,noteId)}
+                        }
                         if(phone!=null && actions?.busy==false && stream==null && rows.firstOrNull()?.offset==offset &&
                             role=="助手" && !content.startsWith("phone-use · ") && phoneGuide.containsMatchIn(content)){
                             val goal=rows.firstOrNull {it.role=="你"}?.body.orEmpty()

@@ -92,6 +92,7 @@ import rikka.shizuku.Shizuku
             note=""
         }
         SettingsLink("model","模型服务",service){go("模型服务")}
+        SettingsInfo("网页资料与笔记","允许操作后，可直接说“整理一篇关于极光的图文笔记”。关键词发往 DuckDuckGo 和 Bing，网页摘录交给对话模型。笔记保存在应用内，无需设备授权。")
     }
     SettingsSection("设备授权"){
         SettingsChoice("操作通道",listOf("自动","Shizuku","无障碍","Root"),channel,

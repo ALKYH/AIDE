@@ -692,6 +692,14 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox,initial:Sky
                 }else null
                 val round=async {
                     try {
+                        if(!port.config.readOnly && ResearchGoal.matches(request)){
+                            val browser=withContext(Dispatchers.Main.immediate){
+                                ResearchRun.start(port.context,port.config,request,inService=true)
+                            }
+                            val response=try {browser.result.await()}finally {browser.stop()}
+                            publish(response)
+                            return@async if(request.handoff!=null)ResearchFiles.handoff(response) else "助手 · "+response
+                        }
                         if(saved==null){
                             val destination=port.prepare(request)
                             val opened=port.launchOnly(task)
