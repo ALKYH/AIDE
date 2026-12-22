@@ -59,6 +59,8 @@ internal val glyphs=mapOf(
     "plus" to "M12 4 V20 M4 12 H20", "send" to "M12 20 V4 M5 11 L12 4 L19 11",
     "mic" to "M9 5 A3 3 0 0 1 15 5 V11 A3 3 0 0 1 9 11 Z M5 10 V11 A7 7 0 0 0 19 11 V10 M12 18 V22 M9 22 H15",
     "stop" to "M7 5 H17 Q19 5 19 7 V17 Q19 19 17 19 H7 Q5 19 5 17 V7 Q5 5 7 5 Z",
+    "pause" to "M8 5 V19 M16 5 V19",
+    "queue" to "M4 5 H20 M4 12 H16 M4 19 H12 M17 16 L21 19 L17 22",
     "steer" to "M4 17 H11 Q14 17 14 14 V7 M9 11 L14 6 L19 11",
     "expand" to "M14 4 H20 V10 M20 4 L13 11 M10 20 H4 V14 M4 20 L11 13",
     "compact" to "M4 3 L9 8 M4 8 H9 V3 M20 21 L15 16 M20 16 H15 V21 M6 13 H18",

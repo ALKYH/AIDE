@@ -62,13 +62,18 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
 @Composable internal fun ChatSubmitActions(input:String,busy:Boolean,steer:(()->Unit)?,stop:(()->Unit)?,
     sendLabel:String,send:()->Unit){
-    if(stop!=null){
+    val c=LocalChatControls.current
+    val ready=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && c?.preparingFiles!=true
+    val queue=LocalPromptActions.current
+    if(stop!=null || holdingQueueButton()){
         if(steer!=null && input.isNotBlank())ActionIcon("steer","补充本轮要求",onClick=steer)
-        ContextRing(LocalChatControls.current?.usage){WorkbenchIcon("stop","停止",true,click=stop)}
+        if(queue!=null && ready)QueueSendButton("排队发送",true,true,send)
+        if(stop!=null)ContextRing(c?.usage){WorkbenchIcon("stop","停止",true,click=stop)}
+        else Spacer(Modifier.size(56.dp))
     }else{
-        val c=LocalChatControls.current
-        val enabled=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && !busy && c?.preparingFiles!=true
-        ContextRing(c?.usage){WorkbenchIcon("send",sendLabel,enabled,prominent=true,click=send)}
+        ContextRing(c?.usage,hint=!ready || queue==null){
+            QueueSendButton(sendLabel,ready && (!busy || queue!=null),busy,send)
+        }
     }
 }
 

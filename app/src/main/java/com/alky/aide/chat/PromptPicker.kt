@@ -1,0 +1,345 @@
+package com.alky.aide
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+
+private class PromptPicker(val queue:PromptQueue,val touch:InteractionHaptics?){
+    var visible by mutableStateOf(false)
+    var dragging by mutableStateOf(false)
+    var selected by mutableIntStateOf(-1)
+    var entry:PendingPrompt?=null
+    var rows:List<PendingPrompt> = emptyList()
+    var heldOpen=false
+    var dropped=false
+    var field:LayoutCoordinates?=null
+    var originY=0f
+    var busyPress by mutableStateOf(false)
+    var pointer by mutableStateOf(Offset.Unspecified)
+    var viewport:LayoutCoordinates?=null
+    val slots=mutableMapOf<Int,LayoutCoordinates>()
+
+    fun open(draft:PendingPrompt?,hold:Boolean){
+        queue.choosing=true
+        rows=queue.waiting.toList()
+        heldOpen=hold
+        dropped=false
+        slots.clear()
+        viewport=null
+        originY=field?.takeIf {it.isAttached}?.let {it.positionInWindow().y+it.size.height/2f} ?: 0f
+        entry=draft
+        dragging=hold
+        selected=-1
+        pointer=Offset.Unspecified
+        visible=true
+        touch?.play(TouchCue.Open)
+    }
+    fun close(){
+        queue.choosing=false
+        busyPress=false
+        visible=false
+        dragging=false
+        pointer=Offset.Unspecified
+    }
+    fun move(point:Offset){
+        pointer=point
+        val next=if(point.isSpecified && viewport?.containsPoint(point)==true)
+            slots.entries.firstOrNull {it.value.containsPoint(point)}?.key ?: -1 else -1
+        if(next>=0 && next!=selected)touch?.play(TouchCue.Detent)
+        selected=next
+    }
+    fun finish(actions:PromptActions,index:Int){
+        val captured=entry
+        val inserted=visible && captured!=null && index in 0..queue.waiting.size && actions.insert(index,captured)
+        dropped=inserted
+        touch?.play(if(inserted)TouchCue.Success else TouchCue.Close)
+        close()
+    }
+}
+
+private fun LayoutCoordinates.containsPoint(point:Offset):Boolean {
+    if(!isAttached)return false
+    val local=screenToLocal(point)
+    return local.x>=0 && local.x<size.width && local.y>=0 && local.y<size.height
+}
+
+private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
+
+@Composable internal fun holdingQueueButton()=LocalPicker.current?.busyPress==true
+
+@Composable internal fun movingQueueDraft()=LocalPicker.current?.dragging==true
+
+@Composable internal fun queueDraftOpacity():State<Float>{
+    val picker=LocalPicker.current
+    val away=picker?.dragging==true
+    return animateFloatAsState(if(away)0f else 1f,
+        tween(105,delayMillis=if(away || picker?.dropped==true)0 else 148),label="草稿交接")
+}
+
+@Composable internal fun Modifier.queueDraftMotion():Modifier {
+    val picker=LocalPicker.current ?: return this
+    val opacity=queueDraftOpacity()
+    return onGloballyPositioned {picker.field=it}.graphicsLayer {alpha=opacity.value}
+}
+
+// Observe the existing button in the Initial pass. A short press belongs to
+// Miuix. After the timeout we own the entire gesture, including a cancelled up.
+@Composable internal fun QueueSendButton(label:String,enabled:Boolean,waiting:Boolean,send:()->Unit){
+    val picker=LocalPicker.current
+    val actions=LocalPromptActions.current
+    val latest by rememberUpdatedState(actions)
+    val canPick=picker!=null && actions!=null && actions.draft.ready && enabled
+    var coords by remember {mutableStateOf<LayoutCoordinates?>(null)}
+    val held=picker?.dragging==true
+    val scale=animateFloatAsState(if(held).86f else 1f,panelSpring(),label="排队按压")
+    val trigger=if(!canPick)Modifier else Modifier
+        .onGloballyPositioned {coords=it}
+        .semantics {onLongClick("选择发送位置"){picker.open(actions.draft,false);true}}
+        .pointerInput(picker,waiting){
+            awaitEachGesture {
+                val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                picker.busyPress=waiting
+                try{
+                    val released=withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis){
+                        waitForUpOrCancellation(PointerEventPass.Initial)
+                        true
+                    }
+                    if(released!=null)return@awaitEachGesture
+                    val captured=latest?.draft ?: return@awaitEachGesture
+                    picker.open(captured,true)
+                    while(true){
+                        val event=awaitPointerEvent(PointerEventPass.Initial)
+                        val finger=event.changes.singleOrNull()?.takeIf {it.id==down.id}
+                        event.changes.forEach {it.consume()}
+                        if(finger==null || !picker.visible)break
+                        val origin=coords?.takeIf {it.isAttached} ?: break
+                        picker.move(origin.localToScreen(finger.position))
+                        if(!finger.pressed){
+                            latest?.let {picker.finish(it,picker.selected)}
+                            break
+                        }
+                    }
+                }finally{
+                    picker.busyPress=false
+                    if(picker.dragging)picker.close()
+                }
+            }
+        }
+    Box(trigger.graphicsLayer {scaleX=scale.value;scaleY=scale.value}){
+        WorkbenchIcon("send",label,enabled,prominent=true){
+            if(waiting && picker!=null)picker.open(latest?.draft,false) else send()
+        }
+    }
+}
+
+@Composable internal fun PromptDock(content:@Composable ()->Unit){
+    val actions=LocalPromptActions.current
+    if(actions==null){content();return}
+    val queue=actions.queue
+    val touch=LocalTouch.current
+    val picker=remember(queue){PromptPicker(queue,touch)}
+    DisposableEffect(picker){onDispose {picker.close()}}
+    val density=LocalDensity.current
+    var width by remember {mutableIntStateOf(0)}
+    var dockHeight by remember {mutableIntStateOf(0)}
+    var height by remember {mutableIntStateOf(0)}
+    var space by remember {mutableIntStateOf(0)}
+    Box(Modifier.fillMaxWidth().onGloballyPositioned {
+        width=it.size.width
+        dockHeight=it.size.height
+        space=it.positionInWindow().y.toInt()
+    }){
+        Column(Modifier.fillMaxWidth()){
+            AnimatedVisibility(queue.waiting.isNotEmpty(),
+                enter=expandVertically(panelSpring(),Alignment.Bottom)+fadeIn(),
+                exit=shrinkVertically(panelDismiss(),Alignment.Bottom)+fadeOut()){
+                val label=if(queue.paused)"队列已暂停" else "等待发送"
+                val opacity=animateFloatAsState(if(picker.dragging)0f else 1f,tween(130,
+                    delayMillis=if(picker.dragging)0 else 120),label="队列摘要")
+                Surface(Modifier.graphicsLayer {alpha=opacity.value}.padding(bottom=6.dp).fillMaxWidth(),shape=RoundedCornerShape(18.dp),
+                    color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=2.dp){
+                    Row(Modifier.clickable {picker.open(null,false)}.padding(start=14.dp,end=4.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Glyph("queue",17,"提示词队列")
+                        Text(label+" · "+queue.waiting.size,style=chatLabel())
+                        Text(queue.waiting.firstOrNull()?.label.orEmpty(),Modifier.weight(1f),maxLines=1,
+                            style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
+                        ActionIcon(if(queue.paused)"play" else "pause",if(queue.paused)"继续发送" else "暂停队列"){
+                            queue.paused=!queue.paused
+                        }
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().onGloballyPositioned {height=it.size.height}){
+                CompositionLocalProvider(LocalPicker provides picker){content()}
+            }
+        }
+        BackHandler(picker.visible){picker.close()}
+        val shown=remember(picker){MutableTransitionState(false)}
+        shown.targetState=picker.visible
+        if(shown.currentState || shown.targetState || !shown.isIdle){
+            // The lower part of the non-focusable popup is transparent. It lets
+            // the draft travel all the way from the editor without clipping.
+            val tail=remember(picker.entry){if(picker.heldOpen)height else 0}
+            val top=remember(picker.entry){if(picker.heldOpen)space+dockHeight-height else space}
+            val provider=remember(top,tail){object:PopupPositionProvider{
+                override fun calculatePosition(anchorBounds:IntRect,windowSize:IntSize,layoutDirection:LayoutDirection,
+                    popupContentSize:IntSize)=IntOffset(anchorBounds.center.x-popupContentSize.width/2,
+                    (top+tail-popupContentSize.height).coerceAtLeast(0))
+            }}
+            Popup(provider,onDismissRequest={if(!picker.dragging)picker.close()},
+                properties=PopupProperties(focusable=false,dismissOnClickOutside=!picker.dragging)){
+                AnimatedVisibility(shown,enter=fadeIn(tween(95)),exit=fadeOut(tween(145,delayMillis=160))){
+                    QueuePanel(picker,actions,Modifier.width(with(density){width.toDp()}),
+                        with(density){top.toDp()-32.dp}.coerceIn(66.dp,340.dp),
+                        with(density){tail.toDp()},(picker.originY-top).coerceIn(0f,tail.toFloat()))
+                }
+            }
+        }
+    }
+}
+
+private val pitch=48.dp
+private val inset=9.dp
+
+@Composable private fun AnimatedVisibilityScope.QueuePanel(picker:PromptPicker,actions:PromptActions,
+    modifier:Modifier,maxHeight:Dp,tail:Dp,sourceY:Float){
+    val queue=actions.queue
+    val colors=MaterialTheme.colorScheme
+    val draft=picker.entry
+    val rows=if(draft!=null)picker.rows else queue.waiting
+    val count=rows.size+if(draft!=null)1 else 0
+    val height=minOf(maxHeight,pitch*count+inset*2)
+    val scroll=rememberScrollState(if(draft==null)0 else Int.MAX_VALUE)
+    val edge=with(LocalDensity.current){24.dp.toPx()}
+    val flight=transition.animateFloat(transitionSpec={tween(305,easing=FastOutSlowInEasing)},label="草稿飞入"){
+        if(it==EnterExitState.Visible || (it==EnterExitState.PostExit && picker.dropped))1f else 0f
+    }
+    val panel=transition.animateFloat(transitionSpec={tween(200,delayMillis=if(targetState==EnterExitState.PostExit && picker.dropped)90 else 0)},label="队列收展"){
+        if(it==EnterExitState.Visible)1f else 0f
+    }
+    val gap=if(picker.selected>=0)picker.selected else rows.size
+    val position=animateFloatAsState(gap.toFloat(),spring(.85f,600f),label="草稿位置")
+    val cursor=animateFloatAsState(if(picker.selected>=0)1f else 0f,tween(115),label="插入光标")
+    LaunchedEffect(picker.dragging){
+        if(!picker.dragging)return@LaunchedEffect
+        snapshotFlow {picker.pointer}.collect {point->
+            val view=picker.viewport ?: return@collect
+            if(!point.isSpecified || !view.isAttached || !view.containsPoint(point))return@collect
+            val y=view.screenToLocal(point).y
+            val speed=when {
+                y<edge->(y-edge)*8f
+                y>view.size.height-edge->(y-view.size.height+edge)*8f
+                else->return@collect
+            }
+            var then=withFrameNanos {it}
+            while(picker.dragging && point==picker.pointer){
+                val now=withFrameNanos {it}
+                if(point!=picker.pointer || scroll.dispatchRawDelta(speed*((now-then)/1e9f).coerceAtMost(.04f))==0f)break
+                then=now
+                picker.move(point)
+            }
+        }
+    }
+    Box(modifier.height(height+8.dp+tail)){
+        Surface(Modifier.fillMaxWidth().height(height).graphicsLayer {
+            val p=panel.value
+            transformOrigin=TransformOrigin(.82f,1f)
+            scaleX=.96f+.04f*p
+            scaleY=.84f+.16f*p
+            alpha=p
+            translationY=10.dp.toPx()*(1f-p)
+        },shape=RoundedCornerShape(26.dp),color=colors.surfaceContainerHigh,
+            border=BorderStroke(1.dp,colors.outlineVariant.copy(alpha=.32f)),shadowElevation=5.dp){
+            Box(Modifier.padding(inset).onGloballyPositioned {picker.viewport=it}.verticalScroll(scroll)){
+                Box(Modifier.fillMaxWidth().height(pitch*count)){
+                    rows.forEachIndexed {i,item->
+                        val shift=animateFloatAsState(if(i>=gap)1f else 0f,spring(.85f,600f),label="请求让位")
+                        RequestBubble(item,Modifier.offset {IntOffset(0,((i+shift.value)*pitch.toPx()).roundToInt())}){
+                            if(draft==null){
+                                ActionIcon("undo","取回第${i+1}条"){actions.restore(i);picker.close()}
+                                ActionIcon("close","移除第${i+1}条"){
+                                    queue.remove(i)
+                                    if(queue.waiting.isEmpty())picker.close()
+                                }
+                            }
+                        }
+                    }
+                    // Hit areas never follow the moving rows. A stationary
+                    // finger always names the same insertion index.
+                    if(draft!=null)for(i in 0..rows.size){
+                        Box(Modifier.fillMaxWidth().offset(y=pitch*i).height(pitch)
+                            .testTag("queue-slot-$i").onGloballyPositioned {picker.slots[i]=it}
+                            .clickable(enabled=picker.visible && !picker.heldOpen,
+                                onClickLabel="插入第${i+1}位"){picker.finish(actions,i)})
+                    }
+                }
+            }
+        }
+        if(draft!=null){
+            val accent=colors.primary
+            RequestBubble(draft,Modifier.padding(horizontal=inset).graphicsLayer {
+                val p=flight.value
+                val start=if(tail>0.dp)(height+8.dp).toPx()+sourceY-pitch.toPx()/2 else height.toPx()-pitch.toPx()
+                val y=inset.toPx()+position.value*pitch.toPx()-scroll.value
+                val end=y.coerceIn(inset.toPx(),(height-inset-pitch).toPx().coerceAtLeast(inset.toPx()))
+                val lift=maxOf(4*p*(1f-p),kotlin.math.abs(position.value-gap).coerceAtMost(1f))
+                translationY=lerp(start,end,p)
+                translationX=9.dp.toPx()*lift
+                scaleX=.96f+.04f*p-.035f*lift
+                scaleY=.80f+.20f*p
+                alpha=(p*3f).coerceIn(0f,1f)
+            }.padding(vertical=3.dp).graphicsLayer {
+                val p=flight.value
+                val moving=kotlin.math.abs(position.value-gap).coerceAtMost(1f)
+                shape=RoundedCornerShape(21.dp)
+                shadowElevation=9.dp.toPx()*maxOf(4*p*(1f-p),moving)
+            }.drawWithContent {
+                drawContent()
+                val amount=cursor.value
+                val x=7.dp.toPx()
+                val length=10.dp.toPx()*amount
+                drawLine(accent,Offset(x,center.y-length),Offset(x,center.y+length),
+                    strokeWidth=2.5.dp.toPx(),cap=StrokeCap.Round,alpha=amount)
+            },flying=true)
+        }
+    }
+}
+
+@Composable private fun RequestBubble(item:PendingPrompt,modifier:Modifier,flying:Boolean=false,
+    controls:@Composable RowScope.()->Unit={}){
+    val line=if(flying)modifier.height(pitch-6.dp) else modifier.height(pitch).padding(vertical=3.dp)
+    Row(line.fillMaxWidth()
+        .background(MaterialTheme.colorScheme.surface,RoundedCornerShape(21.dp))
+        .padding(start=16.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(remember(item){item.label.replace('\n',' ')},Modifier.weight(1f).padding(end=8.dp),
+            style=chatBody(),maxLines=1,overflow=TextOverflow.Ellipsis)
+        controls()
+    }
+}

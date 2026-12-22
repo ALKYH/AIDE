@@ -47,6 +47,7 @@ val studioSkills=listOf(
         }
     }
     val asking=c?.question!=null && c.openQuestion!=null
+    var folded by remember(LocalTimeline.current?.data?.thread,asking,transcript.isBlank()){mutableStateOf(false)}
     val signal=when{
         c!=null && c.signal!=ChatSignal.Idle->c.signal
         busy || building -> ChatSignal.Running
@@ -79,50 +80,51 @@ val studioSkills=listOf(
                 }
             }
             Spacer(Modifier.height(WorkbenchGap))
-        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset,scene=scene)
+        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset,scene=scene,onFold={folded=it})
     }) {layer,origin->
         if(c?.question!=null && c.openQuestion!=null){
             key(c.question){QuestionDock(c.question,c.openQuestion,stop)}
         }else{
             if(installer!=null)WorkbenchButton(installer){Glyph("release",16);Text("  再次安装")}
-            ComposerSurface(signal,layer,origin){
-                Column(Modifier.fillMaxWidth().padding(horizontal=11.dp,vertical=8.dp)){
+            PromptDock { ComposerSurface(signal,layer,origin){
+                val draft=rememberSpeechDraft(input,{folded=false;edit(it)})
+                FoldingComposer(folded,input,{folded=false},extras={
                     if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)
                     if(c!=null)ChatAttachments(c)
                     if(!busy && c!=null)ChatActionSuggestions(c,input,edit,168.dp)
                     if(skill!=null)ChatChip(skill.icon,skill.name,"移除"+skill.name){edit("")}
                     if(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review")
                         Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    val draft=rememberSpeechDraft(input,edit)
+                },field={modifier->
                     ChatDraftField(draft,"消息",if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",
-                        5,Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=10.dp))
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                            if(c!=null)ActionIcon("plus","添加上下文与操作",!busy){actionsOpen=true}
-                            Box{
-                                var modelMenu by remember {mutableStateOf(false)}
-                                ActionIcon("model","模型，当前"+model,!busy){modelMenu=true}
-                                WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
-                                    WorkbenchChoice(name,selected=name==model){chooseModel(name)}
-                                }+ WorkbenchChoice("管理模型"){sheetOpen=true})
-                            }
-                            if(c!=null)EffortPicker(c,!busy,compact=true)
-                            Box{
-                                var modeMenu by remember {mutableStateOf(false)}
-                                val icon=when(mode){AgentMode.EXECUTE->"play";AgentMode.PLAN->"book";AgentMode.GOAL->"skill"}
-                                ActionIcon(icon,"对话模式，当前"+mode.title,!busy){modeMenu=true}
-                                WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
-                                    WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
-                                })
-                            }
+                        5,modifier,folded)
+                },tools={
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                        if(c!=null)ActionIcon("plus","添加上下文与操作",!busy){actionsOpen=true}
+                        Box{
+                            var modelMenu by remember {mutableStateOf(false)}
+                            ActionIcon("model","模型，当前"+model,!busy){modelMenu=true}
+                            WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
+                                WorkbenchChoice(name,selected=name==model){chooseModel(name)}
+                            }+ WorkbenchChoice("管理模型"){sheetOpen=true})
                         }
-                        SpeechButton(draft,LocalTimeline.current?.data?.thread)
-                        Spacer(Modifier.width(5.dp))
-                        ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
+                        if(c!=null)EffortPicker(c,!busy,compact=true)
+                        Box{
+                            var modeMenu by remember {mutableStateOf(false)}
+                            val icon=when(mode){AgentMode.EXECUTE->"play";AgentMode.PLAN->"book";AgentMode.GOAL->"skill"}
+                            ActionIcon(icon,"对话模式，当前"+mode.title,!busy){modeMenu=true}
+                            WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
+                                WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
+                            })
+                        }
                     }
-                }
-            }
+                    SpeechButton(draft,LocalTimeline.current?.data?.thread)
+                    Spacer(Modifier.width(5.dp))
+                },submit={
+                    ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
+                })
+            }}
         }
     }
     if(c!=null)ChatActionSheet(actionsOpen,c,input,edit){actionsOpen=false}

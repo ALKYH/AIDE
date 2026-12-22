@@ -160,7 +160,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     if(context!=null)ChatAttachments(context)
                     if(context!=null && busy) ChatProgress(context)
                     if(context!=null && open && !busy)ChatActionSuggestions(context,input,edit,minOf(128.dp,height*.32f))
-                    ComposerSurface(context?.signal ?: if(busy)ChatSignal.Running else ChatSignal.Idle,
+                    PromptDock { ComposerSurface(context?.signal ?: if(busy)ChatSignal.Running else ChatSignal.Idle,
                         null,{androidx.compose.ui.geometry.Offset.Zero},Modifier.padding(horizontal=10.dp,vertical=4.dp)){
                         Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
                             horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
@@ -171,7 +171,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                             if(open)SpeechButton(draft,project to LocalTimeline.current?.data?.thread)
                             ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息"){finishInput();send()}
                         }
-                    }
+                    }}
                 }
             }
         }

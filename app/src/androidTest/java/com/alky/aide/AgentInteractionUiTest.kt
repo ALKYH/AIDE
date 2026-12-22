@@ -159,7 +159,7 @@ class AgentInteractionUiTest {
         show {
             Box(Modifier.safeDrawingPadding()){
                 LazyColumn(Modifier.width(180.dp).height(height).testTag("edges").background(Color.White)
-                    .conversationEdges(list,null,0.dp,false),state=list){
+                    .conversationEdges(list,false),state=list){
                     items(24){Spacer(Modifier.fillMaxWidth().height(60.dp).background(Color.Black))}
                 }
             }
@@ -308,6 +308,98 @@ class AgentInteractionUiTest {
                     }
                 }
             }finally {ui.mainClock.autoAdvance=true}
+        }
+    }
+
+    @Test fun scrollingFoldsAndRestoresComposerWithoutChangingTheDraft(){
+        val transcript=(1..48).joinToString("\n\n"){"工具 · 构建项目 $it · 完成"}
+        show {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
+                ChatPage(transcript,"保留我的草稿",{},{},false,false,"Codex",listOf("Codex"),{},{},true,null,
+                    mode=AgentMode.EXECUTE,chooseMode={},goal="",continueGoal={},finishGoal={},stop=null)
+            }
+        }.use {
+            val menu=ui.onNodeWithContentDescription("模型，当前Codex")
+            val draft=ui.onNodeWithContentDescription("消息")
+            val send=ui.onNodeWithContentDescription("发送")
+            val history=ui.onNode(hasScrollToIndexAction())
+            val expanded=draft.fetchSemanticsNode().boundsInWindow.center.y
+            menu.assertIsDisplayed()
+            history.performTouchInput {swipeDown(durationMillis=620)}
+            ui.waitForIdle()
+            ui.onNodeWithContentDescription("回到底部").assertIsDisplayed()
+            // The last part of the list is behind the floating editor.
+            history.performTouchInput {swipeUp(startY=height*.62f,endY=height*.16f,durationMillis=680)}
+            ui.waitForIdle()
+            menu.assertIsNotDisplayed()
+            send.assertIsDisplayed()
+            assertTrue(draft.fetchSemanticsNode().boundsInWindow.center.y>expanded)
+            draft.assertTextContains("保留我的草稿")
+            history.performTouchInput {swipeDown(durationMillis=680)}
+            ui.waitForIdle()
+            menu.assertIsDisplayed()
+            draft.assertTextContains("保留我的草稿")
+        }
+    }
+
+    @Test fun longPressRequiresAnExplicitQueuePosition(){
+        val queue=PromptQueue()
+        val target=PromptTarget("","local",ModelEngine.Native,AgentMode.EXECUTE)
+        val draft=PendingPrompt("构建",target)
+        queue.insert(0,PendingPrompt("检查",target))
+        queue.insert(1,PendingPrompt("安装",target))
+        var taps=0
+        var running by mutableStateOf(false)
+        val actions=PromptActions(queue,draft,{index,item->queue.insert(index,item)},{})
+        show {
+            CompositionLocalProvider(LocalPromptActions provides actions){
+                Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),contentAlignment=androidx.compose.ui.Alignment.BottomCenter){
+                    PromptDock {
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                            ChatSubmitActions(draft.text,running,null,if(running)({})else null,"发送"){taps++}
+                        }
+                    }
+                }
+            }
+        }.use {
+            val send=ui.onNodeWithContentDescription("发送")
+            send.performTouchInput {click()}
+            ui.runOnIdle {assertEquals(1,taps)}
+            send.performTouchInput {down(center)}
+            ui.mainClock.advanceTimeBy(1050)
+            ui.onNodeWithText("构建").assertIsDisplayed()
+            ui.onNodeWithText("插入此处").assertDoesNotExist()
+            val over=ui.onNodeWithTag("queue-slot-1").assertIsDisplayed().fetchSemanticsNode().layoutInfo.coordinates
+            val origin=send.fetchSemanticsNode().layoutInfo.coordinates
+            val hover=ui.runOnUiThread {
+                over.localToScreen(androidx.compose.ui.geometry.Offset(over.size.width/2f,over.size.height/2f))-
+                    origin.localToScreen(androidx.compose.ui.geometry.Offset.Zero)
+            }
+            send.performTouchInput {moveTo(hover)}
+            ui.mainClock.advanceTimeBy(400)
+            send.performTouchInput {moveTo(center);up()}
+            ui.runOnIdle {
+                assertEquals(1,taps)
+                assertEquals(2,queue.waiting.size)
+                assertFalse(queue.choosing)
+                running=true
+            }
+            val later=ui.onNodeWithContentDescription("排队发送")
+            later.performTouchInput {down(center)}
+            ui.mainClock.advanceTimeBy(1050)
+            ui.runOnIdle {running=false}
+            val button=later.fetchSemanticsNode().layoutInfo.coordinates
+            val window=ui.onNodeWithTag("queue-slot-1").fetchSemanticsNode().layoutInfo.coordinates
+            val targetPoint=ui.runOnUiThread {
+                window.localToScreen(androidx.compose.ui.geometry.Offset(window.size.width/2f,window.size.height/2f))-
+                    button.localToScreen(androidx.compose.ui.geometry.Offset.Zero)
+            }
+            later.performTouchInput {moveTo(targetPoint);up()}
+            ui.runOnIdle {
+                assertEquals(listOf("检查","构建","安装"),queue.waiting.map {it.text})
+                assertEquals(1,taps)
+                assertFalse(queue.choosing)
+            }
         }
     }
 

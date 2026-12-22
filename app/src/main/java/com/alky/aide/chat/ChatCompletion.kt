@@ -5,6 +5,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -102,7 +104,8 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     }
 }
 
-@Composable internal fun ChatDraftField(draft:SpeechDraft,label:String,hint:String,maxLines:Int,modifier:Modifier=Modifier){
+@Composable internal fun ChatDraftField(draft:SpeechDraft,label:String,hint:String,maxLines:Int,modifier:Modifier=Modifier,
+    folded:Boolean=false){
     val session=LocalCompletions.current
     var focused by remember {mutableStateOf(false)}
     val value=draft.field
@@ -141,12 +144,17 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
                 }
             }
         }
-    BasicTextField(value,draft.change,modifier.onFocusChanged {focused=it.isFocused}
-        .semantics {contentDescription=label}.then(interaction),
-        maxLines=maxLines,textStyle=chatBody().copy(color=colors.onSurface),cursorBrush=SolidColor(colors.primary),
-        visualTransformation=transformation,onTextLayout={layout=it},
-        decorationBox={inner->Box{
-            if(value.text.isEmpty() && suffix.isEmpty())Text(hint,style=chatBody(),color=colors.onSurfaceVariant,maxLines=1)
-            inner()
-        }})
+    // Selection handles live in a separate popup, outside the field's alpha layer.
+    val selection=if(folded || movingQueueDraft())TextSelectionColors(Color.Transparent,Color.Transparent)
+        else LocalTextSelectionColors.current
+    CompositionLocalProvider(LocalTextSelectionColors provides selection){
+        BasicTextField(value,draft.change,modifier.queueDraftMotion().onFocusChanged {focused=it.isFocused}
+            .semantics {contentDescription=label}.then(interaction),
+            maxLines=maxLines,textStyle=chatBody().copy(color=colors.onSurface),cursorBrush=SolidColor(colors.primary),
+            visualTransformation=transformation,onTextLayout={layout=it},
+            decorationBox={inner->Box{
+                if(value.text.isEmpty() && suffix.isEmpty())Text(hint,style=chatBody(),color=colors.onSurfaceVariant,maxLines=1)
+                inner()
+            }})
+    }
 }

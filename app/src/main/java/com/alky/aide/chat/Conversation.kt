@@ -47,7 +47,7 @@ internal class ConversationRows {
 }
 
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
-    bottomInset:Dp=0.dp,scene:GraphicsLayer?=null) {
+    bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,onFold:((Boolean)->Unit)?=null) {
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
     val cache=actions?.data?.rows ?: remember {ConversationRows()}
@@ -233,7 +233,7 @@ internal class ConversationRows {
             }
         }
         LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}
-            .conversationEdges(list,scene,(bottomInset-ComposerGap).coerceAtLeast(0.dp),recent),
+            .observeComposerScroll(list,onFold).chatBackdrop(scene).conversationEdges(list,recent),
             state=list,contentPadding=PaddingValues(bottom=bottomInset)) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
                 message(visibleRows[i])

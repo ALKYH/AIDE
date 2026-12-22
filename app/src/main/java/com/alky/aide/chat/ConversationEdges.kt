@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -19,14 +20,21 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-// Record the unfiltered list once. The glass composer samples this same scene,
-// while only the narrow strips crossing the reading area get a render effect.
-@Composable internal fun Modifier.conversationEdges(list:LazyListState,scene:GraphicsLayer?,covered:Dp,compact:Boolean):Modifier {
+// Capture after edge filtering so the glass sees exactly what is behind it.
+// The inset reserves space for the final message, never for the gradient.
+internal fun Modifier.chatBackdrop(scene:GraphicsLayer?):Modifier {
+    if(scene==null)return this
+    return drawWithContent {
+        scene.record {this@drawWithContent.drawContent()}
+        drawLayer(scene)
+    }
+}
+
+@Composable internal fun Modifier.conversationEdges(list:LazyListState,compact:Boolean):Modifier {
     val accelerated=Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     val density=LocalDensity.current
     val band=with(density){(if(compact)42.dp else 72.dp).roundToPx().coerceAtLeast(1)}
@@ -36,7 +44,7 @@ import kotlin.math.roundToInt
     }
     val surface=MaterialTheme.colorScheme.surface
     return drawWithCache {
-        val bottom=(size.height-covered.roundToPx()).coerceAtLeast(0f)
+        val bottom=size.height
         val limit=minOf(band,(bottom*.19f).roundToInt())
         // Compress the complete ramp when the keyboard reduces the viewport.
         // Cropping it would leave a faint hard line against the header.
@@ -46,7 +54,7 @@ import kotlin.math.roundToInt
             val t=(distance.toFloat()/travel).coerceIn(0f,1f)
             return (limit*t*t*(3f-2f*t)).roundToInt()
         }
-        val source=scene ?: if(filters!=null)obtainGraphicsLayer() else null
+        val source=if(filters!=null)obtainGraphicsLayer() else null
         val crop=IntSize(size.width.roundToInt(),band)
         fun strip(effect:RenderEffect?)=if(effect==null)null else obtainGraphicsLayer().apply {
             clip=true
@@ -84,7 +92,7 @@ import kotlin.math.roundToInt
                 }
                 return@onDrawWithContent
             }
-            if(scene==null && top==0 && lower==0){drawContent();return@onDrawWithContent}
+            if(top==0 && lower==0){drawContent();return@onDrawWithContent}
             source.record {this@onDrawWithContent.drawContent()}
             clipRect(top=top.toFloat(),bottom=bottom-lower){drawLayer(source)}
             fun drawStrip(layer:GraphicsLayer?,y:Float){

@@ -35,7 +35,7 @@ internal enum class ChatSignal(val description:String,val tint:Color){
     Done("已完成",Color(0xff75a6ec))
 }
 
-internal val ComposerGap=10.dp
+private val ComposerGap=10.dp
 
 // Sample only the sibling list, never the dock's layer which also contains this input.
 @Composable internal fun ColumnScope.ChatStack(
@@ -145,7 +145,7 @@ internal val ComposerGap=10.dp
     })
 }
 
-@Composable internal fun ContextRing(usage:ContextUsage?,content:@Composable ()->Unit){
+@Composable internal fun ContextRing(usage:ContextUsage?,hint:Boolean=true,content:@Composable ()->Unit){
     val fraction=usage?.fraction
     val amount=animateFloatAsState(fraction ?: 0f,tween(440),label="上下文用量")
     val colors=MaterialTheme.colorScheme
@@ -170,6 +170,6 @@ internal val ComposerGap=10.dp
         if(amount.value>0f)drawArc(ink,-90f,360f*amount.value,false,
             topLeft=Offset(stroke/2,stroke/2),size=Size(2*r,2*r),style=Stroke(stroke,cap=StrokeCap.Round))
     },contentAlignment=Alignment.Center){
-        IconHint(info,usage!=null,content)
+        IconHint(info,hint && usage!=null,content)
     }
 }
