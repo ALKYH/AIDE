@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
@@ -47,7 +48,8 @@ val studioSkills=listOf(
         }
     }
     val asking=c?.question!=null && c.openQuestion!=null
-    var folded by remember(LocalTimeline.current?.data?.thread,asking,transcript.isBlank()){mutableStateOf(false)}
+    val inputEvents=rememberChatInputEvents()
+    var folded by rememberSaveable(LocalTimeline.current?.data?.thread,asking,transcript.isBlank()){mutableStateOf(false)}
     val signal=when{
         c!=null && c.signal!=ChatSignal.Idle->c.signal
         busy || building -> ChatSignal.Running
@@ -80,14 +82,14 @@ val studioSkills=listOf(
                 }
             }
             Spacer(Modifier.height(WorkbenchGap))
-        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset,scene=scene,onFold={folded=it})
+        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset,scene=scene,inputEvents=inputEvents,onFold={folded=it})
     }) {layer,origin->
         if(c?.question!=null && c.openQuestion!=null){
             key(c.question){QuestionDock(c.question,c.openQuestion,stop)}
         }else{
             if(installer!=null)WorkbenchButton(installer){Glyph("release",16);Text("  再次安装")}
             PromptDock { ComposerSurface(signal,layer,origin,folded=folded){
-                val draft=rememberSpeechDraft(input,{folded=false;edit(it)})
+                val draft=rememberSpeechDraft(input,{folded=false;if(it!=input)inputEvents.tryEmit(Unit);edit(it)})
                 FoldingComposer(folded,input,{folded=false},extras={
                     if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)
                     if(c!=null)ChatAttachments(c)
@@ -97,7 +99,7 @@ val studioSkills=listOf(
                         Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 },field={modifier->
                     ChatDraftField(draft,"消息",if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",
-                        5,modifier,folded)
+                        5,modifier.onFocusChanged {if(it.isFocused)inputEvents.tryEmit(Unit)},folded)
                 },tools={
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){

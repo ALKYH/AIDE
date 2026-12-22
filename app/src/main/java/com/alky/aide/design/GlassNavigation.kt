@@ -63,7 +63,7 @@ private val destinations = listOf(Destination(1,"工作区","code"), Destination
     if(LocalDisplay.current.style==VisualStyle.GLASS) height+dockGap*2 else height
 
 @Composable
-internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: Modifier = Modifier,showOutput:Boolean=true,contentUnderDock:Boolean,hideDock:Boolean=false,
+internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: Modifier = Modifier,showOutput:Boolean=true,hideDock:Boolean=false,
                                   page: @Composable () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -87,13 +87,9 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
         else if(reveal.value<1f)reveal.animateTo(1f,tween(280,easing=LinearOutSlowInEasing))
     }
     val shared=LocalGlassScene.current
-    // During the page entrance the tint and icon lens keep moving. Start live background
-    // sampling once the destination has settled, instead of blurring each entrance frame.
-    var settledTab by remember {mutableIntStateOf(tab)}
-    LaunchedEffect(tab){
-        if(settledTab!=tab){kotlinx.coroutines.delay(200);settledTab=tab}
-    }
-    val liveDock=contentUnderDock && !hideDock && !keyboard && settledTab==tab
+    // Keep the same scene, blur and lens attached throughout a tab switch.
+    // A fixed footer simply samples the page surface underneath it.
+    val liveDock=!hideDock && !keyboard
     val accelerated=glass && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     // The workspace can open either panel. Keep its display list attached so a
     // sheet settling or dismissing doesn't replace the editor's draw modifier.
@@ -156,7 +152,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                 val backdrop=if(accelerated)rememberGraphicsLayer() else null
                 var dockOrigin by remember {mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)}
                 if(liveDock && scene!=null && backdrop!=null){
-                    Box(Modifier.matchParentSize().onGloballyPositioned {dockOrigin=it.positionOnScreen()}.drawWithContent {
+                    Box(Modifier.matchParentSize().background(scheme.surface).onGloballyPositioned {dockOrigin=it.positionOnScreen()}.drawWithContent {
                         backdrop.record {this@drawWithContent.drawContent()}
                         drawLayer(backdrop)
                     }){

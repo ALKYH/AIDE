@@ -433,6 +433,72 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun typingResumesFollowingAfterReadingOlderMessages(){
+        val transcript=(1..65).joinToString("\n\n"){"工具 · 构建项目 $it · 完成"}
+        var draft by mutableStateOf("")
+        show {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
+                ChatPage(transcript,draft,{draft=it},{},false,false,"Codex",listOf("Codex"),{},{},true,null,
+                    mode=AgentMode.EXECUTE,chooseMode={},goal="",continueGoal={},finishGoal={},stop=null)
+            }
+        }.use {
+            val history=ui.onNode(hasScrollToIndexAction())
+            val input=ui.onNodeWithContentDescription("消息")
+            val back=ui.onNodeWithContentDescription("回到底部")
+            history.performTouchInput {swipeDown(durationMillis=620)}
+            ui.waitForIdle()
+            back.assertIsDisplayed()
+            input.performClick()
+            ui.waitForIdle()
+            back.assertDoesNotExist()
+            history.performTouchInput {swipeDown(durationMillis=620)}
+            ui.waitForIdle()
+            back.assertIsDisplayed()
+            input.performTextInput("继续")
+            ui.waitForIdle()
+            back.assertDoesNotExist()
+            input.assertTextContains("继续")
+        }
+    }
+
+    @Test fun firstChatFrameUsesTheMeasuredComposerAfterTabReturn(){
+        val heights=mutableListOf<Float>()
+        var tab by mutableIntStateOf(0)
+        val layers=mutableListOf<Any?>()
+        show {
+            val glass=remember {GlassScene()}
+            CompositionLocalProvider(LocalGlassScene provides glass){
+                GlassNavigationLayout(tab,{tab=it}){
+                    val current=tab
+                    LaunchedEffect(current){
+                        withFrameNanos { }
+                        layers.add(glass.layer)
+                    }
+                    MainPage(tab,3,true){page->
+                        if(page==0)Column(Modifier.fillMaxSize()){
+                            ChatStack(true,history={modifier,inset,_->
+                                SideEffect {heights.add(inset.value)}
+                                Box(modifier)
+                            }){_,_->Spacer(Modifier.height(104.dp))}
+                        }
+                    }
+                }
+            }
+        }.use {
+            ui.waitForIdle()
+            ui.runOnIdle {tab=2}
+            ui.waitForIdle()
+            ui.runOnIdle {tab=0}
+            ui.waitForIdle()
+            ui.runOnIdle {
+                assertTrue(heights.toString(),heights.size>=2 && heights.all {kotlin.math.abs(it-114f)<1f})
+                assertEquals(3,layers.size)
+                if(android.os.Build.VERSION.SDK_INT>=31)assertNotNull(layers.first())
+                assertTrue(layers.all {it===layers.first()})
+            }
+        }
+    }
+
     @Test fun scrollingFoldsAndRestoresComposerWithoutChangingTheDraft(){
         val transcript=(1..48).joinToString("\n\n"){"工具 · 构建项目 $it · 完成"}
         show {
@@ -646,7 +712,7 @@ class AgentInteractionUiTest {
         val heights=mutableListOf<Float>()
         var ime by mutableStateOf(false)
         show {
-            GlassNavigationLayout(0,{},contentUnderDock=false){
+            GlassNavigationLayout(0,{}){
                 val density=androidx.compose.ui.platform.LocalDensity.current
                 val visible=WindowInsets.ime.getBottom(density)>WindowInsets.navigationBars.getBottom(density)
                 val bottom=LocalDockInset.current

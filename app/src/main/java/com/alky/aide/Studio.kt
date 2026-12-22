@@ -1584,14 +1584,13 @@ class Studio:ComponentActivity(){
                     }
                 })){
         Box(Modifier.fillMaxSize()){
-        val fixedFooter=previewActive || tab==0 || (tab==1 && (apkProject || ((editorTab=="编辑器" || (editorTab=="差异" && editingDiff)) && !listMotion.active)))
         val pageInput=Modifier.pointerInput(assistantState){
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
                 if(assistantState.value)assistantState.value=false
             }
         }
-        GlassNavigationLayout(tab,::navigate,modifier=pageInput,showOutput=!apkProject,contentUnderDock=!fixedFooter,
+        GlassNavigationLayout(tab,::navigate,modifier=pageInput,showOutput=!apkProject,
             hideDock=previewActive && (output.folded || output.full)){
             Column(Modifier.fillMaxSize().drawWithCache {
                 val wash=Brush.verticalGradient(listOf(toolbarTint,paper),endY=210.dp.toPx())

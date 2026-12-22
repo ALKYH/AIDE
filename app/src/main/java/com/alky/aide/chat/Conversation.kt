@@ -25,6 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
 
 internal data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
 
@@ -62,6 +66,10 @@ internal class ConversationRows {
     }
 }
 
+@Composable internal fun rememberChatInputEvents()=remember {
+    MutableSharedFlow<Unit>(extraBufferCapacity=1,onBufferOverflow=BufferOverflow.DROP_OLDEST)
+}
+
 private val phoneGuide=Regex("点击|点按|轻触|打开应用|滑动|长按|手机上|操作步骤|tap |swipe ",RegexOption.IGNORE_CASE)
 internal fun skyGuidedTask(goal:String,guide:String):String {
     val request="请在手机上直接执行并核验此目标："+goal.take(800)
@@ -69,7 +77,7 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
 }
 
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
-    bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,onFold:((Boolean)->Unit)?=null) {
+    bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,inputEvents:Flow<Unit>?=null,onFold:((Boolean)->Unit)?=null) {
     val phone=LocalChatControls.current
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
@@ -117,6 +125,25 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
             // Moving the list to expose details isn't a request to stop following.
             if(!canAdvance || (toolDetails==null && (moving || wasMoving)))follow=!canAdvance
             wasMoving=moving
+        }
+    }
+    val tailIndex by rememberUpdatedState(lastItem)
+    LaunchedEffect(list,thread,inputEvents){
+        inputEvents?.collect {
+            val target=tailIndex
+            if(target<0)return@collect
+            val detached=!follow || toolDetails!=null || list.isScrollInProgress
+            toolDetails=null
+            if(detached){
+                // A child scroll may be cancelled by a new finger drag. Keep
+                // listening for the next edit without restarting on each key.
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        list.animateScrollToItem(target)
+                        follow=true
+                    }
+                }
+            }else follow=true
         }
     }
     // Track the moving text edge, not the changing height of the Markdown

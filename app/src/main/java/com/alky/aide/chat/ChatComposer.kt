@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -44,15 +44,22 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
 @Composable internal fun ColumnScope.ChatStack(
     capture:Boolean,history:@Composable (Modifier,Dp,GraphicsLayer?)->Unit,composer:@Composable (GraphicsLayer?,()->Offset)->Unit
 ){
-    val density=LocalDensity.current
     val layer=if(capture && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated)rememberGraphicsLayer() else null
     var origin by remember {mutableStateOf(Offset.Zero)}
-    var pixels by remember {mutableIntStateOf(0)}
-    Box(Modifier.fillMaxWidth().weight(1f)){
-        val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}
-        history(Modifier.fillMaxSize().then(sample),with(density){pixels.toDp()}+ComposerGap,layer)
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged {pixels=it.height}){
-            composer(layer){origin}
+    // Measure the composer before composing the list, but paint it last so
+    // its backdrop samples the current frame. No provisional zero-height inset.
+    SubcomposeLayout(Modifier.fillMaxWidth().weight(1f)){bounds->
+        val field=subcompose("composer"){
+            Column(Modifier.fillMaxWidth()){composer(layer){origin}}
+        }.single().measure(bounds.copy(minHeight=0))
+        val inset=field.height.toDp()+ComposerGap
+        val timeline=subcompose("history"){
+            val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}
+            Box(Modifier.fillMaxSize().then(sample)){history(Modifier.fillMaxSize(),inset,layer)}
+        }.single().measure(bounds)
+        layout(timeline.width,timeline.height){
+            timeline.placeRelative(0,0)
+            field.placeRelative(0,timeline.height-field.height)
         }
     }
 }
