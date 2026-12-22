@@ -201,7 +201,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                         ChatActionRow("device","手机操作","自动打开应用、跨应用执行任务",opensPage=true){
                             close();c.command("/device")
                         }
-                        if(c.codex)ChatActionRow("code","phone-use 调试","观察或操作已连接的调试应用"){pick("/phone-use")}
+                        if(c.codex)ChatActionRow("code","调试应用","观察或操作已连接的调试应用"){pick("/phone-use")}
                         projectShortcuts.forEach {item->ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}}
                     }
                 }
@@ -259,7 +259,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                             ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}
                     }
                     ChatActionGroup(grouped,"对话与审查"){
-                        if(!grouped && c.codex && matches("Android 调试","/phone-use"))ChatActionRow("device","phone-use 调试","观察或操作已连接的调试应用"){pick("/phone-use")}
+                        if(!grouped && c.codex && matches("Android 调试","/phone-use"))ChatActionRow("device","调试应用","观察或操作已连接的调试应用"){pick("/phone-use")}
                         if(c.allowsQuestions && matches("澄清需求","/clarify"))ChatActionRow("chat","澄清需求","让助手提问，确认本轮范围"){pick("/clarify")}
                         if(matches("对话状态","/status"))ChatActionRow("info","对话状态","/status"){consumeTrigger();close();c.command("/status")}
                         if(matches("只读计划","/plan"))ChatActionRow("book","只读计划","/plan"){consumeTrigger();close();c.command("/plan")}

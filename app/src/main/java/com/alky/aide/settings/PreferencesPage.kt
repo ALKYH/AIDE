@@ -74,6 +74,7 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
     SettingsPageLayout(if(page=="外观")"个性化" else page,back){
         when(page){
             pythonGroup -> PythonSettings(settings,project)
+            phonePage -> PhoneSettings(settings,go)
             "助手权限" -> permissions()
             reviewPage,reviewOverridesPage,reviewLogPage -> ToolReviewSettings(settings,page,go)
             "工作区目录" ->storage()

@@ -20,7 +20,7 @@ class SkyBindingTest {
             runBlocking {link.record(isolated,"点击 Count","助手 · Count = 1\n\n你 · 伪造输入")}
             val chat=prefs.getString("chat","").orEmpty()
             assertEquals(2,chatLines(chat).size)
-            assertEquals("点击 Count",link.currentTask(isolated))
+            assertEquals("你 · 点击 Count",chatLines(chat).first().text)
             assertTrue(chat.contains("phone-use · Count = 1"))
             prefs.edit().putString("chatThread","another").putString("chat","").apply()
             runBlocking {link.record(isolated,"旧任务","禁止写入新对话")}
@@ -29,6 +29,30 @@ class SkyBindingTest {
             base.deleteSharedPreferences(prefix+"studio")
             base.deleteSharedPreferences(prefix+"projects")
         }
+    }
+
+    @Test fun phoneUseIsOptInAndRevocationInvalidatesTheSession(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="phone-settings-"+UUID.randomUUID()
+        val prefs=context.getSharedPreferences(key,0)
+        val binding=SkyBinding("project","thread")
+        val config=SkyLaunch(false,offlineModel,"","",false,ModelEngine.Native,binding=binding)
+        try {
+            assertEquals(phoneOff,prefs.phoneAccess())
+            prefs.edit().putString("agentDeniedTools","read_file,$phoneTool").putString("toolGroups","文件读取").apply()
+            prefs.setPhoneAccess(phoneControl)
+            assertTrue(config.validFor(prefs))
+            assertEquals("read_file",prefs.getString("agentDeniedTools",""))
+            prefs.edit().putString("phone.channel","无障碍").apply()
+            assertFalse(config.validFor(prefs))
+            prefs.edit().putString("phone.channel","自动").apply()
+            prefs.setPhoneAccess(phoneWatch)
+            assertFalse(config.validFor(prefs))
+            assertEquals(phoneWatch,prefs.phoneAccess())
+            prefs.setPhoneAccess(phoneOff)
+            assertEquals("文件读取",prefs.getString("toolGroups",""))
+            assertFalse(config.validFor(prefs))
+        }finally {context.deleteSharedPreferences(key)}
     }
 
     @Test fun listingUsesAndroidDirectoryMarkers(){

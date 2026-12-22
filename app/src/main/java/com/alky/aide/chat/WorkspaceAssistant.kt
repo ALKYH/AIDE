@@ -50,6 +50,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     SkydiveSettings(sandbox,groups.flatMap {toolGroups[it].orEmpty()}.toSet()-denied)
     SettingsSection("工具权限"){
         toolGroups.forEach { (group,tools)->
+            if(phoneTool in tools)return@forEach
             top.yukonga.miuix.kmp.basic.BasicComponent(title=group,
                 summary=tools.count {it !in denied && group in groups}.toString()+" / "+tools.size,
                 onClick={expanded=if(expanded==group)"" else group},

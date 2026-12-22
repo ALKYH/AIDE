@@ -648,19 +648,22 @@ class Studio:ComponentActivity(){
             prefs.registerOnSharedPreferenceChangeListener(listener)
             onDispose {prefs.unregisterOnSharedPreferenceChangeListener(listener)}
         }
-        DeviceSkyLauncher(deviceTask,phoneHandoff,settings,deviceMode,engine,chosenModel,endpoint,effortLevels,
+        var phoneSetup by rememberSaveable {mutableStateOf(false)}
+        var phoneSubpage by rememberSaveable {mutableStateOf(false)}
+        DeviceSkyLauncher(deviceTask,phoneHandoff,settings,engine,chosenModel,endpoint,effortLevels,
             {modelSession.key(this@Studio,endpoint)}, {
                 deviceTask=null
                 phoneHandoff?.takeUnless {it.started}?.result?.complete("用户已拒绝")
             },
             {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status="手机操作已启动，可在悬浮窗中停止"},
-            {draft,page->
-                phoneHandoff?.result?.complete("已转到设置，尚未执行")
-                input=("/device "+draft).trimEnd()
+            {page->
+                phoneHandoff?.result?.complete("请在设置中完成手机操作授权，再发送任务")
                 deviceTask=null
+                phoneSetup=true
+                phoneSubpage=page!=phonePage
                 settingsPage=page
                 tab=3
-                status="配置完成后回到对话，发送已保留的任务"
+                status="完成设置后返回对话即可继续"
             })
         val launcherApps by produceState<List<SkyTarget>>(emptyList(),phoneTool in allowed){
             if(phoneTool in allowed)value=withContext(Dispatchers.IO){runCatching {skyTargets()}.getOrDefault(emptyList())}
@@ -675,19 +678,14 @@ class Studio:ComponentActivity(){
             if(!toolReview.permitted(phoneTool,JSONObject().put("task",draft))){
                 status="工具安全规则已禁止手机操作";return
             }
-            if(!keepDraft && SkyDeviceService.inConversation(this) &&
-                SkyDeviceService.outsideScope(this,launcherApps.requestedApps(draft))){
-                status="任务包含未授权的应用，请先停止当前共享再发送。草稿已保留"
-                return
-            }
-            if(!keepDraft && phoneTool in currentGrants() &&
-                SkyDeviceService.submitChat(this,draft.trim(),endpoint,chosenModel,engine)){
-                input=""
+            if(phoneTool in currentGrants() &&
+                SkyDeviceService.submitChat(this,SkyRequest(draft.trim()),endpoint,chosenModel,engine)){
+                if(!keepDraft)input=""
                 status="已交给当前 phone-use 会话"
                 return
             }
             if(SkyDeviceService.reveal(this)){
-                status="当前会话忙碌或未开启连续对话，草稿已保留"
+                status="手机操作正在进行，草稿已保留"
                 return
             }
             preservePhoneDraft=keepDraft
@@ -1053,8 +1051,15 @@ class Studio:ComponentActivity(){
                                 activeCodex=null
                                 val transfer=PhoneHandoff(app)
                                 phoneHandoff=transfer
-                                deviceTask=task
-                                phase="等待手机操作授权"
+                                if(SkyDeviceService.submitChat(this@Studio,SkyRequest(task,transfer),endpoint,chosenModel,engine)){
+                                    transfer.started=true
+                                    phase="手机操作中"
+                                }else if(SkyDeviceService.inConversation(this@Studio)){
+                                    transfer.result.complete("当前手机操作尚未结束")
+                                }else {
+                                    deviceTask=task
+                                    phase="等待系统共享授权"
+                                }
                                 val progressJob=launch {
                                     transfer.progress.collect {if(it.isNotBlank())timeline.phoneProgress(card,it)}
                                 }
@@ -1355,6 +1360,11 @@ class Studio:ComponentActivity(){
             if(tab==1 && !saveForNavigation())return
             if(index!=1){assistantOpen=false;directoryState.value=false}
             if(index!=2)output.full=false
+            if(tab==3 && index!=3 && phoneSetup){
+                phoneSetup=false
+                phoneSubpage=false
+                settingsPage=""
+            }
             tab=index;status=""
         }
         fun openBuild(){
@@ -1874,7 +1884,16 @@ class Studio:ComponentActivity(){
                                 }
                             })
                     }}
-                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,{settingsPage=it},modelContent=modelForm,storage={StorageSettings(ws,!busy && schemeJob.isEmpty() && repoState!="running" && chatBuildState!="building" && prefs.all.filterKeys {it.endsWith("State")}.values.none {it in listOf("running","decoding","building")})},gitHub={GitHubPanel(ws,sharedRepo,{sharedRepo=null},switchProject,{
+                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,{next->
+                        when {
+                            next.isEmpty() && phoneSubpage->{phoneSubpage=false;settingsPage=phonePage}
+                            next.isEmpty() && phoneSetup->navigate(0)
+                            else->{
+                                phoneSubpage=settingsPage==phonePage && next.isNotEmpty()
+                                settingsPage=next
+                            }
+                        }
+                    },modelContent=modelForm,storage={StorageSettings(ws,!busy && schemeJob.isEmpty() && repoState!="running" && chatBuildState!="building" && prefs.all.filterKeys {it.endsWith("State")}.values.none {it in listOf("running","decoding","building")})},gitHub={GitHubPanel(ws,sharedRepo,{sharedRepo=null},switchProject,{
                         val file=path.takeIf {it.isNotEmpty()}?.let(ws::file)
                         if(file?.isFile==true)openFile(path) else ws.gradleRoots().firstOrNull()?.let {dir->
                             ws.names().firstOrNull {it.substringBeforeLast('/',"")==dir && it.substringAfterLast('/') in listOf("settings.gradle","settings.gradle.kts")}?.let(::openFile)

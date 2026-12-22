@@ -24,6 +24,16 @@ class SkydiveTest {
             assertTrue(parse(json.replace(old,new))!!.isEmpty())
     }
 
+    @Test fun channelChoiceDoesNotSilentlyChangePrivileges(){
+        assertEquals("Shizuku",phoneChannel("自动",true,true))
+        assertEquals("无障碍",phoneChannel("自动",false,true))
+        assertNull(phoneChannel("自动",false,false))
+        assertNull(phoneChannel("Shizuku",false,true))
+        assertNull(phoneChannel("无障碍",true,false))
+        assertEquals("无障碍",phoneChannel("无障碍",true,true))
+        assertNull(phoneChannel("unknown",true,true))
+    }
+
     @Test fun naturalRequestsResolveInstalledAppsOnly(){
         val clock=SkyTarget("Clock","com.google.android.deskclock",10120).localized(listOf("时钟"))
         val calc=SkyTarget("Calculator","org.fossify.math",10121).localized(listOf("计算器"))
