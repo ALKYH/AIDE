@@ -64,11 +64,11 @@ private fun toolStateLabel(record:JSONObject,pending:Boolean)=when(record.optStr
 
 // The row reserves the preview once. Only its inner surface opens, so log writes
 // cannot move the transcript. The final accent sweep is drawn behind the text.
-private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,AnimationVector1D>,
+private fun Modifier.toolLight(light:Color,entry:Animatable<Float,AnimationVector1D>,
     result:Animatable<Float,AnimationVector1D>,active:Boolean)=drawWithCache {
     val radius=CornerRadius(20.dp.toPx())
     val edge=Stroke(1.dp.toPx()*2)
-    val wash=Brush.linearGradient(listOf(accent.copy(alpha=.14f),Color.Transparent,accent.copy(alpha=.05f)))
+    val wash=Brush.linearGradient(listOf(light.copy(alpha=.14f),Color.Transparent,light.copy(alpha=.05f)))
     val band=Brush.linearGradient(listOf(Color.Transparent,light.copy(alpha=.4f),Color.Transparent),
         start=Offset.Zero,end=Offset(size.width*.55f,size.height*.3f))
     onDrawWithContent {
@@ -76,7 +76,7 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
         val flash=if(t<.19f)t/.19f else (1f-t)/.81f
         drawRoundRect(wash,cornerRadius=radius,alpha=if(active).62f else .22f)
         if(flash>0f)drawRoundRect(light,cornerRadius=radius,alpha=.12f*flash)
-        drawRoundRect(accent,cornerRadius=radius,style=edge,alpha=(if(active).16f else .09f)+flash*.34f)
+        drawRoundRect(light,cornerRadius=radius,style=edge,alpha=(if(active).16f else .09f)+flash*.34f)
         val sweep=if(entry.value<1f)entry.value else t
         if(sweep>0f && sweep<1f){
             translate(left=size.width*(1.85f*sweep-.76f)){
@@ -106,13 +106,16 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
     }
     val light=when(state){
         "ok"->Color(0xff62ae8b)
-        "failed"->Color(0xffd28089)
+        "failed"->Color(0xffc39d70)
         else->accent
     }
-    val type=MaterialTheme.typography
+    // Miuix panels supply bodySmall with an unspecified line height. Use the
+    // same explicit sp metrics for measurement and drawing in both surfaces.
+    val summaryStyle=chatBody().copy(fontSize=12.sp,lineHeight=17.sp)
+    val badgeStyle=chatLabel().copy(fontSize=11.sp,lineHeight=16.sp)
     val heading=chatLabel().copy(fontWeight=FontWeight.SemiBold,fontSize=13.sp)
     val headHeight=with(LocalDensity.current){maxOf(48.dp,heading.lineHeight.toDp()+22.dp)}
-    val line=with(LocalDensity.current){type.bodySmall.lineHeight.toDp()}
+    val line=with(LocalDensity.current){summaryStyle.lineHeight.toDp()}
     val compact=headHeight+line*2+10.dp
     val full=maxOf(compact,viewport*2/3)
     val previewHeight=(headHeight+line*5+18.dp).coerceAtMost(full)
@@ -169,7 +172,7 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
                 scaleX=.91f+.09f*unfold
                 translationY=10.dp.toPx()*(1f-unfold)
             }.clip(shape),colors=CardDefaults.defaultColors(color=colors.surfaceContainerLow)){
-            Column(Modifier.fillMaxSize().toolLight(accent,light,entry,result,running || expanded)){
+            Column(Modifier.fillMaxSize().toolLight(light,entry,result,running || expanded)){
                 Row(Modifier.fillMaxWidth().height(headHeight).clickable(role=Role.Button,
                     onClickLabel=if(expanded)"收起工具详情" else "展开工具详情",onClick=toggle)
                     .semantics {stateDescription=label+if(expanded)"，已展开" else "，已收起"}.padding(horizontal=12.dp),
@@ -183,14 +186,14 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
                     }
                     Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically){
                         Text(title,style=heading,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        if(name!=title)Text(name,Modifier.padding(start=7.dp),style=type.labelSmall.copy(
+                        if(name!=title)Text(name,Modifier.padding(start=7.dp),style=badgeStyle.copy(
                             fontFamily=FontFamily.Monospace,fontSize=10.sp),maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurfaceVariant)
                     }
                     Row(Modifier.background(accent.copy(alpha=.11f),CircleShape).padding(horizontal=8.dp,vertical=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
                         if(state=="ok" || state=="failed")Glyph(if(state=="ok")"check" else "close",12,tint=accent)
                         else Box(Modifier.size(5.dp).background(accent,CircleShape))
-                        Text(label,style=type.labelSmall,color=accent,maxLines=1)
+                        Text(label,style=badgeStyle,color=accent,maxLines=1)
                     }
                     Box(Modifier.graphicsLayer {rotationZ=180f*detail.value}){Glyph("down",15,tint=colors.onSurfaceVariant)}
                 }
@@ -217,7 +220,7 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
                         alpha=.25f+.75f*progress
                         translationY=(1f-progress)*6.dp.toPx()
                     }){Text(record.optString("summary").ifBlank {output},maxLines=2,
-                        overflow=TextOverflow.Ellipsis,style=type.bodySmall,color=colors.onSurfaceVariant)}
+                        overflow=TextOverflow.Ellipsis,style=summaryStyle,color=colors.onSurfaceVariant)}
                 }
                 Spacer(Modifier.height(10.dp))
             }

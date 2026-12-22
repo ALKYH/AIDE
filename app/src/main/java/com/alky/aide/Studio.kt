@@ -315,6 +315,13 @@ class Studio:ComponentActivity(){
         var groupSetting by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
         var deniedSetting by pref(settings,"agentDeniedTools","")
         fun currentGrants()=groupSetting.split(",").flatMap {toolGroups[it].orEmpty()}.toSet()-deniedSetting.split(",").toSet()
+        val reviewRules by pref(settings,ToolReviewPolicy.key,"")
+        val grants=remember(ws,activeThread,reviewRules,groupSetting,deniedSetting,endpoint,chosenModel,engine){
+            ConversationGrants()
+        }
+        DisposableEffect(grants){onDispose {grants.close()}}
+        suspend fun reviewCall(name:String,args:JSONObject,details:String="",project:String=projectTitle)=
+            toolReview.allow(name,args,details,project,grants)
         val allowed=remember(groupSetting,deniedSetting,apkProject){if(apkProject)currentGrants().intersect(setOf("inspect_release","list_artifacts")) else currentGrants()}
         LaunchedEffect(activeSky,sandbox.lease,groupSetting,deniedSetting){
             val turn=activeSky ?: return@LaunchedEffect
@@ -501,15 +508,16 @@ class Studio:ComponentActivity(){
                     val message=try {deliverChatBuild(chatApk())}
                         catch(e:CancellationException){throw e}
                         catch(e:Exception){"安装失败 · "+e.localizedMessage}
-                    if(message.startsWith("安装失败"))feedback=ChatSignal.Stopped
                     val card=prefs.getString("chatBuildCard",null)
+                    if(card!=null && card==lastTool)feedback=if(message.startsWith("安装失败"))ChatSignal.Failed else ChatSignal.Done
                     if(card!=null)prefs.edit().putString("delivery.$card",message).apply()
                     else append("助手 · "+prefs.getString("chatBuildMessage","")+"\n"+message)
                     prefs.edit().putString("chatBuildState","offered").apply()
                 }
                 "failed" -> {
-                    feedback=ChatSignal.Stopped
-                    if(prefs.getString("chatBuildCard",null)==null)append("助手 · "+prefs.getString("chatBuildMessage","构建失败"))
+                    val card=prefs.getString("chatBuildCard",null)
+                    if(card!=null && card==lastTool)feedback=ChatSignal.Failed
+                    if(card==null)append("助手 · "+prefs.getString("chatBuildMessage","构建失败"))
                     prefs.edit().putString("chatBuildState","idle").apply()
                 }
             }
@@ -683,9 +691,9 @@ class Studio:ComponentActivity(){
                 preparingFiles=true
                 scope.launch {
                     try {
-                        for(item in selected)check(toolReview.allow("read_file",JSONObject().put("path",item.name),
+                        for(item in selected)check(reviewCall("read_file",JSONObject().put("path",item.name),
                             "读取设备附件并发送给模型",projectTitle)){"未获准读取附件"}
-                        for(item in projectAttachments)check(toolReview.allow("read_file",JSONObject().put("path",item.path),
+                        for(item in projectAttachments)check(reviewCall("read_file",JSONObject().put("path",item.path),
                             "读取选中的项目附件 · "+item.label,projectTitle)){"未获准读取项目附件"}
                         val message=if(selected.isEmpty())null else withContext(Dispatchers.IO){deviceFileMessage(applicationContext,selected,usesCodex)}
                         preparingFiles=false
@@ -787,7 +795,7 @@ class Studio:ComponentActivity(){
                             ModelEngine.Codex -> {
                                 val review=if(operation==CodexOperation.Review) withContext(Dispatchers.IO){
                                     val selected = requireNotNull(reviewScope)
-                                    check(toolReview.allow("git_review",JSONObject().put("scope",selected.title),project=projectTitle)
+                                    check(reviewCall("git_review",JSONObject().put("scope",selected.title),project=projectTitle)
                                         && currentGrants().containsAll(setOf("git_diff","read_file"))){"未获准审查项目差异"}
                                     val patch = ProjectGit(ws).reviewPatch(selected.commit, selected.layer)
                                     buildString {
@@ -867,7 +875,7 @@ class Studio:ComponentActivity(){
                             if(sky!=null){
                                 val id=call.getString("id")
                                 try {
-                                    check(if(name==SkyTool.Observe.wire)toolReview.allow(name,args,project=projectTitle)
+                                    check(if(name==SkyTool.Observe.wire)reviewCall(name,args,project=projectTitle)
                                         else toolReview.permitted(name,args)){"工具安全规则禁止该操作"}
                                     val receipt=sky.execute(id,name,args){prompt->
                                         val wait=CompletableDeferred<Boolean>()
@@ -881,15 +889,15 @@ class Studio:ComponentActivity(){
                                     val reason=e.message.orEmpty().take(200)
                                     timeline.finishCall(card,if(sky.stopped)"stopped" else "failed",reason)
                                     status=reason
-                                    if(sky.stopped){liveCall=null;return@launch}
+                                    if(sky.stopped){feedback=ChatSignal.Idle;liveCall=null;return@launch}
                                     history.put(msg("tool",reason).put("tool_call_id",id).put("aideToolSucceeded",false))
                                 }
                                 liveCall=null
                                 continue
                             }
                             if(name=="create_run_kotlin" && kotlinRun) {
-                                if(!toolReview.allow(name,args,"创建或复用 Kotlin 项目，构建并签名 APK，根据当前安装设置分发。",projectTitle)){
-                                    deny("未获准创建并运行项目");return@launch
+                                if(!reviewCall(name,args,"创建或复用 Kotlin 项目，构建并签名 APK，根据当前安装设置分发。",projectTitle)){
+                                    deny("未获准创建并运行项目");feedback=ChatSignal.Idle;return@launch
                                 }
                                 val summary=when {
                                     prefs.getString("chatBuildState","")=="building" || (prefs.getString("chatBuildState","")=="ready" && prefs.getBoolean("chatBuildInstall",true)) -> "本项目的运行任务正在处理"
@@ -902,13 +910,18 @@ class Studio:ComponentActivity(){
                                         submitKotlinRun(thread,turn,card)
                                     }
                                 }
-                                if(ws.isRepository || summary!="已提交 Termux 构建任务")timeline.finishCall(card,if(ws.isRepository && prefs.getString("repoState","")=="failed")"failed" else "ok",summary)
+                                if(ws.isRepository || summary!="已提交 Termux 构建任务"){
+                                    val failed=ws.isRepository && prefs.getString("repoState","")=="failed"
+                                    if(failed)feedback=ChatSignal.Failed
+                                    timeline.finishCall(card,if(failed)"failed" else "ok",summary)
+                                }
                                 liveCall=null
                                 return@launch
                             }
                             val interaction = operation==CodexOperation.Chat && (name in nativeInteractions ||
                                 (agent is CodexAgent && name in setOf(askUserTool,codexPlanTool)))
                             if(!interaction && (name !in turnTools || name !in modelTools(permittedTools(currentGrants(),mode,skill?.tools),mode))){
+                                feedback=ChatSignal.Idle
                                 timeline.finishCall(card,"stopped","当前模式或工具权限未允许此操作");liveCall=null;return@launch
                             }
                             if(name in setOf("read_file","read_lines","write_file","replace_at","git_diff") &&
@@ -924,7 +937,7 @@ class Studio:ComponentActivity(){
                                 continue
                             }
                             if(!needsPreview){
-                                if(!toolReview.allow(name,args,project=projectTitle) ||
+                                if(!reviewCall(name,args,project=projectTitle) ||
                                     (!interaction && name!="checkpoint_goal" && name !in currentGrants())){
                                     deny("工具安全审查未通过，未执行。请勿重复请求此操作。")
                                     continue
@@ -952,6 +965,11 @@ class Studio:ComponentActivity(){
                                     result.startsWith("助手 · ") -> "ok"
                                     result.startsWith("本轮已停止") -> "failed"
                                     else -> "stopped"
+                                }
+                                feedback=when(outcome){
+                                    "failed" -> ChatSignal.Failed
+                                    "ok" -> ChatSignal.Done
+                                    else -> ChatSignal.Idle
                                 }
                                 timeline.finishCall(card,outcome,result)
                                 liveCall=null
@@ -994,7 +1012,7 @@ class Studio:ComponentActivity(){
                                         val before=ws.readSource(target)
                                         val updated=replaceAt(before,args.getInt("line"),args.getInt("column"),args.getString("before"),args.getString("after"))
                                         val proposal=reviewChange(target,before,updated)
-                                        val ok=toolReview.allow(name,args,proposal,projectTitle) && name in currentGrants()
+                                        val ok=reviewCall(name,args,proposal,projectTitle) && name in currentGrants()
                                         if(!ok)"用户已拒绝" else {
                                             check(exactProjectPath(target)){"文件路径已变化"}
                                             flushEditor()
@@ -1007,7 +1025,7 @@ class Studio:ComponentActivity(){
                                     "read_test_results" -> prefs.getString("repoTestResult","该项目尚无测试结果").orEmpty()
                                     "run_project_tests" -> {
                                         val proposal="用当前项目的 Gradle Wrapper 执行 "+prefs.getString("repoTestTask","testDebugUnitTest")+" 并读取 JUnit 报告。"
-                                        val ok=toolReview.allow(name,args,proposal,projectTitle) && name in currentGrants()
+                                        val ok=reviewCall(name,args,proposal,projectTitle) && name in currentGrants()
                                         if(ok)repositoryJob(true,true) else "用户已拒绝"
                                     }
                                     "inspect_release" -> if(apkProject)ws.analysisReport().lineSequence().take(6).joinToString("\n")+"\n"+prefs.getString("rebuildMessage","")
@@ -1024,7 +1042,7 @@ class Studio:ComponentActivity(){
                                     "sandbox_open","sandbox_build" -> {
                                         check(ws.isRepository){"请先打开 Kotlin / Gradle 工程"}
                                         val proposal=if(name=="sandbox_build")"构建独立包名的本机调试 APK。" else "打开本项目调试沙箱。可在设置的「助手权限」中授权当前会话。"
-                                        val ok=toolReview.allow(name,args,proposal,projectTitle) && name in currentGrants()
+                                        val ok=reviewCall(name,args,proposal,projectTitle) && name in currentGrants()
                                         if(!ok)"用户已拒绝" else if(name=="sandbox_build"){
                                             flushEditor();repositoryJob(false,debugSandbox=true)
                                         }else {sandbox.show();"已打开沙箱面板"}
@@ -1067,7 +1085,7 @@ class Studio:ComponentActivity(){
                                             "gradle_build" -> "将当前项目交给 Termux 构建。\nSDK $sdk · Gradle $gradle\n$appId"
                                             else -> "打包当前项目并用设备密钥签名"
                                         }
-                                        val ok=toolReview.allow(name,args,proposal,projectTitle) && name in currentGrants()
+                                        val ok=reviewCall(name,args,proposal,projectTitle) && name in currentGrants()
                                         if(!ok) "用户已拒绝" else if(edit){
                                             check(exactProjectPath(target)){"文件路径已变化"}
                                             flushEditor()
@@ -1115,15 +1133,15 @@ class Studio:ComponentActivity(){
                             history.put(JSONObject().put("role","user").put("content",JSONArray().put(image)))
                         }
                     }
-                }catch(e:TimeoutCancellationException){feedback=ChatSignal.Stopped;preserveDraft();status="模型请求超时，可以重试";liveCall?.let {timeline.finishCall(it,"failed",status)}}
-                catch(e:CancellationException){feedback=ChatSignal.Stopped;throw e}
-                catch(e:Exception){feedback=ChatSignal.Stopped;preserveDraft();status=e.message ?: "请求失败";append("助手 · "+status);liveCall?.let {timeline.finishCall(it,"failed",status)}}
+                }catch(e:TimeoutCancellationException){feedback=ChatSignal.Failed;preserveDraft();status="模型请求超时，可以重试";liveCall?.let {timeline.finishCall(it,"failed",status)}}
+                catch(e:CancellationException){feedback=ChatSignal.Idle;throw e}
+                catch(e:Exception){feedback=ChatSignal.Failed;preserveDraft();status=e.message ?: "请求失败";append("助手 · "+status);liveCall?.let {timeline.finishCall(it,"failed",status)}}
                 finally{
                     sky?.stop()
                     activeSky=null
                     if(turnEngine is CodexAgent && activeCodex===turnEngine)activeCodex=null
                     if(phase=="正在停止" || status=="正在停止本轮助手操作"){
-                        feedback=ChatSignal.Stopped
+                        feedback=ChatSignal.Idle
                         status="已停止本轮助手操作"
                     }
                     if(feedback==ChatSignal.Running)feedback=ChatSignal.Done
@@ -1287,7 +1305,7 @@ class Studio:ComponentActivity(){
             val job=agentJob
             activeSky?.stop()
             val client=activeCodex
-            feedback=ChatSignal.Stopped
+            feedback=ChatSignal.Idle
             status="正在停止本轮助手操作"
             if(phase=="正在停止")Unit
             else if(client==null || phase!="执行中" || liveCall!=null)job?.cancel()
@@ -1383,13 +1401,10 @@ class Studio:ComponentActivity(){
         pendingQuestion?.let { prompt ->
             AgentQuestionSheet(questionOpen, prompt, close={questionOpen=false})
         }
-        val toolState=lastTool?.let {toolRecord(timeline,it).optString("state")}
-        val signal=when{
-            feedback==ChatSignal.Stopped -> ChatSignal.Stopped
-            chatBuildState=="building" || toolState=="running" -> ChatSignal.Running
-            toolState=="failed" || toolState=="stopped" -> ChatSignal.Stopped
-            else -> feedback
-        }
+        // A failed tool is an observation the agent can recover from. Only the
+        // turn itself (or its deferred build) can change the composer outcome.
+        val chatBuilding=chatBuildState=="building" && lastTool!=null && lastTool==prefs.getString("chatBuildCard",null)
+        val signal=if(chatBuilding && feedback==ChatSignal.Done)ChatSignal.Running else feedback
         val controls=ChatControls(attachments,{attachments=ArrayList(attachments-it)},{
             if("read_file" in currentGrants())attachFile(it) else status="请启用文件读取权限"
         },selectedRange?.takeIf {"read_file" in allowed && !apkProject}?.let {range->{attachFile(path,range.first,range.last+1)}},
@@ -1406,7 +1421,7 @@ class Studio:ComponentActivity(){
                     runCatching {pickDocuments.launch(arrayOf("*/*"))}.onFailure {pickerThread=null;status="找不到系统文件选择器"}
                 } else if("read_file" !in currentGrants())status="请启用文件读取权限"
             },preparingFiles,question=pendingQuestion,allowsQuestions=chosenModel!=offlineModel,signal=signal)
-        CompositionLocalProvider(LocalChatControls provides controls,LocalHeaderTerminals provides terminals,LocalWorkspaceListMotion provides listMotion,
+        CompositionLocalProvider(LocalConversationGrants provides grants,LocalChatControls provides controls,LocalHeaderTerminals provides terminals,LocalWorkspaceListMotion provides listMotion,
             LocalReplyReveal provides reveal?.takeIf {chatVisible() && it.thread==timeline.thread},
             LocalTimeline provides TimelineActions(timeline,busy,undoTurn,liveCall.takeIf {toolReview.pending!=null},"",{},
                 {id->withContext(Dispatchers.IO){snapshots.changes(timeline.thread,id)}},
@@ -1516,7 +1531,7 @@ class Studio:ComponentActivity(){
                     Text(status,Modifier.padding(horizontal=12.dp,vertical=8.dp),maxLines=4,style=if(shownTab==0)chatLabel() else MaterialTheme.typography.bodySmall)
                 }
                 when(shownTab){
-                    0 -> chatScreens.SaveableStateProvider(ws.projectId+"."+activeThread){ChatPage(dialogue,input,{input=it},{send()},busy,chatBuildState=="building",chosenModel,models,{chosenModel=it},
+                    0 -> chatScreens.SaveableStateProvider(ws.projectId+"."+activeThread){ChatPage(dialogue,input,{input=it},{send()},busy,chatBuilding,chosenModel,models,{chosenModel=it},
                         modelForm,trace=="开",if(chatBuildState=="offered" && !installing) { {runCatching {installSelected(chatApk())}.onFailure {status=it.localizedMessage.orEmpty()};Unit} } else null,chatPath,{chatPath=""},
                         mode,{modeName=it.name},listOf(goal,checkpoint.takeIf {goal.isNotEmpty()}.orEmpty()).filter {it.isNotBlank()}.joinToString("\n"),{send(true)},{append("助手 · 已结束目标："+goal);goal="";checkpoint=""},
                         stopTurn)}

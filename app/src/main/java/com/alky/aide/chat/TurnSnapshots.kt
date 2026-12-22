@@ -70,7 +70,7 @@ internal class TurnSnapshots(private val directory:File,private val resolve:(Str
         save()
     }
     @Synchronized fun changes(thread:String,id:String):List<String> = repository { repo ->
-        val files=entries(repo,repo.resolve(ref(thread,id)))
+        val files=entries(repo,requireNotNull(repo.resolve(ref(thread,id))){"未找到本轮快照"})
         files.keys.filter {it.startsWith("after/")}.map {it.removePrefix("after/")}
             .filter {files["before/$it"]!=files["after/$it"]}.sorted()
     }

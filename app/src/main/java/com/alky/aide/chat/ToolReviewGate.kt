@@ -23,7 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class ReviewOutcome(val label:String){
-    Allowed("规则允许"), Approved("单次允许"), Blocked("规则拦截"), Rejected("手动拒绝"), Cancelled("已取消")
+    Allowed("规则允许"), Approved("单次允许"), Conversation("对话内允许"), Blocked("规则拦截"), Rejected("手动拒绝"), Cancelled("已取消")
 }
 
 internal data class ReviewEntry(val timestamp:Long,val id:String,val outcome:ReviewOutcome){
@@ -50,10 +50,25 @@ internal data class ReviewEntry(val timestamp:Long,val id:String,val outcome:Rev
     }
 }
 
+// A fresh object belongs to one open conversation and permission configuration.
+// No grants are serialized or shared with a manual terminal or device session.
+internal class ConversationGrants {
+    private val allowed=mutableStateMapOf<String,ToolReviewPolicy>()
+    var active=true
+        private set
+    val titles get()=allowed.keys.mapNotNull {reviewTool(it)?.title}
+    fun contains(name:String,policy:ToolReviewPolicy)=active && allowed[name]==policy
+    fun remember(name:String,policy:ToolReviewPolicy){if(active)allowed[name]=policy}
+    fun clear()=allowed.clear()
+    fun close(){active=false;clear()}
+}
+internal val LocalConversationGrants=staticCompositionLocalOf<ConversationGrants?> {null}
+
+internal enum class ReviewChoice { Reject, Once, Conversation }
 internal class ToolReviewPrompt(
-    val tool:ReviewTool,val project:String,val reason:String,val preview:String
+    val tool:ReviewTool,val project:String,val reason:String,val preview:String,val canRemember:Boolean
 ){
-    val answer=CompletableDeferred<Boolean>()
+    val answer=CompletableDeferred<ReviewChoice>()
 }
 
 private fun visibleArgument(value:String)=buildString {
@@ -108,10 +123,12 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
         return allowed
     }
 
-    suspend fun allow(name:String,args:JSONObject,details:String="",project:String=""):Boolean =
+    suspend fun allow(name:String,args:JSONObject,details:String="",project:String="",
+        grants:ConversationGrants?=null):Boolean =
         withContext(Dispatchers.Main.immediate){
             requests.withLock {
                 ensureActive()
+                if(grants?.active==false)return@withLock false
                 val initial=policy()
                 val result=initial.evaluate(name,args)
                 when(result.effect){
@@ -124,20 +141,31 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
                         true
                     }
                     ReviewEffect.Ask -> {
+                        // Always evaluate the current arguments before reusing consent.
+                        val reusable=grants?.takeIf {result.canRemember}
+                        if(reusable?.contains(name,initial)==true){
+                            log(name,ReviewOutcome.Conversation)
+                            return@withLock true
+                        }
                         val snapshot=args.toString()
                         val prompt=ToolReviewPrompt(checkNotNull(reviewTool(name)),visibleArgument(project),
-                            result.reason,reviewPreview(args,details))
+                            result.reason,reviewPreview(args,details),reusable!=null)
                         pending=prompt
                         var outcome=ReviewOutcome.Cancelled
                         try {
                             val accepted=prompt.answer.await()
                             ensureActive()
                             outcome=when{
-                                !accepted -> ReviewOutcome.Rejected
-                                args.toString()!=snapshot || policy()!=initial -> ReviewOutcome.Blocked
-                                else -> ReviewOutcome.Approved
+                                accepted==ReviewChoice.Reject -> ReviewOutcome.Rejected
+                                args.toString()!=snapshot || policy()!=initial || grants?.active==false -> ReviewOutcome.Blocked
+                                accepted==ReviewChoice.Once -> ReviewOutcome.Approved
+                                reusable==null -> ReviewOutcome.Blocked
+                                else -> {
+                                    reusable.remember(name,initial)
+                                    ReviewOutcome.Conversation
+                                }
                             }
-                            outcome==ReviewOutcome.Approved
+                            outcome==ReviewOutcome.Approved || outcome==ReviewOutcome.Conversation
                         }finally{
                             pending=null
                             prompt.answer.cancel()
@@ -150,10 +178,10 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
 }
 
 @Composable internal fun ToolReviewDialog(gate:ToolReviewGate){
-    DisposableEffect(gate){onDispose {gate.pending?.answer?.complete(false)}}
+    DisposableEffect(gate){onDispose {gate.pending?.answer?.complete(ReviewChoice.Reject)}}
     DialogRequest(gate.pending){prompt->
         key(prompt){
-            WorkspaceDialog(onDismissRequest={prompt.answer.complete(false)},title="工具安全审查",text={
+            WorkspaceDialog(onDismissRequest={prompt.answer.complete(ReviewChoice.Reject)},title="工具安全审查",text={
                 val colors=MaterialTheme.colorScheme
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -173,11 +201,20 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
                         Text(prompt.preview,Modifier.fillMaxWidth().background(colors.surfaceContainer,RoundedCornerShape(16.dp))
                             .padding(14.dp),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
                     }
-                    Text("本次批准仅适用于以上操作。关闭弹窗即拒绝。",style=MaterialTheme.typography.bodySmall,
-                        color=colors.onSurfaceVariant)
+                    Text(if(prompt.canRemember)"对话授权仅限此工具，后续参数可能不同。切换对话或项目时失效，可在工具安全审查中撤销。"
+                        else "仅限本次操作。关闭弹窗即拒绝。",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 }
-            },confirmButton={WorkbenchButton({prompt.answer.complete(true)}){Text("仅允许这次")}},
-                dismissButton={WorkbenchButton({prompt.answer.complete(false)}){Text("拒绝")}})
+            },confirmButton={
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(prompt.canRemember)WorkbenchButton({prompt.answer.complete(ReviewChoice.Conversation)},
+                        Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){Text("本对话内始终允许")}
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        WorkbenchButton({prompt.answer.complete(ReviewChoice.Reject)},Modifier.weight(1f),
+                            emphasis=WorkbenchEmphasis.Secondary){Text("拒绝")}
+                        WorkbenchButton({prompt.answer.complete(ReviewChoice.Once)},Modifier.weight(1f)){Text("仅允许这次")}
+                    }
+                }
+            })
         }
     }
 }

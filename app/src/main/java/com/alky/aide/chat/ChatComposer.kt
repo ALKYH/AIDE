@@ -30,9 +30,9 @@ import kotlin.math.*
 
 internal enum class ChatSignal(val description:String,val tint:Color){
     Idle("",Color.Transparent),
-    Running("运行中",Color(0xff12c789)),
-    Stopped("已停止或发生错误",Color(0xffff5267)),
-    Done("已完成",Color(0xff428dff))
+    Running("运行中",Color(0xff55c59a)),
+    Failed("本轮执行失败",Color(0xffea8290)),
+    Done("已完成",Color(0xff75a6ec))
 }
 
 // Sample only the sibling list, never the dock's layer which also contains this input.
@@ -112,32 +112,35 @@ internal enum class ChatSignal(val description:String,val tint:Color){
     val running=signal==ChatSignal.Running
     val clock=if(running){
         rememberInfiniteTransition(label="对话流光").animateFloat(0f,1f,
-            infiniteRepeatable(tween(6800,easing=LinearEasing)),label="流光相位")
+            infiniteRepeatable(tween(11800,easing=LinearEasing)),label="流光相位")
     }else key(signal){
         val tail=remember {Animatable(0f)}
-        LaunchedEffect(Unit){tail.animateTo(1f,tween(2600,easing=LinearOutSlowInEasing))}
+        LaunchedEffect(Unit){tail.animateTo(1f,tween(4200,easing=FastOutSlowInEasing))}
         tail.asState()
     }
     Spacer(modifier.graphicsLayer().drawWithCache {
-        val stops=Array(17){i->
-            val x=i/16f
-            x to signal.tint.copy(alpha=if(i==16)0f else exp(-5.6f*x*x))
+        // A narrow white core and a wider, softer halo share a single shader.
+        val stops=Array(25){i->
+            val x=i/24f
+            val core=exp(-30f*x*x)
+            val color=lerp(signal.tint,Color.White,core*if(light).52f else .36f)
+            x to color.copy(alpha=if(i==24)0f else exp(-5.4f*x*x))
         }
-        val radius=size.width*.51f
-        val field=Brush.radialGradient(*stops,center=Offset.Zero,radius=radius.coerceAtLeast(1f))
+        val radius=(size.width*.68f).coerceAtLeast(1f)
+        val field=Brush.radialGradient(*stops,center=Offset.Zero,radius=radius)
         onDrawBehind {
             val f=clock.value
-            val t=f*2f*PI.toFloat()
-            val strength=(if(light).43f else .51f)*(if(running)1f else 1f-.82f*f*f)
+            val t=f*(if(running)2f else .72f)*PI.toFloat()
+            val strength=(if(light).45f else .48f)*(if(running)1f else 1f-.82f*f*f)
             fun pool(x:Float,y:Float,amount:Float){
                 translate(x*size.width,y*size.height){
-                    scale(1f,(size.height*1.1f/radius).coerceIn(.35f,1.2f),Offset.Zero){
+                    scale(1f,(size.height*1.36f/radius).coerceIn(.35f,1.2f),Offset.Zero){
                         drawRect(field,Offset(-radius,-radius),Size(radius*2,radius*2),alpha=amount*strength)
                     }
                 }
             }
-            pool(.47f+.43f*sin(t+.52f*sin(2*t)),1f-.12f*cos(2*t),1f)
-            pool(.52f+.5f*cos(t-.4f*cos(3*t)),.04f+.13f*sin(2*t),.63f)
+            pool(.47f+.43f*sin(t+.52f*sin(2*t)),.86f-.1f*cos(2*t),1f)
+            pool(.52f+.5f*cos(t-.4f*cos(3*t)),.14f+.11f*sin(2*t),.63f)
             pool(.48f-.58f*sin(t+.85f),.54f+.42f*cos(t),.46f)
         }
     })

@@ -188,13 +188,28 @@ internal class ConversationRows {
                         }
                     val undone=actions.data.isUndone(id)
                     val pendingJob by pref(actions.data.prefs,"pendingTurn.$id","")
-                    val changed by produceState<List<String>>(emptyList(),id,actions.busy,undone){
-                        if(!actions.busy)value=actions.changes(id)
+                    // Opening the assistant must not require a healthy snapshot
+                    // repository. A deleted or unreadable object affects this turn only.
+                    var retry by remember(thread,id){mutableIntStateOf(0)}
+                    var unavailable by remember(thread,id){mutableStateOf(false)}
+                    val changed by produceState<List<String>>(emptyList(),thread,id,actions.busy,undone,retry){
+                        if(!actions.busy){
+                            try {
+                                value=actions.changes(id)
+                                unavailable=false
+                            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                            catch(e:Exception){
+                                android.util.Log.w("AIDE","Turn snapshot unavailable: "+e.javaClass.simpleName)
+                                unavailable=true
+                                value=emptyList()
+                            }
+                        }
                     }
                     var expanded by rememberSaveable(id){mutableStateOf(false)}
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){
-                            if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
+                            if(unavailable)Text("本轮快照不可用",style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            else if(changed.isNotEmpty())WorkbenchButton({expanded=!expanded}){
                                 Glyph("diff",16);Spacer(Modifier.width(6.dp))
                                 Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
                                 Glyph(if(expanded)"up" else "down",14)
@@ -207,6 +222,7 @@ internal class ConversationRows {
                         }
                         if(undone)Text("本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
                             color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        else if(unavailable)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
                         else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
                     }
                     if(expanded)changed.forEach { name->ChatActionRow("file",name,opensPage=true){actions.viewChange(id,name)} }

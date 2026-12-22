@@ -117,6 +117,66 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun workspaceButtonShowsRecentToolCardWithPanelTypography(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="workspace-tools-"+java.util.UUID.randomUUID()
+        val timeline=ChatTimeline(context.getSharedPreferences(key,0))
+        val id=timeline.startCall("search_source",JSONObject().put("query","count"),"turn")
+        val actions=TimelineActions(timeline,false,{},null,"",{},{emptyList()},{_,_->},null,{})
+        val open=mutableStateOf(false)
+        try {
+            show {
+                CompositionLocalProvider(LocalTimeline provides actions){
+                    WorkspaceAssistant(open,WorkspaceView("编辑器","Main.kt"),"测试项目",
+                        "你 · 搜索 count\n\n工具 · @$id",true,"",{}, {},false,{})
+                }
+            }.use {
+                ui.onNodeWithContentDescription("工作区助手").performClick()
+                ui.onNodeWithText("执行中").assertIsDisplayed()
+                ui.runOnIdle {timeline.finishCall(id,"ok","已找到 2 个结果")}
+                ui.onNodeWithText("已完成").assertIsDisplayed()
+                ui.onNodeWithContentDescription("收起工作区助手").performClick()
+                ui.waitForIdle()
+                ui.onNodeWithContentDescription("工作区助手").performClick()
+                ui.onNodeWithText("已找到 2 个结果").assertIsDisplayed()
+            }
+        }finally {context.deleteSharedPreferences(key)}
+    }
+
+    @Test fun workspaceButtonStillOpensWithUnreadableTurnSnapshot(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="workspace-test-"+java.util.UUID.randomUUID()
+        val timeline=ChatTimeline(context.getSharedPreferences(key,0))
+        timeline.openTurn(0,"broken")
+        var readable=false
+        val actions=TimelineActions(timeline,false,{},null,"",{},
+            {if(readable)listOf("Main.kt") else throw java.io.IOException("snapshot unavailable")},{_,_->},null,{})
+        val open=mutableStateOf(false)
+        try {
+            show {
+                CompositionLocalProvider(LocalTimeline provides actions){
+                    WorkspaceAssistant(open,WorkspaceView("编辑器","Main.kt"),"测试项目",
+                        "你 · 检查项目\n\n助手 · 检查完成",true,"",{}, {},false,{})
+                }
+            }.use {
+                repeat(2){
+                    ui.onNodeWithContentDescription("工作区助手").performClick()
+                    ui.waitUntil(6000){ui.onAllNodesWithText("本轮快照不可用").fetchSemanticsNodes().isNotEmpty()}
+                    ui.onNodeWithContentDescription("撤销本轮").assertDoesNotExist()
+                    ui.onNodeWithContentDescription("询问当前工作区").assertIsDisplayed()
+                    if(it==1){
+                        ui.runOnUiThread {readable=true}
+                        ui.onNodeWithContentDescription("重试读取快照").performClick()
+                        ui.onNodeWithContentDescription("撤销本轮").assertExists()
+                        ui.onNodeWithText("已修改 1 个文件").assertExists()
+                    }
+                    ui.onNodeWithContentDescription("收起工作区助手").performClick()
+                    ui.waitForIdle()
+                }
+            }
+        }finally {context.deleteSharedPreferences(key)}
+    }
+
     @Test fun revealingMarkdownReusesTheCompleteTextAndLayout(){
         val marker=ReplyReveal("typing",0,true)
         val body="## 项目检查总结\n\n"+"已检查 **Gallery** 模块。".repeat(45)+"报告结束"

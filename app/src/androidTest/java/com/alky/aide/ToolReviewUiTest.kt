@@ -53,18 +53,58 @@ class ToolReviewUiTest {
         assertFalse(settings.getString(ReviewEntry.key,"").orEmpty().contains("sample-value"))
     }
 
+    @Test fun conversationApprovalCanBeReusedOnlyForThatToolAndRevoked(){
+        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
+            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+            scenario.onActivity {activity->
+                activity.setContent {AideTheme(settings,false){ToolReviewDialog(gate)}}
+            }
+            runBlocking {
+                val grants=ConversationGrants()
+                suspend fun write(path:String)=gate.allow("write_file",JSONObject().put("path",path),grants=grants)
+                val request=async(Dispatchers.Main){write("one.kt")}
+                assertTrue(pending().canRemember)
+                ui.waitUntil(8000){ui.onAllNodesWithText("本对话内始终允许").fetchSemanticsNodes().isNotEmpty()}
+                ui.onNodeWithText("本对话内始终允许").performClick()
+                assertTrue(withTimeout(4000){request.await()})
+                assertTrue(withTimeout(3000){write("two.kt")})
+                assertEquals(List(2){ReviewOutcome.Conversation},history().map {it.outcome})
+                assertFalse(withTimeout(3000){write("../blocked.kt")})
+                suspend fun reject(eligible:Boolean,call:suspend ()->Boolean){
+                    val job=async(Dispatchers.Main){call()}
+                    val prompt=pending()
+                    assertEquals(eligible,prompt.canRemember)
+                    prompt.answer.complete(ReviewChoice.Reject)
+                    assertFalse(withTimeout(3000){job.await()})
+                }
+                reject(false){write(".env")}
+                reject(true){gate.allow("replace_at",JSONObject().put("path","a.kt"),grants=grants)}
+                reject(true){gate.allow("write_file",JSONObject().put("path","a.kt"),grants=ConversationGrants())}
+                reject(false){gate.allow("terminal_command",JSONObject().put("command","pwd"))}
+                ui.runOnUiThread {grants.clear()}
+                reject(true){write("three.kt")}
+                val waiting=async(Dispatchers.Main){write("four.kt")}
+                val prompt=pending()
+                ui.runOnUiThread {grants.close()}
+                prompt.answer.complete(ReviewChoice.Conversation)
+                assertFalse(withTimeout(3000){waiting.await()})
+                assertFalse(write("five.kt"))
+            }
+        }
+    }
+
     @Test fun changingRulesOrArgumentsInvalidatesOpenPrompts(){
         runBlocking {
             val args=JSONObject().put("path","one.kt")
             val change=async(Dispatchers.Main){gate.allow("write_file",args)}
             val first=pending()
             args.put("path","other.kt")
-            first.answer.complete(true)
+            first.answer.complete(ReviewChoice.Once)
             assertFalse(withTimeout(3000){change.await()})
             val revoke=async(Dispatchers.Main){gate.allow("write_file",args)}
             val second=pending()
             settings.edit().putString(ToolReviewPolicy.key,ToolReviewPolicy(ReviewMode.ReadOnly).encode()).apply()
-            second.answer.complete(true)
+            second.answer.complete(ReviewChoice.Once)
             assertFalse(withTimeout(3000){revoke.await()})
             assertFalse(withTimeout(3000){gate.allow("write_file",args)})
             assertNull(gate.pending)
@@ -80,9 +120,9 @@ class ToolReviewUiTest {
             first.cancelAndJoin()
             val current=pending()
             assertNotSame(cancelled,current)
-            assertFalse(cancelled.answer.complete(true))
+            assertFalse(cancelled.answer.complete(ReviewChoice.Once))
             assertFalse(second.isCompleted)
-            current.answer.complete(false)
+            current.answer.complete(ReviewChoice.Reject)
             assertFalse(withTimeout(3000){second.await()})
             assertNull(gate.pending)
             assertEquals(listOf(ReviewOutcome.Rejected,ReviewOutcome.Cancelled),history().map {it.outcome})
