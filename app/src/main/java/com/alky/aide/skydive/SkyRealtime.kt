@@ -1,6 +1,7 @@
 package com.alky.aide
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -54,8 +55,22 @@ internal fun skyRealtimeRequest(history:JSONArray,allowed:Set<String>):JSONObjec
     return JSONObject().put("type","response.create").put("response",response)
 }
 
+internal fun skyRealtimeFailure(error:JSONObject?):Exception {
+    val code=listOf("type","code","reason").joinToString(" "){error?.optString(it).orEmpty()}.lowercase()
+    return when {
+        code.contains("invalid_api_key") || code.contains("authentication") -> IllegalStateException("HTTP 401")
+        listOf("permission","policy","filter","forbidden","safety").any(code::contains) -> IllegalStateException("HTTP 403")
+        else->SkyRealtimeUnavailable()
+    }
+}
+
 internal fun skyRealtimeAnswer(response:JSONObject):JSONObject {
-    check(response.getString("status")=="completed"){"实时回复未完成"}
+    val status=response.getString("status")
+    if(status!="completed"){
+        val detail=response.optJSONObject("status_details")
+        check(status!="cancelled" && detail?.optString("type")!="cancelled"){"实时回复已停止"}
+        throw skyRealtimeFailure(detail?.optJSONObject("error") ?: detail)
+    }
     val output=response.getJSONArray("output")
     val calls=JSONArray()
     val text=StringBuilder()
@@ -71,7 +86,7 @@ internal fun skyRealtimeAnswer(response:JSONObject):JSONObject {
             else->error("实时模型返回未知操作")
         }
     }
-    check(text.isNotBlank() || calls.length()>0){"实时模型未返回结果"}
+    if(text.isBlank() && calls.length()==0)throw SkyRealtimeUnavailable()
     return msg("assistant",text.toString()).apply {if(calls.length()>0)put("tool_calls",calls)}
 }
 
@@ -90,31 +105,39 @@ internal class SkyRealtime(address:String,model:String,key:String,client:OkHttpC
                 require(text.length<=512*1024)
                 val event=JSONObject(text)
                 when(event.getString("type")){
-                    "error"->events.close(IllegalStateException("实时模型拒绝请求，请核对实时模型和接口"))
+                    "error"->events.close(skyRealtimeFailure(event.optJSONObject("error")))
                     "response.output_text.delta","response.done"->check(events.trySend(event).isSuccess)
                 }
             }catch(_:Exception){events.close(IOException());webSocket.cancel()}
         }
         override fun onClosing(webSocket:WebSocket,code:Int,reason:String){events.close(IOException())}
         override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){
-            events.close(if(response==null)IOException(t) else IllegalStateException("HTTP "+response.code))
+            events.close(when {
+                response==null->IOException(t)
+                response.isSuccessful->SkyRealtimeUnavailable() // Gateway returned ordinary HTTP.
+                else->IllegalStateException("HTTP "+response.code)
+            })
         }
     })
     private var waiting=false
     override suspend fun next(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?):JSONObject=withTimeout(45000){
-        check(!waiting && socket.send(skyRealtimeRequest(history,allowed).toString())){"实时连接已关闭"}
+        check(!waiting)
+        if(!socket.send(skyRealtimeRequest(history,allowed).toString()))throw SkyRealtimeUnavailable()
         waiting=true
         val partial=StringBuilder()
         var result:JSONObject?=null
         while(result==null){
-            val event=events.receive()
+            val event=if(partial.isEmpty()){
+                withTimeoutOrNull(12000){events.receive()} ?: throw SkyRealtimeUnavailable()
+            }else events.receive()
             when(event.getString("type")){
                 "response.output_text.delta"->{
                     partial.append(event.getString("delta"))
                     require(partial.length<=64000)
                     onText?.invoke(partial.toString())
                 }
-                "response.done"->result=skyRealtimeAnswer(event.getJSONObject("response"))
+                "response.done"->result=try {skyRealtimeAnswer(event.getJSONObject("response"))}
+                    catch(_:org.json.JSONException){throw SkyRealtimeUnavailable()}
             }
         }
         waiting=false

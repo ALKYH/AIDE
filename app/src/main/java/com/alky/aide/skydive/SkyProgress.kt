@@ -47,7 +47,8 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
         private set
     var checking=false
         private set
-    val label get()="已执行 $steps 步 · 请求 $requests 次"
+    var routeNotice=""
+    val label get()="已执行 $steps 步 · 请求 $requests 次"+if(routeNotice.isBlank())"" else " · $routeNotice"
     fun resume(){
         started=clock()
         recoveries=0

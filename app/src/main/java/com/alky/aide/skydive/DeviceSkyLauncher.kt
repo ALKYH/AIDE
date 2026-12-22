@@ -34,7 +34,7 @@ internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
     val chatModel:String=model,val channel:String="自动",val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
     val accessibility:Boolean=false,val binding:SkyBinding?=null,val plans:Boolean=false,val streamPlans:Boolean=true,
-    val controlsOnly:Boolean=true,val clientFactory:(()->TurnEngine)?=null,
+    val controlsOnly:Boolean=true,val clientFactory:((Boolean)->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
     })
@@ -166,6 +166,11 @@ internal fun SharedPreferences.controlsOnly()=getString("phone.share","off")!="o
 
 internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
     if(binding==null)return true
+    val provider=chatDigest("$engine:$endpoint")
+    if(chatModel!=offlineModel && endpoint.isNotBlank()){
+        if((prefs.getString("phone.realtime.$provider","off")=="on")!=realtime)return false
+        if(realtime && prefs.getString("phone.liveModel.$provider","gpt-realtime-2.1").orEmpty().trim()!=model)return false
+    }
     return prefs.phoneAccess()==(if(readOnly)phoneWatch else phoneControl) &&
         prefs.getString("phone.channel","自动")==channel && prefs.controlsOnly()==controlsOnly &&
         prefs.getString("url","")==endpoint && prefs.getString("modelEngine",ModelEngine.Native.name)==engine.name &&
@@ -230,12 +235,12 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             val provider=chatDigest("$engine:$endpoint")
             val live=configured && settings.getString("phone.realtime.$provider","off")=="on"
             val selected=if(live)settings.getString("phone.liveModel.$provider","gpt-realtime-2.1").orEmpty().trim() else model
-            if(live)skyRealtimeUrl(endpoint,selected) else if(configured)skyServiceUrl(engine,endpoint)
+            if(configured && (!live || runCatching {skyRealtimeUrl(endpoint,selected)}.isFailure))skyServiceUrl(engine,endpoint)
             val voice=settings.getString("phone.voice","off")=="on" && hasMicrophonePermission(context) && SpeechOptions(context).preferred!=null
             val debug=context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
             val config=SkyLaunch(voice,selected,endpoint,if(configured)key() else "",readOnly,engine,
                 chatModel=model,channel=settings.getString("phone.channel","自动").orEmpty(),
-                lowEffort=!live && "low" in effortLevels && settings.getString("phone.low."+chatDigest("$engine:$endpoint:$model"),"off")=="on",
+                lowEffort="low" in effortLevels && settings.getString("phone.low."+chatDigest("$engine:$endpoint:$model"),"off")=="on",
                 realtime=live,quickTap=quick,bargeIn=voice && SpeechOptions(context).preferred==SpeechEngine.Vosk && settings.getString("phone.barge","off")=="on",
                 controlsOnly=settings.controlsOnly(),accessibility=channel=="无障碍",binding=binding,streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
                 plans=settings.getString("phone.plan","on")=="on" && configured && (channel!="无障碍" || settings.controlsOnly()) && !readOnly)

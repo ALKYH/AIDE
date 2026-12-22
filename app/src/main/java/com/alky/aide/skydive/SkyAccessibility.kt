@@ -99,8 +99,8 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     }
     private fun inspect(pkg:String,uid:Int,key:String,collect:(Node,Rect)->Unit={_,_->}):Screen {
         val win=active()
-        val root=checkNotNull(win.root)
-        check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg)
+        val root=checkNotNull(win.root){skyStaleFrame}
+        check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg){skyStaleFrame}
         val w=size.x
         val h=size.y
         val top=bounds(win).top*800/h
@@ -136,7 +136,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             for(i in 0 until node.childCount)node.getChild(i)?.let {visit(it,depth+1)}
         }
         visit(root,0)
-        check(skyWindow(pkg,uid)==key)
+        check(runCatching {skyWindow(pkg,uid)}.getOrNull()==key){skyStaleFrame}
         return Screen(pkg,uid,key,lines.toString(),top,bottom,editor,bounds(win))
     }
     override suspend fun skyObserve(pkg:String,uid:Int,key:String):String {
