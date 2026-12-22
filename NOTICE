@@ -63,3 +63,7 @@ License notice included at app/src/main/assets/licenses/jna.txt.
 SwiftTerm (iOS terminal emulator)
 https://github.com/migueldeicaza/SwiftTerm
 MIT license and copyright notices: iosApp/AIDE/SwiftTerm-LICENSE.txt
+
+jsoup 1.21.2
+https://jsoup.org/
+MIT license included at app/src/main/assets/licenses/jsoup.txt.

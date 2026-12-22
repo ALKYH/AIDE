@@ -62,6 +62,7 @@ if (providers.gradleProperty("withCodex").orNull == "true") {
 }
 
 dependencies {
+    implementation("org.jsoup:jsoup:1.21.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
