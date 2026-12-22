@@ -84,6 +84,11 @@ class SkyDeviceRulesTest {
 
     private fun input(op:Int,x:Int=60,y:Int=432,text:String="Hello AIDE")=
         SkyDeviceRules.input(op,x,y,260,500,text,1080,2400)
+    @Test fun chineseIsNeverPassedToShell(){
+        assertTrue(input(3,text="上海 Tokyo，2026。").isEmpty())
+        for(text in listOf("测试\n文字","北京;id","验证码","上海\u202e北京","字".repeat(161)))
+            assertThrows(IllegalArgumentException::class.java){input(3,text=text)}
+    }
     @Test fun argumentsAreSeparateAndBounded(){
         assertEquals(listOf("/system/bin/input","tap","135","1297"),input(1))
         assertEquals("swipe",input(2)[1])

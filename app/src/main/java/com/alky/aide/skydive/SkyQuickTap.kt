@@ -49,11 +49,12 @@ internal object SkyKeypad {
         return keys.containsAll(operators) && (0..9).all {it.toString() in keys} &&
             frame.controls.lineSequence().any {it.startsWith("TextView ") && it.endsWith("] 0")}
     }
+    fun valid(keys:String)=keys.length<=18 && expression.matches(keys.replace('*','×').replace('/','÷'))
     fun plan(reply:String,frame:SkyFrame,pkg:String):String? {
         val data=runCatching {JSONObject(reply.trim().removePrefix("```json").removeSuffix("```").trim())}.getOrNull()
         if(data?.optString("status")!="keypad")return null
         val keys=data.optString("keys").replace('*','×').replace('/','÷')
-        if(data.opt("frame")!=frame.id || !available(pkg,frame) || keys.length>18 || !expression.matches(keys) ||
+        if(data.opt("frame")!=frame.id || !available(pkg,frame) || !valid(keys) ||
             keys.toSet().any {SkyQuickTap(it.toString(),1).resolve(frame)==null})throw SkyPause("算式或按键与当前计算器不匹配")
         return keys
     }

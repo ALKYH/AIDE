@@ -148,17 +148,24 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                 node?.performAction(direction.id)
             }
             3->{
-                val edit=checkNotNull(node)
-                val old=edit.text?.toString().orEmpty()
-                val start=edit.textSelectionStart.takeIf {it in 0..old.length} ?: old.length
-                val end=edit.textSelectionEnd.takeIf {it in start..old.length} ?: start
-                edit.performAction(Node.ACTION_SET_TEXT,Bundle().apply {
-                    putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,old.replaceRange(start,end,text))
-                })
+                targets.singleOrNull()?.insertSkyText(text)
             }
             else->service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         }
         check(ok==true){"控件不支持此操作，请手动完成后继续"}
         delay(180)
     }
+}
+
+internal fun Node.insertSkyText(value:String):Boolean {
+    SkyDeviceRules.validateText(value)
+    check(isVisibleToUser && isEnabled && isEditable && isFocused && !isPassword){"需要聚焦普通文本输入框"}
+    val old=if(android.os.Build.VERSION.SDK_INT>=26 && isShowingHintText)"" else text?.toString().orEmpty()
+    val start=textSelectionStart.takeIf {it in 0..old.length} ?: old.length
+    val end=textSelectionEnd.takeIf {it in 0..old.length} ?: start
+    val updated=old.replaceRange(minOf(start,end),maxOf(start,end),value)
+    check(updated.length<=4096 && (maxTextLength<=0 || updated.length<=maxTextLength)){"输入内容过长"}
+    return performAction(Node.ACTION_SET_TEXT,Bundle().apply {
+        putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,updated)
+    })
 }

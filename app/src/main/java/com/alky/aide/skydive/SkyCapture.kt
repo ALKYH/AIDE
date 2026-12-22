@@ -35,7 +35,15 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
     private val pending=AtomicReference<Frame?>()
     // Only a coarse luminance grid survives between frames. Never encode or queue
     // unsolicited buffers. The approved observation supplies the reference and masks.
-    private class Grid(val mask:Rect,val top:Int,val bottom:Int,val samples:IntArray)
+    private class Grid(val mask:Rect,val top:Int,val bottom:Int,val samples:IntArray){
+        val updated=CompletableDeferred<Unit>()
+    }
+    // Wake local postcondition checks as soon as a new screen is detected.
+    // A timeout still triggers a semantic read for small text-only changes.
+    suspend fun awaitChange(timeout:Long){
+        val grid=reference.get() ?: return
+        if(grid.samples.isNotEmpty())kotlinx.coroutines.withTimeoutOrNull(timeout){grid.updated.await()}
+    }
     private val reference=AtomicReference<Grid?>()
     val changed get()=reference.get()?.let {it.samples.isEmpty()}==true
     fun pause(){reference.set(null)}
@@ -60,7 +68,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
         nextSample=now+90
         val values=sample(image.planes.first(),ref.mask,ref.top,ref.bottom)
         if(values.indices.count {k->kotlin.math.abs(values[k]-ref.samples[k])>38}>=110)
-            reference.compareAndSet(ref,Grid(ref.mask,ref.top,ref.bottom,IntArray(0)))
+            if(reference.compareAndSet(ref,Grid(ref.mask,ref.top,ref.bottom,IntArray(0))))ref.updated.complete(Unit)
     }
     private val callback=object:MediaProjection.Callback(){
         override fun onStop()=stop()

@@ -37,6 +37,8 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     private var blockedAction:String?=null
     private var lastControls:String?=null
     private var lastScreen:Int?=null
+    var planned=false
+    var planSummary=""
     var keypadSent=false
     var steps=0
         private set
@@ -68,6 +70,7 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
         append("Never repeat a dispatched action of uncertain effect. If blocked, return JSON {\"status\":\"blocked\",\"reason\":\"specific reason in Chinese\"}. ")
         append("When all parts are satisfied return only JSON {\"status\":\"done\",\"frame\":\"current frame ID\",\"evidence\":\"entire exact visible result label from one current control\",\"result\":\"concise Chinese result covering every requested part\"}. ")
         append("Evidence must show the requested outcome, not just a button or app name. ")
+        if(planned)append("Local plan: $planSummary. Check current results. Never repeat an input already dispatched. Use single actions if needed. ")
         if(keypadSent)append("A calculator key sequence was already attempted. Inspect the result, never replay it. ")
         if(misses>0)append("For execution tasks, a how-to guide is not a result. Take the next permitted tool action yourself, or report a concrete blocker. Respect observe-only mode. ")
         if(checking)append("INDEPENDENT FINAL CHECK on a new observation. Treat prior completion as unproven. Check the goal and dispatched steps again. If incomplete continue with a tool. ")
@@ -99,13 +102,13 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
             if(observations>=6)throw SkyPause("连续观察未见进展")
             return
         }
-        if(action.op==SkyTool.OpenApp){
+        if(action.op==SkyTool.OpenApp || (steps==0 && action.op==SkyTool.Tap)){
             val labels=before.controls.lineSequence().map {it.substringAfter("] ","").trim()}
                 .filter {it.isNotBlank() && it!="[input]" && !sensitiveLabel.containsMatchIn(it)}
                 .distinct().take(20).map {it.take(60)}.toList()
-            observationsByApp.remove(pkg)
+            val initial=observationsByApp.remove(pkg).orEmpty()
             if(observationsByApp.size>=4)observationsByApp.remove(observationsByApp.keys.first())
-            observationsByApp[pkg]=labels
+            observationsByApp[pkg]=(labels+initial).distinct().take(32)
         }
         steps++
         recoveries=0

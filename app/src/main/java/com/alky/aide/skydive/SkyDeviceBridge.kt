@@ -123,6 +123,12 @@ internal object SkyDeviceRules {
         }.singleOrNull()
     }
 
+    private val plainText=Regex("""[\p{IsHan}A-Za-z0-9 .,!?_+@，。！？、：…《》“”（）·-]{1,160}""")
+    fun validateText(text:String){
+        require(text.length<=160 && plainText.matches(text) && !sensitiveLabel.containsMatchIn(text)){
+            "仅支持普通中文、英文、数字和常用标点，最多 160 字符"
+        }
+    }
     fun input(op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String,width:Int,height:Int,keyboardTop:Int=800):List<String> {
         require(width in 240..8192 && height in 240..8192)
         fun point(a:Int,b:Int):List<String>{
@@ -135,7 +141,9 @@ internal object SkyDeviceRules {
             1 -> listOf("tap")+point(x,y)
             2 -> listOf("swipe")+point(x,y)+point(endX,endY)+"360"
             3 -> {
-                require(text.matches(Regex("[A-Za-z0-9 .,!?_+@-]{1,160}"))){"设备模式仅支持普通英文、数字、空格和常用标点，最多 160 字符"}
+                validateText(text)
+                // Unicode input is exclusively an accessibility node operation.
+                if(text.any {it.code>127})return emptyList()
                 listOf("text",text.replace(" ","%s"))
             }
             4 -> listOf("keyevent","KEYCODE_BACK")
@@ -238,8 +246,14 @@ internal class SkyDeviceBridge(preferLive:Boolean=true) {
             check(++count<=1800 && attr("package")==pkg){"页面包含其他应用或过于复杂"}
             check(attr("password")=="false"){"检测到密码控件，已停止"}
             val role=attr("class").substringAfterLast('.')
-            val edit=role.contains("EditText")
-            if(edit && attr("focused")=="true")editor=true
+            val edit=role.contains("EditText") || attr("editable")=="true"
+            if(edit && attr("focused")=="true"){
+                editor=true
+                if(listOf("resource-id","hint","content-desc","text").any {
+                    val field=attr(it)
+                    field.contains("search",true) || field.contains("搜索") || field.contains("查找")
+                })lines.append("Focused search field\n")
+            }
             val label=if(edit)"[input]" else attr("text").ifBlank {attr("content-desc")}.take(90).replace(space," ")
             check(!sensitiveLabel.containsMatchIn(label)){"敏感页面，已停止"}
             if(lines.length>7800 || label.isBlank() && attr("clickable")!="true")continue
@@ -263,7 +277,7 @@ internal class SkyDeviceBridge(preferLive:Boolean=true) {
             ticket.compareAndSet(f,null)
             error("观察已中断")
         }
-        return JSONObject().put("live",liveConnected).put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.appTop).put("keyboardTop",f.keyboardTop).toString()
+        return JSONObject().put("editor",f.editor).put("live",liveConnected).put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.appTop).put("keyboardTop",f.keyboardTop).toString()
     }
     fun act(id:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String,caller:Int){
         val generation=epoch.get()
@@ -284,7 +298,11 @@ internal class SkyDeviceBridge(preferLive:Boolean=true) {
             val events=synchronized(treeLock){reader}
             fun dispatch(){
                 check(!cancelled && generation==epoch.get() && executing.compareAndSet(f,null)){"动作已中断"}
-                check(run(args).isBlank()){"系统未确认设备操作"}
+                if(op==3 && events!=null)events.insert(f.pkg,text)
+                else {
+                    check(args.isNotEmpty()){"中文输入需要实时控件通道或无障碍服务"}
+                    check(run(args).isBlank()){"系统未确认设备操作"}
+                }
             }
             if(events!=null)events.dispatch(op,::dispatch)
             else {dispatch();Thread.sleep(175)}
