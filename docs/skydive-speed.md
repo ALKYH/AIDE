@@ -63,6 +63,27 @@ Android 17 x86_64 模拟器，2 个虚拟 CPU、2 GiB RAM，1080 × 1920、480 d
 
 前三行通过 [SkyBridgeBenchmark](../app/src/androidTest/java/com/alky/aide/SkyBridgeBenchmark.kt) 在 shell 进程调用生产设备桥。计时包括动作前复核、输入、等待和新控件树读取。第四行使用安装后的应用和测试 APK，通过 [SkyBrokerTest](../app/src/androidTest/java/com/alky/aide/SkyBrokerTest.kt) 调用实际 Shizuku 服务，还验证了普通文本输入、滑动、返回、任务中断和受保护窗口拒绝。两类测试均不含投屏授权、JPEG 采集、网络、语音和模型推理。样本量较小，不据此推算端到端速度或实体机 P95。
 
+## 流式规划与跨应用对照
+
+在 Android 17 模拟器上使用 Shizuku、原生 Chat Completions 和真实在线模型。每次先停止三个应用，再从 AIDE 对话发出同一条自然语言请求。只在开始时确认应用范围和屏幕共享。测试文件和相册为本地构造的数据。
+
+1. 在 Fossify File Manager 1.6.5 点击 Search，输入 atlas，读取完整文件名 `atlas-37.txt`。
+2. 切换到 Fossify Gallery 1.14.3，从相册列表读取 `nebula-58`。
+3. 在 Fossify Calendar 1.12.2 翻到下个月。核对画面显示 January 2027，回到对话检查两项名称、编号之和 95 与月份。
+
+同一调试 APK 下，保持上游 SSE 请求不变，只切换本地是否等整份计划收齐。以下时间均为毫秒。以进入手机任务、首次读屏前的 `task-start` 为起点，不计用户授权和起始应用拉起。首步取首次 `dispatch-1`，表示交给设备桥进行复查和点击的时刻。收齐取 `plan-response-end`，本地结束取 `local-plan` 的日志时间。总计取 `verified` 的单调时钟耗时，包含独立模型复核和最后一次设备读屏。
+
+| 模型 | 模式 | 首步 | 计划收齐 | 本地结束 | 总计 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| gemini-3.5-flash-lite | 整包 | 2223 | 2199 | 6013 | 9113 |
+| gemini-3.5-flash-lite | 流式 | 1815 | 1973 | 5440 | 8365 |
+| gpt-6-luna | 整包 | 4624 | 4600 | 8126 | 19145 |
+| gpt-6-luna | 流式 | 4713 | 5645 | 8469 | 20906 |
+
+四次均完成五个设备动作，每次三次模型请求。流式两次分别提前 158 和 932 毫秒交给设备桥。后者在计划结束前 464 毫秒已经下发搜索词。两组总时长分别减少 748 毫秒和增加 1761 毫秒。后者两次结果判断与复核共用时 12118 毫秒，整包组为 10663 毫秒。每个组合只有一轮最终版实测，服务首包、生成速度、应用启动和复核耗时都有波动，不能据此推断稳定加速比例或实体机 P95。
+
+复测时，调试版的 studio 偏好 `phone.streamPlan` 设为 `off` 可切至整包，默认 `on`。发布版始终优先流式，关闭授权面板的「多步规划」可退回单步操作。规划只提交当前帧标识、按钮标签、任务及相关包名。首个完整的安全步骤可以先执行，搜索输入须等待配对的结果检查，尾行须等待完整响应。执行中断时丢弃剩余计划，已发生的操作不会撤销。无障碍通道、Realtime 与 Codex 后端未纳入本组测试。
+
 ## 复测与排查
 
 使用无私人信息的专用模拟器，安装 tools/skydive-demo、AIDE 调试版与测试 APK。启动 Shizuku 并授权 AIDE。每轮先重新打开 Sky Test，使计数器回到 Ready。运行 SkyBrokerTest 时提供测试参数 skyBroker=1、demoUid=演示应用实际 UID，验证快速路径时再传 expectLive=1。结果见 SkyQA 日志。直接对比设备桥时，SkyBridgeBenchmark 的参数依次为演示应用 UID 和 dump 或 live。

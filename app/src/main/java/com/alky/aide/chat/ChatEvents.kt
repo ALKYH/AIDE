@@ -13,7 +13,7 @@ internal const val truncatedReply="模型已达到输出上限，请从断点继
 internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject =
     readChatEvents(source,onText,{})
 
-internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(ContextUsage)->Unit,onProgress:()->Unit={}):JSONObject {
+internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(ContextUsage)->Unit,onProgress:()->Unit={},planOnly:Boolean=false):JSONObject {
     // Bound reads before readLine allocates an entire malformed, unterminated event.
     val reader=object:FilterReader(source){
         private var lineSize=0
@@ -69,7 +69,8 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
             }
         }
         val now=System.nanoTime()
-        if(text.length!=published && now-lastPublish>=120_000_000L){
+        if(planOnly)require(text.length<=skyPlanLimit){"手机操作计划过长"}
+        if(text.length!=published && (planOnly || now-lastPublish>=120_000_000L)){
             onText(text.toString());published=text.length;lastPublish=now
         }
         if(!choice.isNull("finish_reason")){
