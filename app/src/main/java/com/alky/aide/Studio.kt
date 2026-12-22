@@ -663,7 +663,7 @@ class Studio:ComponentActivity(){
                 status="配置完成后回到对话，发送已保留的任务"
             })
         fun openDevice(draft:String,keepDraft:Boolean=false){
-            if(SkyDeviceService.reveal(this)){status="已展开当前手机操作，请在浮窗内输入新要求";return}
+            if(draft.isBlank() && SkyDeviceService.reveal(this)){status="已展开当前手机操作";return}
             if(busy || preparingFiles){status="请等待当前任务结束";return}
             if(mode!=AgentMode.EXECUTE || apkProject || attachments.isNotEmpty() || deviceFiles.isNotEmpty()){
                 status="请在普通项目的执行模式下使用手机操作，先移除附件";return
@@ -671,6 +671,16 @@ class Studio:ComponentActivity(){
             if(sandbox.ready){status="请先断开调试应用";return}
             if(!toolReview.permitted(phoneTool,JSONObject().put("task",draft))){
                 status="工具安全规则已禁止手机操作";return
+            }
+            if(!keepDraft && phoneTool in currentGrants() &&
+                SkyDeviceService.submitChat(this,draft.trim(),endpoint,chosenModel,engine)){
+                input=""
+                status="已交给当前 Skydive 会话"
+                return
+            }
+            if(SkyDeviceService.reveal(this)){
+                status="当前会话忙碌或未开启连续对话，草稿已保留"
+                return
             }
             preservePhoneDraft=keepDraft
             deviceTask=draft.trim()
@@ -693,8 +703,13 @@ class Studio:ComponentActivity(){
                 if(queued==null)input="" else queue.accepted(queued)
                 return
             }
+            if(queued==null && !resumeGoal && !fromWorkspace && !compactCurrent && phoneTool in currentGrants()){
+                directPhoneTask(request)?.let {
+                    if(ToolReviewPolicy.decode(reviewRules).allowsDirectPhone()){openDevice(it);return}
+                }
+            }
             if(request.takeWhile {!it.isWhitespace()}=="/device"){
-                if(resumeGoal){status="请手动启动手机操作";return}
+                if(resumeGoal || queued!=null){status="请手动启动手机操作";return}
                 openDevice(request.removePrefix("/device"))
                 return
             }

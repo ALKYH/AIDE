@@ -39,7 +39,7 @@ internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:S
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
     val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
-    val accessibility:Boolean=false,val binding:SkyBinding?=null,
+    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,
     val clientFactory:(()->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
@@ -134,6 +134,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
     var overlay by remember {mutableStateOf(false)}
     var failure by remember {mutableStateOf("")}
     var pending by remember {mutableStateOf<SkyLaunch?>(null)}
+    var continuous by remember(task,handoff,selected){mutableStateOf(false)}
     var readOnly by remember {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     val configured=model.isNotBlank() && model!=offlineModel && endpoint.isNotBlank()
@@ -193,7 +194,8 @@ internal fun Context.skyTargets():List<SkyTarget> {
             }.onFailure {failure=it.message ?: "无法启动设备操作"}
         }else failure="未共享屏幕，任务尚未开始"
     }
-    val shortcut=!readOnly && quick=="on" && SkyQuickTap.parse(request)!=null
+    val loop=continuous && selected!=null && !readOnly && !standalone && !local && !realtime
+    val shortcut=!readOnly && quick=="on" && SkyQuickTap.parse(selected?.tapInstruction(request) ?: request)!=null
     val openOnly=if(follow && !readOnly)skyLaunchName(request)?.let {targets.resolveApp(it)} else null
     val standaloneIdle=request.isBlank() && !readOnly
     val canStart=!resolving && (handoff==null || request.isNotBlank()) && (local || configured || shortcut || standaloneIdle || openOnly!=null) && (follow || selected!=null) &&
@@ -233,8 +235,11 @@ internal fun Context.skyTargets():List<SkyTarget> {
             Text("不限请求次数，每 $skySegmentMinutes 分钟确认是否继续共享。模型报完成后会再次读屏核验，可能增加用量。",style=MaterialTheme.typography.bodySmall)
             if(follow && selected==null && request.isNotBlank() && openOnly==null && targets.firstRequestedApp(request)==null)
                 Text("请指定起始应用，或共享后自行切到目标应用。",style=MaterialTheme.typography.bodySmall)
-            SettingsSwitch("跨应用执行",follow,summary=if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
-            SettingsAction(if(follow)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
+            if(!standalone && !readOnly && !local && !realtime && selected!=null){
+                SettingsSwitch("连续对话操作",loop,summary="仅限「"+selected?.label+"」。完成后返回对话，共享保持开启。发送「手机操作：…」继续，空闲 4 分钟或长按浮标停止。"){continuous=it}
+            }
+            if(!loop)SettingsSwitch("跨应用执行",follow,summary=if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
+            SettingsAction(if(follow && !loop)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
                 ?: if(follow)"跟随当前前台 · 点此指定" else "点此选择应用",!resolving && pending==null){
                 search=""
                 picking=true
@@ -304,16 +309,16 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 val review=ToolReviewGate(settings)
                 check(review.permitted(phoneTool,org.json.JSONObject().put("task",request)) &&
                     review.deviceAllowed(SkyTool.Observe.wire,org.json.JSONObject())){"当前工具安全规则不允许自动手机操作"}
-                val target=if(follow)null else requireNotNull(selected)
+                val target=if(follow && !loop)null else requireNotNull(selected)
                 val token=if(local || !configured)"" else key()
                 if(realtime)skyRealtimeUrl(endpoint,selectedModel) else if(!local && configured)skyServiceUrl(engine,endpoint)
                 check(settings.getString("deviceMode",DeviceMode.STANDARD.name)==mode.name){"设备模式已改变，请重试"}
                 check(!voice || hasMicrophonePermission(context)){"请重新授权麦克风或关闭悬浮窗语音"}
                 check(binding==SkyBinding.current(context)){"当前对话已切换，请重新打开手机操作"}
-                val first=openOnly ?: selected ?: if(follow && !readOnly)targets.firstRequestedApp(request) else null
+                val first=target ?: openOnly ?: selected ?: if(follow && !readOnly)targets.firstRequestedApp(request) else null
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else selectedModel,
                     if(local)skyLocalEndpoint else if(configured)endpoint else "",token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,first,handoff,lowEffort,
-                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding)
+                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

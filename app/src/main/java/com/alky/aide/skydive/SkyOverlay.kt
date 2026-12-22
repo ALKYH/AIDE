@@ -455,6 +455,14 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     }
     private var closed=false
     fun reveal(){expandTools(true)}
+    fun returnToChat(){
+        if(closed)return
+        expandTools(false)
+        runCatching {
+            context.startActivity(Intent(context,Studio::class.java).setAction(TaskAlerts.route).putExtra("page",0)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }.onFailure {Toast.makeText(context,"请返回 AIDE 查看结果",Toast.LENGTH_SHORT).show()}
+    }
     fun show(){
         message.text=summary("连接中")
         wm.addView(panel,bar)

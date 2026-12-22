@@ -8,6 +8,22 @@ import org.junit.Test
 import java.io.StringWriter
 
 class SkydiveTest {
+    @Test fun explicitPhoneRequestsOnly(){
+        assertEquals("打开 Sky Test",directPhoneTask("请直接操作我的手机，打开 Sky Test"))
+        assertEquals("点击 Count",directPhoneTask("手机操作：点击 Count"))
+        assertEquals("tap Count",directPhoneTask("Skydive: tap Count"))
+        for(text in listOf("Skydive 如何工作", "如何操作手机", "手机操作 需要权限吗", "手机操作： ", "手机操作："+"字".repeat(1201)))
+            assertNull(directPhoneTask(text))
+    }
+
+    @Test fun quickTapIsBoundToExactAppAndAction(){
+        val app=SkyTarget("Sky Test","dev.aide.skytest",10121)
+        assertEquals(SkyQuickTap("Count",2),SkyQuickTap.parse(app.tapInstruction("打开 Sky Test，点击 Count 2 次")))
+        assertEquals("点击 Count",app.tapInstruction("进入 dev.aide.skytest，再点击 Count"))
+        for(text in listOf("打开 Sky，点击 Count","打开 Sky Test，点击 Count 6 次","打开 Sky Test，点击 Count，然后返回"))
+            assertEquals(text,app.tapInstruction(text))
+    }
+
     private class Device:SkydivePort {
         override val target="demo"
         var active=true
