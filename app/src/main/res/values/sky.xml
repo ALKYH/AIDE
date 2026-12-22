@@ -1,3 +1,3 @@
 <resources>
-    <string name="sky_access_description">仅在你启动的 phone-use 会话中读取前台控件，允许操作后可自动点击、滚动、输入和返回。模型任务会发送控件信息，开启屏幕共享才会发送截图。可从通知随时停止。</string>
+    <string name="sky_access_description">仅在你启动的 phone-use 会话中读取前台控件，允许操作后可自动点击、滚动、输入和返回。整理外部笔记会使用系统剪贴板，并向笔记应用分享图片。模型任务会发送控件信息，开启屏幕共享才会发送截图。可从通知随时停止。</string>
 </resources>

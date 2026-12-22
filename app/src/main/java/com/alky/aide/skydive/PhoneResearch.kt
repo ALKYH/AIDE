@@ -16,7 +16,8 @@ internal class PhoneResearch(
     private val client:()->TurnEngine,
     private val guard:()->Unit,
     private val show:(ReaderScreen)->Unit,
-    private val timing:(String)->Unit
+    private val timing:(String)->Unit,
+    private val device:DeviceResearch?=null
 ){
     private val web=ResearchHttp()
     private var keywords=emptyList<String>()
@@ -78,7 +79,7 @@ internal class PhoneResearch(
     private suspend fun select(goal:String,hits:List<ResearchHit>):List<ResearchHit>{
         val options=JSONArray()
         hits.forEachIndexed {i,h->options.put(JSONArray(listOf(i+1,h.url.host,h.title,h.description)))}
-        return model("""Select relevant sources from search results for this goal. Prefer primary sources, expertise, illustrated articles and complementary coverage. Exclude unrelated results, sales, social posts and spam. Rank up to 8 IDs across different websites. Return {"ids":[1,2,...]} or {"ids":[]} if unrelated.""",
+        return model("""Select relevant sources from search results for this goal. Use the article title and description. Prefer primary sources, museums, universities, reference works, illustrated articles and complementary coverage. Exclude unrelated results, sales, social posts and spam. Rank up to 8 IDs across different websites. Return {"ids":[1,2,...]} or {"ids":[]} if unrelated.""",
             JSONObject().put("goal",goal).put("searchResults",options)){reply->
             val ids=reply.getJSONArray("ids")
             (0 until minOf(8,ids.length())).mapNotNull {hits.getOrNull(ids.optInt(it)-1)}.distinct()
@@ -90,18 +91,7 @@ internal class PhoneResearch(
             guard()
             try {
                 val image=withTimeoutOrNull(2800){web.fetch(url,true)} ?: continue
-                val bytes=image.bytes
-                val opts=BitmapFactory.Options().apply {inJustDecodeBounds=true}
-                BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
-                val longest=maxOf(opts.outHeight,opts.outWidth)
-                val shortest=minOf(opts.outHeight,opts.outWidth)
-                if(shortest<150 || longest>14000 || longest>shortest*4)continue
-                opts.inJustDecodeBounds=false
-                while(longest/opts.inSampleSize.coerceAtLeast(1)>1100)opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
-                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts) ?: continue
-                val jpeg=ByteArrayOutputStream()
-                try {if(!bitmap.compress(Bitmap.CompressFormat.JPEG,82,jpeg))continue}finally {bitmap.recycle()}
-                return@withTimeoutOrNull ResearchImage(image.url,Base64.encodeToString(jpeg.toByteArray(),Base64.NO_WRAP))
+                researchImage(image.url,image.bytes)?.let {return@withTimeoutOrNull it}
             }catch(e:CancellationException){throw e}catch(_:Exception){continue}
         }
         null
@@ -115,8 +105,8 @@ internal class PhoneResearch(
             ResearchClip(page,image)
         }catch(e:CancellationException){throw e}catch(_:Exception){null}
     }
-    private fun enough(clips:List<ResearchClip>,illustrated:Boolean)=clips.map {ResearchWeb.domain(it.page.hit.url)}.distinct().size>=2 &&
-        (!illustrated || clips.mapNotNull {it.image?.jpeg}.distinct().size>=2)
+    private fun enough(clips:List<ResearchClip>,illustrated:Boolean,count:Int=2)=clips.map {ResearchWeb.domain(it.page.hit.url)}.distinct().size>=2 &&
+        (!illustrated || clips.mapNotNull {it.image?.jpeg}.distinct().size>=count)
 
     private suspend fun browse(hits:List<ResearchHit>,clips:MutableList<ResearchClip>,illustrated:Boolean)=coroutineScope {
         val initial=clips.size
@@ -181,7 +171,7 @@ internal class PhoneResearch(
         val pictures=if(illustrated)"Choose at least TWO different sources with image=true. " else ""
         val guidance=if(pairs.isEmpty())"" else "Use both IDs of one suitable pair in the sections: ${pairs.take(8)}. "
         val pair=pairs.firstOrNull()?.removeSurrounding("[","]")?.split(",") ?: listOf("1","2")
-        val (note,draft)=model("""Write a useful, accurate Chinese research note. Answer ALL parts of the actual goal, comparing ALL requested subjects and concrete facts. For a causal question, explain the mechanism and not just prerequisites. Preserve scientific terms and units accurately. Use only supplied passages, no invention or copying. Use 2-5 sections with evidence across 2 or more different websites. $pictures${guidance}Each section needs its most supporting source and paragraph ID (one-based). Each text is 60-170 Chinese characters. No markdown, inline citations or URLs. Never present missing evidence as fact. Return {"title":"...","intro":"...","sections":[{"heading":"...","text":"...","source":${pair[0]},"paragraph":1},{"heading":"...","text":"...","source":${pair[1]},"paragraph":1}],"conclusion":"..."}.""",
+        val (note,draft)=model("""Write a useful, accurate Chinese research note. Omit app names, formatting and workflow instructions from the actual prose. Answer ALL parts of the actual goal, comparing ALL requested subjects and concrete facts. For a causal question, explain the mechanism and not just prerequisites. Preserve scientific terms and units accurately. Use only supplied passages, no invention or copying. Use 2-5 sections with evidence across 2 or more different websites. $pictures${guidance}Each section needs its most supporting source and paragraph ID (one-based). Each text is 60-170 Chinese characters. No markdown, inline citations or URLs. Never present missing evidence as fact. Return {"title":"...","intro":"...","sections":[{"heading":"...","text":"...","source":${pair[0]},"paragraph":1},{"heading":"...","text":"...","source":${pair[1]},"paragraph":1}],"conclusion":"..."}.""",
             JSONObject().put("goal",goal).put("missingFromPriorDraft",feedback).put("sources",sources)){json->
             try {ResearchNote.parse(json,clips,illustrated) to json}
             catch(e:IllegalArgumentException){
@@ -203,8 +193,9 @@ internal class PhoneResearch(
         }
         if(remaining.length()==0)throw ResearchIssue("其他网站未提供可用的补充资料")
         timing("supplement")
-        return model("""Add one complementary Chinese section from the supplied unused articles. Verify or deepen an actual point in the goal without repeating the draft. Choose the article's original id and one-based paragraph. Do not fabricate any claim. Return {"heading":"...","text":"...","source":2,"paragraph":1} or {} if unsupported.""",
+        return model("""用简体中文撰写一个补充段落，不能直接摘抄英文。Add one complementary Chinese section from the supplied unused articles. Verify or deepen an actual point in the goal without repeating the draft. Choose the article's original id and one-based paragraph. Do not fabricate any claim. Return {"heading":"...","text":"...","source":2,"paragraph":1} or {} if unsupported.""",
             JSONObject().put("goal",goal).put("draft",rows).put("sources",remaining)){extra->
+            if(extra.length()==0)throw ResearchIssue("缺少独立的补充资料")
             val index=extra.getInt("source")-1
             require((0 until remaining.length()).any {remaining.getJSONObject(it).getInt("id")==index+1}){"source-id"}
             val amended=JSONObject(draft.toString())
@@ -225,8 +216,11 @@ internal class PhoneResearch(
 
     suspend fun run(goal:String):ResearchNote {
         val illustrated=ResearchGoal.illustrated(goal)
+        val requested=if(device!=null && illustrated)ResearchGoal.requestedPictures(goal) else 2
+        val desired=requested ?: 2
+        if(desired>3)throw ResearchIssue("当前一次最多核验三张不同配图")
         report("提炼主题与关键词")
-        val plan=model("""Plan web research to fulfill the user goal. Give three DIFFERENT concise public search queries. First: a concise English query (3-6 words), covering the key subjects, no filler or question words. Second: Chinese equivalent. Third: short English alternative. Also list up to 12 English content keywords to locate key factual paragraphs, and up to 6 Chinese terms. Omit private data, URLs or credentials. Return {"queries":["...","...","..."],"terms":["...","..."]}.""",JSONObject().put("goal",goal)){o->
+        val plan=model("""Plan web research to fulfill the user goal. Give three DIFFERENT concise public search queries. First: a concise English encyclopedia topic (2-4 words) for the principal subject, no filler or question words. Second: Chinese equivalent. Third: a targeted English alternative covering the other aspects. Never include app names or note format. Also list up to 12 English content keywords to locate key factual paragraphs, and up to 6 Chinese terms. Omit private data, URLs or credentials. Return {"queries":["...","...","..."],"terms":["...","..."]}.""",JSONObject().put("goal",goal)){o->
             val q=o.getJSONArray("queries")
             val terms=o.getJSONArray("terms")
             (0 until minOf(q.length(),3)).map {q.getString(it).trim()}.filter(ResearchGoal::validQuery).distinct().also {require(it.size>=2)} to
@@ -246,29 +240,60 @@ internal class PhoneResearch(
                 .distinctBy {it.url}.map {it to terms.count {word->it.title.contains(word,true)}}
                 .filter {it.second>0}.sortedByDescending {it.second}.take(8).map {it.first}
             val extra=queries.getOrElse(2){queries[1]}
-            val lookup=when(round){
-                0->queries
-                1->listOf(extra,queries.first())
+            val needsPhoto=device!=null && illustrated && enough(clips,false) && !enough(clips,true,desired)
+            val lookup=if(needsPhoto){
+                report("搜索带配图的资料")
+                val keyword=if(round==1)queries.first() else extra
+                listOf(keyword.take(88)+" photos",queries[1].take(88)+" 图片",queries.first())
+            }else when(round){
+                0->if(device==null)queries else listOf(extra,queries[1],queries.first())
+                1->if(device==null)listOf(extra,queries.first()) else listOf(queries.first(),extra,queries[1])
                 else->listOf(queries[1],extra)
             }
-            val results=(follow+search(lookup)).distinctBy {it.url}
+            val results=if(device==null)(follow+search(lookup)).distinctBy {it.url}
+                else device.search(lookup).filterNot {it.url.toString() in seen}
             if(results.isNotEmpty() && (round==2 || results.any {relevance(it)>0})){
                 val selected=select(goal+"\n"+feedback,results)
                 timing("selected-${selected.size}")
-                if(selected.isNotEmpty())browse(selected,clips,illustrated)
+                if(device!=null){
+                    val initial=clips.size
+                    val ranked=device.prioritized(selected,illustrated)
+                    val distinct=ranked.distinctBy {ResearchWeb.domain(it.url)}
+                    for(hit in (distinct+ranked).distinct()){
+                        guard()
+                        if(!seen.add(hit.url.toString()))continue
+                        val clip=device.visit(hit,illustrated && clips.mapNotNull {it.image?.jpeg}.distinct().size<desired) ?: continue
+                        if(clips.none {it.page.hit.url==clip.page.hit.url})clips+=clip
+                        timing("article-${clips.size}-image-${clip.image!=null}")
+                        if(enough(clips,illustrated,desired) && clips.size>initial)break
+                        if(round==2 && requested==null && enough(clips,true,1))break
+                    }
+                }else if(selected.isNotEmpty())browse(selected,clips,illustrated)
             }
-            if(!enough(clips,illustrated))continue
+            // After a second search, a single illustration suffices for an unnumbered request.
+            if(!enough(clips,illustrated,if(round==0)desired else requested ?: 1))continue
             report("整理笔记 · 核对引文")
             val ordered=clips.sortedWith(compareByDescending<ResearchClip> {it.image!=null}.thenByDescending {relevance(it.page.hit)})
             val material=(ordered.distinctBy {ResearchWeb.domain(it.page.hit.url)}+ordered)
                 .distinctBy {it.page.hit.url}.take(7).map {ranked(it,terms)}
-            val result=try {write(goal,material,illustrated,feedback)}catch(e:ResearchIssue){
+            // Native editors keep an independent attachment strip. The photos
+            // need not illustrate exactly the two strongest written citations.
+            var result=try {write(goal,material,illustrated && device==null,feedback)}catch(e:ResearchIssue){
                 if(round>=2)throw e
                 feedback="请使用不同来源和有效段落编号"
                 continue
             }
             report("检查是否回答全部问题")
             feedback=review(goal,result)
+            if(feedback.isNotEmpty() && device!=null && round==0){
+                // Revision is faster than another app round trip when the relevant
+                // passages are already available. Still require an independent review.
+                timing("revise")
+                try {
+                    result=write(goal,material,false,feedback)
+                    feedback=review(goal,result)
+                }catch(_:ResearchIssue){/* keep the original gap for a new search */}
+            }
             if(feedback.isEmpty()){
                 guard()
                 timing("completed-${result.sites.size}-images-${result.images}")
@@ -277,7 +302,21 @@ internal class PhoneResearch(
             timing("needs-evidence")
         }
         if(!enough(clips,false))throw ResearchIssue("没有读到两个独立网站的有效正文，请更换关键词或检查网络")
-        if(!enough(clips,illustrated))throw ResearchIssue("已读到正文，但没有取得两张不同的配图，图文笔记尚未完成")
+        if(!enough(clips,illustrated,requested ?: 1))throw ResearchIssue("已读到正文，但没有取得足够的配图，图文笔记尚未完成")
         throw ResearchIssue("笔记未通过核对 · "+feedback.substringBefore('\n').take(180))
     }
+}
+
+internal fun researchImage(url:okhttp3.HttpUrl,bytes:ByteArray):ResearchImage? {
+    val opts=BitmapFactory.Options().apply {inJustDecodeBounds=true}
+    BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+    val longest=maxOf(opts.outHeight,opts.outWidth)
+    val shortest=minOf(opts.outHeight,opts.outWidth)
+    if(shortest<150 || longest>14000 || longest>shortest*4)return null
+    opts.inJustDecodeBounds=false
+    while(longest/opts.inSampleSize.coerceAtLeast(1)>1100)opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
+    val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts) ?: return null
+    val jpeg=ByteArrayOutputStream()
+    try {if(!bitmap.compress(Bitmap.CompressFormat.JPEG,82,jpeg))return null}finally {bitmap.recycle()}
+    return ResearchImage(url,Base64.encodeToString(jpeg.toByteArray(),Base64.NO_WRAP))
 }

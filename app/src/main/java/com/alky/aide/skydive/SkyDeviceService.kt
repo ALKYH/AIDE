@@ -692,6 +692,26 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox,initial:Sky
                 }else null
                 val round=async {
                     try {
+                        if(!port.config.readOnly && ResearchGoal.onDevice(task)){
+                            val prefs=port.context.getSharedPreferences("studio",0)
+                            val policy=ToolReviewGate(prefs)
+                            fun checkTask(){
+                                port.checkDevice()
+                                check(port.config.validFor(prefs) && policy.permitted(phoneTool,JSONObject().put("task",task)) &&
+                                    listOf(SkyTool.Observe,SkyTool.Type,SkyTool.Tap,SkyTool.Back,SkyTool.Swipe,SkyTool.OpenApp)
+                                        .all {policy.deviceAllowed(it.wire,JSONObject())}){"任务权限已改变"}
+                            }
+                            port.reset()
+                            val response=try {
+                                withTimeout(180000){
+                                    DeviceResearch(port.context,port.overlay,port.screen,port.config,::checkTask).execute(task)
+                                }
+                            }catch(e:ResearchIssue){
+                                "尚未完成 · "+e.explanation
+                            }
+                            publish(response)
+                            return@async if(response.startsWith("尚未完成"))"本轮已停止 · $response" else "助手 · $response"
+                        }
                         if(!port.config.readOnly && ResearchGoal.matches(request)){
                             val browser=withContext(Dispatchers.Main.immediate){
                                 ResearchRun.start(port.context,port.config,request,inService=true)

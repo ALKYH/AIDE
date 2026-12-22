@@ -460,6 +460,36 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         title="AIDE Pointer"
     }
     private var closed=false
+    // Focus a visible window briefly for the explicit browser Copy image action.
+    // Never read pre-existing clipboard data or accept a foreign provider.
+    suspend fun copiedImage(browser:SkyTarget,since:Long):android.net.Uri?=withContext(Dispatchers.Main.immediate){
+        val cm=context.getSystemService(android.content.ClipboardManager::class.java)
+        val prompt=TextView(context).apply {
+            text="正在粘贴浏览器图片";setTextColor(ink);background=round(paper)
+            setPadding(dp(18),dp(12),dp(18),dp(12))
+        }
+        val p=params(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT).apply {
+            flags=LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            gravity=Gravity.CENTER
+        }
+        if(closed)return@withContext null
+        wm.addView(prompt,p)
+        try{
+            repeat(16){
+                delay(65)
+                if(!prompt.hasWindowFocus())return@repeat
+                val description=cm.primaryClipDescription ?: return@repeat
+                if(description.timestamp<since || !description.hasMimeType("image/*"))return@repeat
+                val clip=cm.primaryClip ?: return@repeat
+                if(clip.itemCount!=1 || clip.description.timestamp<since)return@repeat
+                val uri=clip.getItemAt(0).uri ?: return@repeat
+                if(uri.scheme=="content" && uri.authority?.let {
+                    context.packageManager.resolveContentProvider(it,0)?.applicationInfo?.uid
+                }==browser.uid)return@withContext uri
+            }
+            null
+        }finally{wm.removeViewImmediate(prompt)}
+    }
     fun reveal(){expandTools(true)}
     fun returnToChat(){
         if(closed)return

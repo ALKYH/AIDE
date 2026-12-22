@@ -18,6 +18,9 @@
  <permission android:name="com.alky.aide.permission.DEBUG_PROJECT" android:protectionLevel="signature"/>
  <uses-permission android:name="com.alky.aide.permission.DEBUG_PROJECT"/>
  <queries>
+     <intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>
+     <intent><action android:name="android.intent.action.SEND_MULTIPLE"/><data android:mimeType="image/jpeg"/></intent>
+     <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="text/plain"/></intent>
      <intent><action android:name="android.speech.RecognitionService"/></intent>
      <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent>
      <package android:name="com.termux"/>
