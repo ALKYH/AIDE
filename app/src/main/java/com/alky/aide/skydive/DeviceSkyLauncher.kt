@@ -241,7 +241,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
         !ready -> "请启用无障碍或授权 Shizuku"
         else -> ""
     }
-    WorkspaceDialog(::close,if(picking)"选择目标应用" else if(standalone)"Skydive" else "手机操作",text={
+    WorkspaceDialog(::close,if(picking)"选择目标应用" else if(standalone)"phone-use" else "手机操作",text={
         if(picking){
             Column {
                 AideInput(search,{search=it},hint="搜索应用名称或包名",clearable=true)

@@ -41,7 +41,7 @@ internal enum class SkyTool(val wire:String, val grant:String, val purpose:Strin
     private fun maximum(field:String)=if(field.endsWith("x",true))479 else 799
 
     fun parse(args:JSONObject):SkyAction {
-        require(args.keys().asSequence().toSet()==fields.toSet()){"Skydive 参数不匹配"}
+        require(args.keys().asSequence().toSet()==fields.toSet()){"phone-use 参数不匹配"}
         val coords=mutableMapOf<String,Int>()
         for(field in fields) {
             val value=args.get(field)
@@ -59,8 +59,8 @@ internal enum class SkyTool(val wire:String, val grant:String, val purpose:Strin
 }
 
 internal fun skyRequest(request:String):String? {
-    val command="/skydive"
-    if(request.takeWhile { !it.isWhitespace() }!=command)return null
+    val command=request.takeWhile { !it.isWhitespace() }
+    if(command!="/phone-use" && command!="/skydive")return null
     return request.drop(command.length).trim().ifBlank {"观察当前调试应用，描述可见控件，不执行操作。"}
 }
 
@@ -89,10 +89,10 @@ internal class SkydiveTurn(private val port:SkydivePort, private val clock:()->L
     fun stop(){stopped=true;previous=null}
     fun checkLive(tool:SkyTool=SkyTool.Observe) {
         check(!stopped && SkyTool.Observe in grants && tool in grants &&
-            port.authorized(SkyTool.Observe) && port.authorized(tool)){"Skydive 已停用或权限已变化"}
+            port.authorized(SkyTool.Observe) && port.authorized(tool)){"phone-use 已停用或权限已变化"}
     }
     suspend fun execute(callId:String, name:String, args:JSONObject, approve:suspend (SkyPrompt)->Boolean):SkyReceipt {
-        check(callId.isNotBlank() && seen.add(callId)){"重复的 Skydive 调用"}
+        check(callId.isNotBlank() && seen.add(callId)){"重复的 phone-use 调用"}
         val tool=SkyTool.entries.single {it.wire==name}
         checkLive(tool)
         val action=tool.parse(args)
@@ -112,7 +112,7 @@ internal class SkydiveTurn(private val port:SkydivePort, private val clock:()->L
             }
             if(!approve(SkyPrompt(port.target+"\n"+detail,before,action))){
                 stop()
-                error("单步操作未获确认，已停止 Skydive")
+                error("单步操作未获确认，已停止 phone-use")
             }
             currentCoroutineContext().ensureActive()
             checkLive(tool)

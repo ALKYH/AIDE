@@ -140,7 +140,7 @@ internal data class ToolReviewPolicy(
             "skydive_open_app" -> setOf("operate_phone")
             else -> emptySet()
         }
-        // Every Skydive action returns a fresh frame, even when the caller requested only input.
+        // Every phone-use action returns a fresh frame, even when the caller requested only input.
         if(name.startsWith("skydive_") && rule("sandbox_frame")==ToolRule.Block)
             return block("已禁止获取操作后的画面。")
         if(rule(id)==ToolRule.Block || linked.any {rule(it)==ToolRule.Block})

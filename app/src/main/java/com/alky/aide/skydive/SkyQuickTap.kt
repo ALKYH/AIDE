@@ -26,7 +26,7 @@ internal data class SkyQuickTap(val label:String,val count:Int){
 }
 
 // A direct request is always user text, never a tool result or an assistant reply.
-private val phonePrefix=Regex("""^(?:(?:手机操作|操作手机|Skydive)[：:]|(?:请直接操作我的手机|请操作我的手机|帮我操作手机)[：:，, ])(.+)$""",RegexOption.IGNORE_CASE)
+private val phonePrefix=Regex("""^(?:(?:手机操作|操作手机|phone-use|Skydive)[：:]|(?:请直接操作我的手机|请操作我的手机|帮我操作手机)[：:，, ])(.+)$""",RegexOption.IGNORE_CASE)
 internal fun directPhoneTask(text:String):String?=phonePrefix.matchEntire(text.trim())
     ?.groupValues?.get(1)?.trim()?.takeIf {it.length in 1..1200}
 

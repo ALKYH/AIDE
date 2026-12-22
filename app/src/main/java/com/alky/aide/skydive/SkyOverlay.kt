@@ -421,7 +421,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private val bar=params(dp(52),LayoutParams.WRAP_CONTENT).apply {
         x=anchorX
         y=anchorY
-        title="AIDE Skydive"
+        title="AIDE phone-use"
     }
     private val cursor=object:View(context){
         val paint=Paint(Paint.ANTI_ALIAS_FLAG)

@@ -21,7 +21,7 @@ internal data class SkyBinding(val project:String,val thread:String){
         if(current(context)!=this@SkyBinding || task.isBlank())return@withContext
         val prefs=context.getSharedPreferences(projectPrefs(project),0)
         val before=prefs.getString("chat","").orEmpty()
-        val pair=encodeChatLine("你 · "+task)+"\n\n"+encodeChatLine("助手 · Skydive · "+result.removePrefix("助手 · "))
+        val pair=encodeChatLine("你 · "+task)+"\n\n"+encodeChatLine("助手 · phone-use · "+result.removePrefix("助手 · "))
         prefs.edit().putString("chat",if(before.isEmpty())pair else before+"\n\n"+pair)
             .putLong("seen."+thread,System.currentTimeMillis()).apply()
     }
