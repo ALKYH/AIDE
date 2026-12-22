@@ -3,14 +3,12 @@ package com.alky.aide
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
@@ -96,10 +94,8 @@ val studioSkills=listOf(
                     if(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review")
                         Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     val draft=rememberSpeechDraft(input,edit)
-                    BasicTextField(draft.field,draft.change,Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=10.dp).semantics {contentDescription="消息"},
-                        maxLines=5,textStyle=chatBody().copy(color=MaterialTheme.colorScheme.onSurface),
-                        cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
-                        decorationBox={inner->Box{if(input.isEmpty())Text(if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",style=chatBody(),color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
+                    ChatDraftField(draft,"消息",if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",
+                        5,Modifier.fillMaxWidth().padding(horizontal=7.dp,vertical=10.dp))
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
@@ -130,8 +126,12 @@ val studioSkills=listOf(
         }
     }
     if(c!=null)ChatActionSheet(actionsOpen,c,input,edit){actionsOpen=false}
-    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=sheetOpen,title="模型服务",
-        onDismissRequest={sheetOpen=false},insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
+    ModelSheet(sheetOpen,{sheetOpen=false},modelForm)
+}
+
+@Composable internal fun ModelSheet(open:Boolean,close:()->Unit,modelForm:@Composable ()->Unit){
+    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title="模型服务",
+        onDismissRequest=close,insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
         Column(Modifier.fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),

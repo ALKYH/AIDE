@@ -238,8 +238,9 @@ internal class ConversationRows {
         derivedStateOf {detailsIndex>=0 && list.layoutInfo.visibleItemsInfo.none {it.index==detailsIndex}}
     }
     if((!follow && toolDetails==null) || detailsOffscreen)Box(Modifier.align(Alignment.BottomEnd).padding(bottom=bottomInset).padding(6.dp)){
-        WorkbenchButton({toolDetails=null;follow=true},emphasis=WorkbenchEmphasis.Secondary){
-            Glyph("down",15);Text("回到最新")
+        Surface(shape=androidx.compose.foundation.shape.CircleShape,
+            color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=3.dp){
+            ActionIcon("down","回到底部"){toolDetails=null;follow=true}
         }
     }
     }

@@ -11,13 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,12 +28,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 @Composable internal fun FirstRunGuide(ws:Workspace,guide:SharedPreferences,modifier:Modifier,
-    logoModifier:Modifier=Modifier,finish:()->Unit){
+    logoModifier:Modifier=Modifier,finish:(generate:Boolean)->Unit){
     val host=LocalActivity.current as ComponentActivity
     var stepValue by pref(guide,"step","0")
     val step=stepValue.toIntOrNull()?.coerceIn(0,2) ?: 0
@@ -79,11 +74,26 @@ import java.util.Locale
         if(job!=null)expireGuideRequest(guide,job,env)
     }
     fun go(to:Int){note="";stepValue=to.toString()}
-    fun leave(){guide.edit().remove("step").apply();finish()}
+    val sourceProject=ws.preferences.getString("projectType","")!="apk"
+    val catalog by pref(ws.preferences,"scheme.catalog","[]")
+    val schemes=remember(catalog,step==2){
+        if(step==2)runCatching {schemeCatalog(catalog)}.getOrDefault(builtinSchemes) else builtinSchemes
+    }
+    val saved by pref(ws.preferences,"scheme.selection","android")
+    var choice by rememberSaveable(ws.projectId,saved){mutableStateOf(saved)}
+    val selected=schemes.firstOrNull {it.id==choice} ?: schemes.first()
+    val job by pref(ws.preferences,"scheme.job","")
+    val canChoose=sourceProject && job.isEmpty()
+    fun leave(generate:Boolean=false){
+        if(step==2 && canChoose && !generate && selected.id!=saved)
+            ws.preferences.edit().putString("scheme.selection",selected.id).apply()
+        guide.edit().remove("step").apply()
+        finish(generate)
+    }
     val backProgress=rememberBackPreview(step>0){go(step-1)}
-    val titles=listOf("准备你的工作区","连接构建环境","选择开发工具")
+    val titles=listOf("准备你的工作区","连接构建环境","生成你的工具链")
     val subtitles=listOf("编辑和 Git 可以直接使用。构建和安装应用时，需要以下权限。",
-        "命令行可按需部署内置 Bash。编译 Kotlin 项目需要完整 Termux、JDK 和 Android SDK。","仅在分析或修改已有 APK 时需要。现在下载，或等第一次用到时再下载。")
+        "命令行可按需部署内置 Bash。编译 Kotlin 项目需要完整 Termux、JDK 和 Android SDK。","选用现有方案，或让助手按需生成。之后可在「产出 → 构建 → 工具链」切换。")
     MiuixPanelStyle {Surface(modifier.backPreview(backProgress),color=MaterialTheme.colorScheme.surface){
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal=24.dp),
             horizontalAlignment=Alignment.CenterHorizontally){
@@ -102,7 +112,7 @@ import java.util.Locale
                 Spacer(Modifier.height(28.dp))
                 PanelSwap(step,direction={from,to->to.compareTo(from)}){page->
                     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Text(listOf("1 / 3   设备权限","2 / 3   开发环境","3 / 3   按需下载")[page],
+                        Text(listOf("1 / 3   设备权限","2 / 3   开发环境","3 / 3   构建方案")[page],
                             style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                         Text(titles[page],Modifier.semantics {heading()},style=MaterialTheme.typography.headlineMedium)
                         Text(subtitles[page],style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -160,7 +170,24 @@ import java.util.Locale
                                     if(env !in setOf("checking","installing"))WorkbenchButton({environment(false)}){Text("重新检测")}
                                 }
                             }
-                            else->listOf(OptionalTool.JADX,OptionalTool.APKTOOL).forEach {tool->key(tool){GuideTool(ws,tool)}}
+                            else->if(!sourceProject){
+                                GuideItem("files","切换到源码项目","在源码项目的「产出 → 构建」中选择或生成工具链。"){}
+                            }else{
+                                SettingsCard {
+                                    SettingsChoice("现有方案",schemes.map {it.name},selected.name,enabled=canChoose,
+                                        startAction={Box(Modifier.padding(end=12.dp)){Glyph("tools",20)}}){name->
+                                        choice=schemes.first {it.name==name}.id
+                                    }
+                                    val steps=selected.steps.joinToString(" → "){it.title}
+                                    SettingsInfo(selected.engine.title,steps.ifBlank {"选择构建模板，配置签名并生成 APK。"},"play")
+                                }
+                                SettingsCard {
+                                    SettingsLink("skill","AI 生成方案","描述语言、构建步骤和产物，预览后再保存。",enabled=canChoose){leave(true)}
+                                }
+                                Text(if(canChoose)"选择现有方案无需联网。生成新方案需配置在线模型，保存后不会自动执行。"
+                                    else "工具链正在运行，完成后可在产出页切换方案。",style=MaterialTheme.typography.bodySmall,
+                                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         if(note.isNotBlank())Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(12.dp))
@@ -173,7 +200,7 @@ import java.util.Locale
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     if(step>0)WorkbenchButton({go(step-1)}){Text("上一步")} else Spacer(Modifier.width(1.dp))
-                    if(step<2)WorkbenchButton(::leave){Text("稍后设置")}
+                    if(step<2)WorkbenchButton({leave()}){Text("稍后设置")}
                 }
             }
         }
@@ -185,24 +212,5 @@ import java.util.Locale
         top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=detail,
             startAction={Box(Modifier.padding(end=12.dp)){Glyph(icon,20,tint=MaterialTheme.colorScheme.primary)}},
             endActions={action()})
-    }
-}
-
-@Composable private fun GuideTool(ws:Workspace,tool:OptionalTool){
-    val context=ws.context
-    val prefs=ToolDownloads.prefs(context)
-    val saved by pref(prefs,"active."+tool.name,"")
-    val activity by ToolDownloads.activity.collectAsState()
-    val job=activity[tool]
-    val local=remember(saved){ToolDownloads.local(context,tool)}
-    val size=ToolDownloads.downloadSize(context,tool)
-    val detail=when {
-        job?.busy==true->job.label+if(job.received>0)" · %.1f MiB".format(Locale.ROOT,job.received/1048576.0) else ""
-        local!=null->"已就绪 · "+local.version
-        job!=null->job.label
-        else->tool.purpose+" · %.1f MiB".format(Locale.ROOT,size/1048576.0)
-    }
-    GuideItem("code",tool.title,detail){
-        if(local!=null)Glyph("check",20,"已下载") else WorkbenchButton({ToolDownloads.fetch(context,tool)},enabled=job?.busy!=true){Text("下载")}
     }
 }

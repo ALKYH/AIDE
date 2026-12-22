@@ -32,6 +32,77 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun generatedSchemeRequiresPreviewAndManualSave(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val id=java.util.UUID.randomUUID().toString()
+        val ws=Workspace(context,id)
+        var requested by mutableStateOf(true)
+        try {
+            show {
+                ToolchainPage(ws,false,"android",{},{error("must not execute")},null,{},generate={prompt->
+                    check("npm ci" in prompt)
+                    builtinSchemes.first {it.id=="node"}.copy(id="sample-node",name="示例项目")
+                },modelForm={},generatorRequested=requested,consumeGenerator={requested=false}){picker->picker()}
+            }.use {
+                ui.onNodeWithText("填入示例").performClick()
+                ui.onNodeWithText("生成草案").performClick()
+                ui.onNodeWithText("保存方案").assertExists()
+                assertFalse(ws.preferences.contains("scheme.selection"))
+                ui.onNodeWithText("保存方案").performClick()
+                ui.runOnIdle {assertEquals("sample-node",ws.preferences.getString("scheme.selection",""))}
+            }
+        } finally {
+            ws.root.deleteRecursively()
+            privateProjectDir(context,id).deleteRecursively()
+            context.deleteSharedPreferences(projectPrefs(id))
+            WorkspaceStorage.prefs(context).edit().remove("root.$id").remove("mode.$id").remove("opened.$id").commit()
+        }
+    }
+
+    @Test fun chatPredictionWaitsForPauseAndNeverSendsAutomatically(){
+        var input by mutableStateOf("")
+        val requests=mutableListOf<CompletionQuery>()
+        val session=CompletionSession {query->
+            requests.add(query)
+            if(query.prefix.isEmpty())"展示测试结果" else query.prefix+"并检查输出"
+        }
+        show {
+            CompositionLocalProvider(LocalCompletions provides session){
+                Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)){
+                    ChatDraftField(rememberSpeechDraft(input,{input=it}),"消息","发送消息",5,Modifier.fillMaxWidth())
+                }
+            }
+        }.use {
+            val field=ui.onNodeWithContentDescription("消息")
+            field.performClick()
+            ui.mainClock.autoAdvance=false
+            ui.runOnUiThread{input="执行"}
+            ui.mainClock.advanceTimeBy(400)
+            ui.runOnUiThread{input="执行测试"}
+            ui.mainClock.advanceTimeBy(600)
+            ui.runOnUiThread{assertTrue(requests.isEmpty())}
+            ui.mainClock.advanceTimeBy(450)
+            ui.mainClock.autoAdvance=true
+            ui.runOnIdle {
+                assertEquals("执行测试",requests.single().prefix)
+                assertEquals("执行测试",input)
+            }
+            field.performKeyInput {pressKey(androidx.compose.ui.input.key.Key.Tab)}
+            ui.runOnIdle {
+                assertEquals("执行测试并检查输出",input)
+                input=""
+                session.completed("执行测试","全部通过")
+            }
+            ui.mainClock.advanceTimeBy(750)
+            ui.runOnIdle {
+                assertEquals("全部通过",requests.last().turn?.reply)
+                assertEquals("",input)
+            }
+            field.performTouchInput {click(androidx.compose.ui.geometry.Offset(20f,centerY))}
+            ui.runOnIdle {assertEquals("展示测试结果",input)}
+        }
+    }
+
     @Test fun tappingInlineChoiceRespondsDirectlyExactlyOnce(){
         val question=AgentQuestion("要使用哪种布局？",listOf("列表","网格"))
         show { QuestionDock(question,custom={},stop=null) }.use {
@@ -134,7 +205,7 @@ class AgentInteractionUiTest {
                 ui.onNodeWithContentDescription("工作区助手").performClick()
                 ui.onNodeWithText("执行中").assertIsDisplayed()
                 ui.runOnIdle {timeline.finishCall(id,"ok","已找到 2 个结果")}
-                ui.onNodeWithText("已完成").assertIsDisplayed()
+                ui.onNodeWithContentDescription("已完成").assertIsDisplayed()
                 ui.onNodeWithContentDescription("收起工作区助手").performClick()
                 ui.waitForIdle()
                 ui.onNodeWithContentDescription("工作区助手").performClick()
@@ -276,7 +347,7 @@ class AgentInteractionUiTest {
                 val expected=with(ui.density){308.dp.roundToPx()}
                 assertTrue("height=$height expected=$expected",kotlin.math.abs(ui.runOnIdle {height}-expected)<=2)
                 ui.runOnIdle {timeline.finishCall(id,"failed","测试错误",(1..120).joinToString("\n"){"line $it"})}
-                ui.onNodeWithText("失败").assertIsDisplayed()
+                ui.onNodeWithContentDescription("失败").assertIsDisplayed()
                 val log=ui.onNode(hasScrollAction(),useUnmergedTree=true)
                 log.assertIsDisplayed().performTouchInput {swipeDown()}
                 val range=log.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
@@ -284,7 +355,7 @@ class AgentInteractionUiTest {
                 log.performTouchInput {swipeUp()}
                 ui.waitForIdle()
                 assertTrue(range.value()>0f)
-                ui.onNodeWithText("失败").performClick()
+                ui.onNodeWithContentDescription("失败").performClick()
                 ui.waitForIdle()
                 assertTrue(ui.runOnIdle {height}<expected)
             }
@@ -307,7 +378,7 @@ class AgentInteractionUiTest {
                 val initial=ui.runOnIdle {height}
                 assertTrue(initial>0)
                 ui.runOnIdle {timeline.finishCall(id,"ok","已读取 main.kt","x".repeat(6000))}
-                ui.onNodeWithText("已完成").assertIsDisplayed()
+                ui.onNodeWithContentDescription("已完成").assertIsDisplayed()
                 assertTrue(ui.runOnIdle {height}<initial)
             }
         }finally {context.deleteSharedPreferences(key)}

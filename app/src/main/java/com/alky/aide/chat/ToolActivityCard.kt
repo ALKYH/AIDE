@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,6 +52,21 @@ private fun toolGlyph(name:String)=when(name){
     "checkpoint_goal" -> "book"
     phoneTool -> "device"
     else -> "term"
+}
+
+private fun toolTitle(name:String)=when(name){
+    "create_run_kotlin" -> "运行 Kotlin"
+    "run_project_tests" -> "项目测试"
+    "read_test_results" -> "测试结果"
+    "inspect_release" -> "发布配置"
+    "list_artifacts" -> "构建产物"
+    "gradle_build" -> "Gradle 构建"
+    "git_status" -> "Git 状态"
+    "git_diff" -> "Git 差异"
+    "git_review" -> "审查差异"
+    "sandbox_inspect" -> "界面控件"
+    "terminal_command" -> "终端命令"
+    else -> reviewTool(name)?.title ?: name.replace('_',' ')
 }
 
 private fun toolStateLabel(record:JSONObject,pending:Boolean)=when(record.optString("state")){
@@ -94,7 +108,7 @@ private fun Modifier.toolLight(light:Color,entry:Animatable<Float,AnimationVecto
     val touch=LocalTouch.current
     val state=record.optString("state")
     val name=record.optString("name")
-    val title=remember(name){reviewTool(name)?.title ?: name}
+    val title=remember(name){toolTitle(name)}
     val running=state=="running"
     val label=toolStateLabel(record,pending)
     val colors=MaterialTheme.colorScheme
@@ -184,15 +198,14 @@ private fun Modifier.toolLight(light:Color,entry:Animatable<Float,AnimationVecto
                     }.background(accent.copy(alpha=.12f),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){
                         Glyph(toolGlyph(name),16,tint=accent)
                     }
-                    Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically){
-                        Text(title,style=heading,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        if(name!=title)Text(name,Modifier.padding(start=7.dp),style=badgeStyle.copy(
-                            fontFamily=FontFamily.Monospace,fontSize=10.sp),maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurfaceVariant)
-                    }
-                    Row(Modifier.background(accent.copy(alpha=.11f),CircleShape).padding(horizontal=8.dp,vertical=4.dp),
+                    Text(title,Modifier.weight(1f),style=heading,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    if(state=="ok" || state=="failed"){
+                        Box(Modifier.size(24.dp).background(accent.copy(alpha=.11f),CircleShape),contentAlignment=Alignment.Center){
+                            Glyph(if(state=="ok")"check" else "close",15,label,tint=accent)
+                        }
+                    }else Row(Modifier.background(accent.copy(alpha=.11f),CircleShape).padding(horizontal=8.dp,vertical=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                        if(state=="ok" || state=="failed")Glyph(if(state=="ok")"check" else "close",12,tint=accent)
-                        else Box(Modifier.size(5.dp).background(accent,CircleShape))
+                        Box(Modifier.size(5.dp).background(accent,CircleShape))
                         Text(label,style=badgeStyle,color=accent,maxLines=1)
                     }
                     Box(Modifier.graphicsLayer {rotationZ=180f*detail.value}){Glyph("down",15,tint=colors.onSurfaceVariant)}
@@ -200,8 +213,9 @@ private fun Modifier.toolLight(light:Color,entry:Animatable<Float,AnimationVecto
                 val body=Modifier.fillMaxWidth().weight(1f).padding(horizontal=14.dp)
                 if(expanded || showingDetail){
                     val args=record.optString("arguments")
-                    val content=remember(args,output){
-                        if(args.isBlank() || output.startsWith(args))output else "参数\n$args\n\n输出\n$output"
+                    val content=remember(name,args,output){
+                        val bodyText=if(args.isBlank() || output.startsWith(args))output else "参数\n$args\n\n输出\n$output"
+                        listOf(name,bodyText).filter(String::isNotBlank).joinToString("\n\n")
                     }
                     FollowingLog(content.ifBlank {"暂无输出"},body.graphicsLayer {
                         alpha=detail.value

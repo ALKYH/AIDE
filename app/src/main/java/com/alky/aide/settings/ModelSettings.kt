@@ -49,6 +49,8 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     savedEngine: ModelEngine, session: ModelSession, onLocal: () -> Unit, onClear: () -> Unit,
     onSave: (String, String, String, ModelEngine) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs=context.getSharedPreferences("studio",Context.MODE_PRIVATE)
+    var suggest by pref(prefs,"chatSuggestions","开")
     var remote by remember { mutableStateOf(selected != offlineModel) }
     var address by remember { mutableStateOf(endpoint) }
     var model by remember { mutableStateOf(defaultModel) }
@@ -144,6 +146,10 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
             }
             ToggleRow("在此设备加密保存密钥",persist,enabled=!busy){persist=it}
+        }
+        SettingsSection("输入联想"){
+            ToggleRow("使用当前模型联想",suggest=="开",enabled=!busy){suggest=if(it)"开" else "关"}
+            SettingsInfo("灰字预览","停顿输入或任务完成时，会将未发送的短草稿和最近一轮的请求、回复片段发给模型服务，可能产生费用。点灰字采纳。")
         }
         SettingsSection("模型"){
             SettingsForm {

@@ -163,11 +163,12 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     ComposerSurface(context?.signal ?: if(busy)ChatSignal.Running else ChatSignal.Idle,
                         null,{androidx.compose.ui.geometry.Offset.Zero},Modifier.padding(horizontal=10.dp,vertical=4.dp)){
                         Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
-                            horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom){
+                            horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
                             if(!busy && context!=null)ActionIcon("plus","添加上下文与操作"){finishInput();actionsOpen=true}
-                            SpeechInput(input,edit,Modifier.weight(1f).onFocusChanged {typing=it.isFocused},
-                                hint="询问当前工作区",maxLines=if(compact)1 else 3,active=open,
-                                owner=project to LocalTimeline.current?.data?.thread)
+                            val draft=rememberSpeechDraft(input,edit)
+                            ChatDraftField(draft,"询问当前工作区","询问当前工作区",if(compact)1 else 3,
+                                Modifier.weight(1f).onFocusChanged {typing=it.isFocused}.padding(vertical=14.dp))
+                            if(open)SpeechButton(draft,project to LocalTimeline.current?.data?.thread)
                             ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息"){finishInput();send()}
                         }
                     }

@@ -138,21 +138,23 @@ class Studio:ComponentActivity(){
                     LaunchedEffect(ws.projectId){recordOpenedProject(applicationContext,library,ws.projectId)}
                     val title=library.getString("label.$active","我的项目")!!
                     var firstRun by remember {mutableStateOf(!guide.getBoolean("complete",false))}
+                    val guideGenerator=rememberSaveable(ws.projectId){mutableStateOf(false)}
                     TerminalHost(ws){
                     if(firstRun)FirstRunGuide(ws,guide,Modifier.fillMaxSize(),logoModifier=Modifier
-                        .onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha}) {
+                        .onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha}) {generate->
+                        guideGenerator.value=generate
                         guide.edit().putBoolean("complete",true).remove("step").commit()
                         enterWorkspace=false
                         chatLogoBounds=null
                         firstRun=false
-                    } else Home(opened,title,enterWorkspace,switch)
+                    } else Home(opened,title,enterWorkspace,switch,guideGenerator)
                     }
                     }
                 }
             }
         }
     }
-    @Composable private fun Home(opened:OpenProject, projectTitle:String, enterWorkspace:Boolean, switchProject:(String)->Unit){
+    @Composable private fun Home(opened:OpenProject, projectTitle:String, enterWorkspace:Boolean, switchProject:(String)->Unit,guideGenerator:MutableState<Boolean>){
         val ws=opened.workspace
         val prefs=ws.preferences
         val settings=remember {getSharedPreferences("studio",MODE_PRIVATE)}
@@ -162,7 +164,7 @@ class Studio:ComponentActivity(){
         val terminals=remember(ws){mutableStateListOf<State<TerminalSource>>()}
         var projectsOpen by remember {mutableStateOf(false)}
         val apkProject=prefs.getString("projectType","")=="apk"
-        var tab by rememberSaveable { mutableIntStateOf(if(enterWorkspace)1 else 0) }
+        var tab by rememberSaveable { mutableIntStateOf(if(guideGenerator.value)2 else if(enterWorkspace)1 else 0) }
         val output=rememberOutputState(ws.projectId)
         val previewActive=tab==2 && output.preview
         val fullPreview=previewActive && output.full
@@ -282,6 +284,18 @@ class Studio:ComponentActivity(){
         val engineName by pref(settings,"modelEngine",ModelEngine.Native.name)
         val engine=ModelEngine.entries.firstOrNull { it.name==engineName } ?: ModelEngine.Native
         var chosenModel by pref(settings,"chatModel",if(endpoint.isBlank() || model.isBlank()) "本地助手" else model)
+        val suggest by pref(settings,"chatSuggestions","开")
+        val completions=remember(ws,activeThread,endpoint,chosenModel,engine,suggest){
+            if(suggest!="开" || endpoint.isBlank() || chosenModel==offlineModel)null else {
+                val service=endpoint
+                val selected=chosenModel
+                CompletionSession {query->
+                    withContext(Dispatchers.IO){
+                        requestCompletion(service,selected,modelSession.key(this@Studio,service),engine,query)
+                    }
+                }
+            }
+        }
         var usage by remember(ws,activeThread,endpoint,chosenModel,engine){mutableStateOf<ContextUsage?>(null)}
         var feedback by remember(ws,activeThread){mutableStateOf(ChatSignal.Idle)}
         val windowMap by pref(settings,"modelWindows."+chatDigest(endpoint),"{}")
@@ -509,7 +523,11 @@ class Studio:ComponentActivity(){
                         catch(e:CancellationException){throw e}
                         catch(e:Exception){"安装失败 · "+e.localizedMessage}
                     val card=prefs.getString("chatBuildCard",null)
-                    if(card!=null && card==lastTool)feedback=if(message.startsWith("安装失败"))ChatSignal.Failed else ChatSignal.Done
+                    if(card!=null && card==lastTool){
+                        feedback=if(message.startsWith("安装失败"))ChatSignal.Failed else ChatSignal.Done
+                        if(feedback==ChatSignal.Done)completions?.completed(kotlinRunPrompt,
+                            prefs.getString("chatBuildMessage","").orEmpty()+"\n"+message)
+                    }
                     if(card!=null)prefs.edit().putString("delivery.$card",message).apply()
                     else append("助手 · "+prefs.getString("chatBuildMessage","")+"\n"+message)
                     prefs.edit().putString("chatBuildState","offered").apply()
@@ -772,6 +790,7 @@ class Studio:ComponentActivity(){
             if(snapshot!=null)append("工具 · 工作区上下文 · "+snapshot.summary())
             phase=if(usesCodex && !kotlinRun)"正在连接 Codex" else ""
             plan=emptyList();lastTool=null
+            completions?.reset()
             feedback=ChatSignal.Running
             if(chosenModel==offlineModel || kotlinRun)usage=null
             activeSky=sky
@@ -844,6 +863,8 @@ class Studio:ComponentActivity(){
                         }
                         val calls=answer.optJSONArray("tool_calls")
                         if(calls==null || calls.length()==0){
+                            if(agent!=null && sky==null && operation!=CodexOperation.Compact && !answer.isNull("content"))
+                                completions?.completed(request,answer.optString("content"))
                             if(operation==CodexOperation.Review)prefs.edit().putBoolean("review.$turn",true).apply()
                             if(sky==null && agent is CodexAgent && operation!=CodexOperation.Review){
                                 binding.save(scopeId,timeline.history(dialogue),agent.threadId)
@@ -913,6 +934,7 @@ class Studio:ComponentActivity(){
                                 if(ws.isRepository || summary!="已提交 Termux 构建任务"){
                                     val failed=ws.isRepository && prefs.getString("repoState","")=="failed"
                                     if(failed)feedback=ChatSignal.Failed
+                                    else if(ws.isRepository)completions?.completed(request,summary)
                                     timeline.finishCall(card,if(failed)"failed" else "ok",summary)
                                 }
                                 liveCall=null
@@ -1421,7 +1443,8 @@ class Studio:ComponentActivity(){
                     runCatching {pickDocuments.launch(arrayOf("*/*"))}.onFailure {pickerThread=null;status="找不到系统文件选择器"}
                 } else if("read_file" !in currentGrants())status="请启用文件读取权限"
             },preparingFiles,question=pendingQuestion,allowsQuestions=chosenModel!=offlineModel,signal=signal)
-        CompositionLocalProvider(LocalConversationGrants provides grants,LocalChatControls provides controls,LocalHeaderTerminals provides terminals,LocalWorkspaceListMotion provides listMotion,
+        val suggestions=completions?.takeIf {chatVisible() && !busy && !chatBuilding && !preparingFiles && pendingQuestion==null}
+        CompositionLocalProvider(LocalCompletions provides suggestions,LocalConversationGrants provides grants,LocalChatControls provides controls,LocalHeaderTerminals provides terminals,LocalWorkspaceListMotion provides listMotion,
             LocalReplyReveal provides reveal?.takeIf {chatVisible() && it.thread==timeline.thread},
             LocalTimeline provides TimelineActions(timeline,busy,undoTurn,liveCall.takeIf {toolReview.pending!=null},"",{},
                 {id->withContext(Dispatchers.IO){snapshots.changes(timeline.thread,id)}},
@@ -1503,8 +1526,9 @@ class Studio:ComponentActivity(){
             MainPage(tab to (tab==3 && settingsPage=="设置引导"),3 to false,settingsPage.isEmpty()){destination->
             val shownTab=destination.first
             if(destination.second){
-                FirstRunGuide(ws,getSharedPreferences("first-run",MODE_PRIVATE),Modifier.fillMaxSize().padding(bottom=LocalDockInset.current)){
+                FirstRunGuide(ws,getSharedPreferences("first-run",MODE_PRIVATE),Modifier.fillMaxSize().padding(bottom=LocalDockInset.current)){generate->
                     settingsPage="开发环境"
+                    if(generate){guideGenerator.value=true;openBuild()}
                 }
                 return@MainPage
             }
@@ -1620,7 +1644,7 @@ class Studio:ComponentActivity(){
                                 ModelEngine.Native->Agent(endpoint,chosenModel,token)
                             }
                             generator.use {generateScheme(it,schema,request)}
-                        },modelSettings={navigate(3);settingsPage="模型服务"}){picker->
+                        },modelForm=modelForm,generatorRequested=guideGenerator.value,consumeGenerator={guideGenerator.value=false}){picker->
                     if(repository){
                         RepositoryPanel(ws,picker,run={test->scope.launch {
                             try{repositoryJob(test)}catch(e:Exception){status=e.localizedMessage.orEmpty()}
