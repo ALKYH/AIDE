@@ -114,7 +114,7 @@ internal object SkyDeviceRules {
         }
     }
     fun buttonAt(controls:String,x:Int,y:Int):String? {
-        val pattern=Regex("""button \[(\d+),(\d+),(\d+),(\d+)] (.+)""")
+        val pattern=Regex("""(?:button|link) \[(\d+),(\d+),(\d+),(\d+)] (.+)""")
         return controls.lineSequence().mapNotNull {line->
             val m=pattern.matchEntire(line)?.groupValues ?: return@mapNotNull null
             if(x in m[1].toInt() until m[3].toInt() && y in m[2].toInt() until m[4].toInt())

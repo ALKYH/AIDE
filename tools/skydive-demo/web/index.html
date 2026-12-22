@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>城市展讯</title>
+<style>
+body {margin: 24px; font: 18px/1.7 system-ui; color: #17352d; background: #f8faf8}
+a,input {display:block; font: inherit; border: 1px solid #aacdc1; padding: .6em; border-radius: .8em; margin: .8em 0; color: #00533c; background: white}
+input {width:100%; box-sizing: border-box}
+</style>
+<main>
+<h1>城市展讯</h1>
+<section id="list">
+<input type="search" placeholder="搜索展览" aria-label="搜索展览">
+<div aria-live="polite" id="results"></div>
+</section>
+<section id="details" hidden></section>
+</main>
+<script>
+const shows = [
+  ["星海摄影展", "东馆", 36, "D71"],
+  ["星海装置展", "西馆", 49, "W28"],
+  ["山川水墨展", "北馆", 57, "N39"]
+];
+const input = document.querySelector("input");
+const list = document.querySelector("#list");
+const details = document.querySelector("#details");
+const results = document.querySelector("#results");
+let timer;
+function search(delay) {
+  clearTimeout(timer);
+  results.textContent = "正在加载…";
+  timer = setTimeout(() => {
+    results.replaceChildren();
+    if (!input.value.trim()) {
+      results.textContent = "输入关键词查看展讯";
+      return;
+    }
+    for (const [i, [name]] of shows.entries()) {
+      if (!name.includes(input.value.trim())) continue;
+      const link = document.createElement("a");
+      link.href = "#" + i;
+      link.textContent = name;
+      results.append(link);
+    }
+    if (!results.childElementCount) results.textContent = "暂无结果";
+  }, delay);
+}
+function render() {
+  const item = shows[parseInt(location.hash.slice(1), 10)];
+  list.hidden = !!item;
+  details.hidden = !item;
+  if (!item) return;
+  const [name, hall, price, code] = item;
+  details.innerHTML = `<h2>${name}</h2><p>${hall} · ${price} 元</p><p>展览编号 ${code}</p><a href="#list">返回列表</a>`;
+}
+input.addEventListener("input", () => search(1400));
+window.addEventListener("hashchange", render);
+search(0);
+render();
+</script>
+</html>

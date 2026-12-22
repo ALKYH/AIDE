@@ -7,7 +7,9 @@ import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import javax.net.ssl.SSLException
 
-internal class SkyDowngrade(val reason:String):Exception(reason)
+private val httpStatus=Regex("""(?:^| )HTTP (\d{3})$""")
+private fun Exception.statusCode()=httpStatus.find(message.orEmpty())?.groupValues?.get(1)?.toInt()
+internal class SkyDowngrade(val reason:String,val category:String):Exception(reason)
 internal class SkyRealtimeUnavailable:Exception("实时模型暂不可用")
 
 // One-way for this foreground session. Never change the provider, key,
@@ -26,7 +28,7 @@ internal class SkyModelRoute(private val preferLive:Boolean,private val direct:B
     fun downgrade(error:Exception,hasImage:Boolean):Boolean {
         if(error is CancellationException && error !is TimeoutCancellationException)return false
         if(generateSequence<Throwable>(error){it.cause}.take(6).any {it is SSLException})return false
-        val code=Regex("""(?:^| )HTTP (\d{3})$""").find(error.message.orEmpty())?.groupValues?.get(1)?.toInt()
+        val code=error.statusCode()
         if(code==401 || code==403)return false
         when {
             live && (error is SkyRealtimeUnavailable || error is IOException || error is TimeoutCancellationException ||
@@ -43,7 +45,16 @@ internal class SkyModelRoute(private val preferLive:Boolean,private val direct:B
         try {return block()}
         catch(e:Exception){
             currentCoroutineContext().ensureActive()
-            if(downgrade(e,hasImage))throw SkyDowngrade(notice)
+            if(downgrade(e,hasImage)){
+                val status=e.statusCode()
+                val category=when {
+                    status!=null->"http-$status"
+                    e is IOException->"transport"
+                    e is TimeoutCancellationException->"timeout"
+                    else->"unavailable"
+                }
+                throw SkyDowngrade(notice,category)
+            }
             throw e
         }
     }

@@ -14,6 +14,7 @@ internal interface SkydivePort {
     val target:String
     fun authorized(tool:SkyTool):Boolean
     suspend fun observe():SkyFrame
+    suspend fun afterAction(before:SkyFrame,tool:SkyTool):SkyFrame=observe()
     suspend fun apply(action:SkyAction)
 }
 
@@ -122,7 +123,8 @@ internal class SkydiveTurn(private val port:SkydivePort, private val clock:()->L
         val current=try {
             currentCoroutineContext().ensureActive()
             checkLive(tool)
-            port.observe().also {
+            val observed=if(acting)port.afterAction(checkNotNull(before),tool) else port.observe()
+            observed.also {
                 require(it.id.matches(Regex("[a-zA-Z0-9_-]{1,64}")) && it.id!=before?.id &&
                     it.controls.length<=12000 && (if(it.controlsOnly)it.jpeg.isEmpty() && it.controls.isNotBlank()
                     else it.jpeg.length in 32..310000 && it.jpeg.startsWith("/9j/"))){"无效的调试画面"}

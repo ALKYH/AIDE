@@ -122,7 +122,12 @@ internal class SkyRealtime(address:String,model:String,key:String,client:OkHttpC
     private var waiting=false
     override suspend fun next(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?):JSONObject=withTimeout(45000){
         check(!waiting)
-        if(!socket.send(skyRealtimeRequest(history,allowed).toString()))throw SkyRealtimeUnavailable()
+        // A failed upgrade can precede the first observation. Preserve the
+        // handshake status (especially auth failures) even if send returns false.
+        if(!socket.send(skyRealtimeRequest(history,allowed).toString())){
+            events.tryReceive().exceptionOrNull()?.let {throw it}
+            throw SkyRealtimeUnavailable()
+        }
         waiting=true
         val partial=StringBuilder()
         var result:JSONObject?=null
