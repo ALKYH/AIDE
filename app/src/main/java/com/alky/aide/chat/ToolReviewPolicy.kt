@@ -3,6 +3,17 @@ package com.alky.aide
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal enum class ExecutionAccess(val label:String,val summary:String){
+    Restricted("限制访问","常规读取直接执行，修改、命令和构建等操作需要授权。"),
+    Auto("自动审批","本机逐条检查。明确安全的查询直接执行，无法判断时请求单次确认。"),
+    Full("完全访问","当前会话内已启用的工具免审批。明确禁止的操作仍会被拦截。")
+}
+
+// Match the complete input, never a prefix or the first command of a pipeline.
+private val queryCommand=Regex("""(?:pwd|whoami|id|uname(?: -[asrm])?|ls(?: -[alh]{1,3})?|git --version|date|df(?: -h)?|du -sh \.)""")
+internal fun reviewedQuery(command:String):Boolean =
+    command.length<=128 && queryCommand.matches(command.trim(' '))
+
 internal enum class ReviewMode(val label:String,val help:String){
     Standard("敏感操作审批","常规读取可直接执行。其他工具可按对话授权，敏感文件和设备共享仍须逐次审批。"),
     Strict("逐次审批","每次调用都需要确认。需要自动连续操作的手机任务将被阻止。"),
@@ -22,6 +33,7 @@ internal data class ReviewTool(
 
 // Keep this list explicit. A newly added executor must get a policy before it can run.
 internal val reviewTools=listOf(
+    ReviewTool("list_root","浏览 Root 目录","项目读取"),
     ReviewTool("list_files","列出文件","项目读取"),
     ReviewTool("read_file","读取文件","项目读取"),
     ReviewTool("read_lines","按行读取","项目读取"),
@@ -89,11 +101,39 @@ internal data class ToolReviewPolicy(
 ){
     private fun rule(id:String)=tools[id] ?: ToolRule.Default
 
-    fun evaluate(name:String,args:JSONObject,deviceSession:Boolean=false):ReviewResult {
+    fun evaluate(name:String,args:JSONObject,deviceSession:Boolean=false,
+                 access:ExecutionAccess=ExecutionAccess.Restricted,rootVerified:Boolean=false):ReviewResult {
+        val baseline=inspect(name,args,deviceSession)
+        if(baseline.effect==ReviewEffect.Block)return baseline
+        val id=reviewTool(name)?.id ?: return block("未登记的工具。")
+        if(id=="list_root"){
+            if(access!=ExecutionAccess.Full || !rootVerified || mode!=ReviewMode.Standard)
+                return block("需要完全访问和已验证的 Root 授权。")
+            val path=args.opt("path") as? String ?: return block("缺少目录路径。")
+            if(runCatching {ProjectCommands.directoryArgs(path)}.isFailure ||
+                blockedPaths.any {path.contains(it,true)} || blockCredentials && protectedPath(path))
+                return block("目录无效或已受保护。")
+        }
+        if(mode!=ReviewMode.Standard || deviceSession || access==ExecutionAccess.Restricted)return baseline
+        if(access==ExecutionAccess.Full)return ReviewResult(ReviewEffect.Allow,"完全访问 · 跳过本次审批")
+        if(baseline.effect!=ReviewEffect.Ask)return baseline
+        if(rule(id)==ToolRule.Default && id=="terminal_command"){
+            val cmd=args.opt("command") ?: args.opt("cmd")
+            if(blockedPaths.isEmpty() && !blockCredentials && cmd is String && reviewedQuery(cmd) && !(args.has("command") && args.has("cmd")) &&
+                args.keys().asSequence().all {it in setOf("command","cmd","engine")})
+                return ReviewResult(ReviewEffect.Allow,"已核对完整命令，属于只读查询。")
+        }
+        if(rule(id)==ToolRule.Default && id in setOf("checkpoint_goal","sandbox_close"))
+            return ReviewResult(ReviewEffect.Allow,"仅更新本地任务状态或结束调试。")
+        return ask("自动审批无法确定本次操作的影响，请核对后决定。\n"+baseline.reason)
+    }
+
+    private fun inspect(name:String,args:JSONObject,deviceSession:Boolean):ReviewResult {
         if(invalid)return block("安全规则无效，请在设置中恢复默认规则。")
         val tool=reviewTool(name) ?: return block("未登记的工具。")
         val id=tool.id
         val linked=when(id){
+            "list_root" -> setOf("list_files")
             "git_review" -> setOf("git_diff","read_file")
             "create_run_kotlin" -> kotlinRunTools
             "sandbox_build" -> setOf("gradle_build")

@@ -48,6 +48,26 @@ class TermuxRuntimeTest {
         }
         runtime.prepare(ctx,Uri.fromFile(archive)).await()
         assertTrue(runtime.installed(ctx))
+        val gate=ToolReviewGate(ws.preferences)
+        gate.select(ExecutionAccess.Auto)
+        suspend fun reviewed(command:String):String? {
+            val args=org.json.JSONObject().put("command",command)
+            if(!gate.allow("terminal_command",args))return null
+            return runtime.execute(ws,command)
+        }
+        assertTrue(reviewed("pwd").orEmpty().contains(ws.root.canonicalPath))
+        val marker=File(ws.root,"approval-check")
+        val write="echo reviewed > approval-check"
+        val request=async {reviewed(write)}
+        withTimeout(4000){while(gate.pending==null)delay(30)}
+        assertFalse(marker.exists())
+        checkNotNull(gate.pending).answer.complete(ReviewChoice.Reject)
+        assertNull(request.await())
+        assertFalse(marker.exists())
+        gate.select(ExecutionAccess.Full)
+        assertTrue(reviewed(write).orEmpty().startsWith("退出码 0"))
+        assertEquals("reviewed",marker.readText().trim())
+        gate.leaveFull()
         val result=runtime.execute(ws,"a=(AIDE Bash); printf '%s %s\\n' \"\${a[0]}\" \"\${a[1]}\"; pwd; /system/bin/echo hello; exit 3")
         assertTrue(result,result.startsWith("退出码 3\nAIDE Bash\n"))
         assertTrue(result,result.contains(ws.root.canonicalPath))

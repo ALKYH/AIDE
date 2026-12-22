@@ -101,6 +101,7 @@ val studioSkills=listOf(
                 },tools={
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                        ExecutionAccessPicker()
                         if(c!=null)ActionIcon("plus","添加上下文与操作",!busy){actionsOpen=true}
                         androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){
                             Box{

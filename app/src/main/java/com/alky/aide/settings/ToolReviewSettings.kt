@@ -26,7 +26,11 @@ internal const val reviewLogPage="审查记录"
         ReviewHistory(entries){log=""}
         return
     }
-    fun save(next:ToolReviewPolicy){raw=next.encode()}
+    val gate=LocalReviewGate.current
+    fun save(next:ToolReviewPolicy){
+        if(next.mode!=ReviewMode.Standard || policy.invalid)gate?.select(ExecutionAccess.Restricted)
+        raw=next.encode()
+    }
     var restore by remember {mutableStateOf(false)}
     var editing by remember {mutableStateOf<String?>(null)}
     if(policy.invalid){
@@ -37,6 +41,11 @@ internal const val reviewLogPage="审查记录"
         ReviewOverrides(policy,::save)
         return
     }else{
+        SettingsSection("执行权限"){
+            ExecutionAccessPicker(settingsPage=true)
+            var terminal by pref(settings,"execution.terminal","off")
+            SettingsSwitch("允许助手调用内置 Bash",terminal=="on",summary="默认关闭。命令可访问应用数据、读写文件和联网，输出会返回给模型。"){terminal=if(it)"on" else "off"}
+        }
         SettingsSection("工具调用"){
             SettingsChoice("规则集",ReviewMode.entries.map {it.label},policy.mode.label,policy.mode.help){choice->
                 save(policy.copy(mode=ReviewMode.entries.first {it.label==choice}))
@@ -52,14 +61,14 @@ internal const val reviewLogPage="审查记录"
         }
         SettingsSection("参数限制"){
             SettingsSwitch("禁止访问敏感文件",policy.blockCredentials,summary=
-                "保护 .env、签名密钥和本机配置。关闭后仍需审批。"){save(policy.copy(blockCredentials=it))}
+                "保护 .env、签名密钥和本机配置。关闭后按执行权限审批。"){save(policy.copy(blockCredentials=it))}
             SettingsAction("禁止的路径片段",termsSummary(policy.blockedPaths,"限制指定文件或目录")){editing="path"}
             SettingsAction("禁止的命令片段",termsSummary(policy.blockedCommands,"检查终端命令和 Python 代码")){editing="command"}
             if(policy.blockCredentials || policy.blockedPaths.isNotEmpty())
                 SettingsInfo("多文件操作已受限","跨文件搜索、项目差异审查和一键创建运行 Kotlin 应用无法排除受保护路径，已一并阻止。")
         }
         SettingsSection("适用范围"){
-            SettingsInfo("所有项目的助手工具","先检查助手权限，再应用审查规则。禁止优先，单次批准不会更改权限。路径限制只检查文件工具的路径参数，无法隔离命令或构建脚本。","lock")
+            SettingsInfo("所有项目的助手工具","先检查助手权限，再应用审查规则。禁止优先，完全访问会跳过「每次询问」。路径限制只检查文件工具的路径参数，无法隔离命令或构建脚本。","lock")
             SettingsInfo("手机操作","共享授权仅适用于本次会话。沙箱操作的禁止规则同样限制对应的手机动作。要求每次询问的动作不能在悬浮窗自动执行。")
         }
     }
@@ -150,7 +159,7 @@ private fun termsSummary(items:List<String>,empty:String)=if(items.isEmpty())emp
         for(entry in filtered.take(limit)){
             val tool=reviewTools[entry.id]?.title ?: "未知工具"
             SettingsInfo(tool+" · "+entry.outcome.label,date.format(Date(entry.timestamp)),
-                if(entry.outcome in setOf(ReviewOutcome.Approved,ReviewOutcome.Allowed,ReviewOutcome.Conversation))"check" else "lock")
+                if(entry.outcome in setOf(ReviewOutcome.Auto,ReviewOutcome.Full,ReviewOutcome.Approved,ReviewOutcome.Allowed,ReviewOutcome.Conversation))"check" else "lock")
         }
         if(limit<filtered.size)SettingsAction("查看更多"){limit+=12}
     }

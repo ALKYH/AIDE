@@ -8,6 +8,39 @@ class ToolReviewPolicyTest {
     private fun args(path:String)=JSONObject().put("path",path)
     private val defaults=ToolReviewPolicy()
 
+    @Test fun automaticApprovalChecksTheWholeCurrentCommand(){
+        fun review(command:String)=defaults.evaluate("terminal_command",
+            JSONObject().put("command",command),access=ExecutionAccess.Auto)
+        for(cmd in listOf("pwd","ls -lah","uname -r","git --version"))
+            assertEquals(cmd,ReviewEffect.Allow,review(cmd).effect)
+        for(cmd in listOf("pwd; date","pwd\nls","ls | cat","ls > out","ls $(pwd)","bash build.sh","pwd && pwd","./gradlew test")){
+            assertEquals(cmd,ReviewEffect.Ask,review(cmd).effect)
+            assertFalse(review(cmd).canRemember)
+        }
+        val query=JSONObject().put("command","pwd")
+        assertEquals(ReviewEffect.Ask,defaults.evaluate("terminal_command",query).effect)
+        assertEquals(ReviewEffect.Ask,defaults.copy(tools=mapOf("terminal_command" to ToolRule.Ask))
+            .evaluate("shell",query,access=ExecutionAccess.Auto).effect)
+        assertEquals(ReviewEffect.Ask,defaults.evaluate("exec_command",query.put("cmd","other"),access=ExecutionAccess.Auto).effect)
+    }
+
+    @Test fun fullAccessSkipsPromptsButRequiresRootVerificationAndHonorsBlocks(){
+        val full=ExecutionAccess.Full
+        val path=args("/")
+        assertEquals(ReviewEffect.Block,defaults.evaluate("list_root",path,access=full).effect)
+        assertEquals(ReviewEffect.Block,defaults.evaluate("list_root",path,access=ExecutionAccess.Auto,rootVerified=true).effect)
+        assertEquals(ReviewEffect.Allow,defaults.evaluate("list_root",path,access=full,rootVerified=true).effect)
+        assertEquals(ReviewEffect.Block,defaults.evaluate("list_root",args("/a/.."),access=full,rootVerified=true).effect)
+        assertEquals(ReviewEffect.Block,defaults.evaluate("unknown",path,access=full).effect)
+        assertEquals(ReviewEffect.Allow,defaults.evaluate("write_file",args("Main.kt"),access=full).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(blockedCommands=listOf("build.sh"))
+            .evaluate("terminal_command",JSONObject().put("command","bash build.sh"),access=full).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(tools=mapOf("write_file" to ToolRule.Block))
+            .evaluate("write_file",args("Main.kt"),access=full).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(mode=ReviewMode.ReadOnly)
+            .evaluate("write_file",args("Main.kt"),access=full).effect)
+    }
+
     @Test fun policyCoversTheWholeCatalogAndFailsClosedForNewTools(){
         (toolGroups.values.flatten()+SkyTool.entries.map {it.wire}+listOf(
             askUserTool,"request_user_input","update_plan","aide_update_plan","checkpoint_goal",

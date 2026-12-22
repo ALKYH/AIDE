@@ -80,7 +80,7 @@ private fun Workspace.runTerminalCommand(command:String){
 internal data class TerminalSource(val title:String,val status:String="",val job:String="",val running:Boolean=false,
     val chat:ChatTimeline?=null,val callId:String?=null,val phase:String="",val logFile:(()->File?)?=null)
 
-internal val LocalReviewGate=staticCompositionLocalOf<ToolReviewGate> {error("缺少工具审查上下文")}
+internal val LocalReviewGate=staticCompositionLocalOf<ToolReviewGate?> {null}
 
 private val LocalTerminal=staticCompositionLocalOf<MutableState<State<TerminalSource>?>?> {null}
 
@@ -251,7 +251,7 @@ internal val LocalHeaderTerminals=compositionLocalOf<androidx.compose.runtime.sn
     val prefs=ws.preferences
     val pending by pref(prefs,"terminalPending","")
     val output by pref(prefs,"terminalOutput","")
-    val review=LocalReviewGate.current
+    val review=checkNotNull(LocalReviewGate.current)
     val activeShell by TermuxRuntime.execution.collectAsState()
     var feedback by remember {mutableStateOf("")}
     var local by rememberSaveable {mutableStateOf(TermuxRuntime.supported(ws.context))}

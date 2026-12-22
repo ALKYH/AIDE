@@ -64,8 +64,9 @@ internal object DeviceAccess {
         }
     }
 
-    suspend fun listRoot(context:Context,path:String)=withContext(Dispatchers.IO){
-        check(context.getSharedPreferences("studio",0).getString("deviceMode","")==DeviceMode.ROOT.name)
+    suspend fun listRoot(context:Context,path:String,session:ToolReviewGate?=null)=withContext(Dispatchers.IO){
+        if(session==null)check(context.getSharedPreferences("studio",0).getString("deviceMode","")==DeviceMode.ROOT.name)
+        else check(session.access==ExecutionAccess.Full && session.rootVerified){"当前会话未授权 Root 目录访问"}
         if(rootBroker())broker(context,true){it.listRoot(path)}
         else {
             check(ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}

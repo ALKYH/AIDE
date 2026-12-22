@@ -28,6 +28,69 @@ class ToolReviewUiTest {
         checkNotNull(gate.pending)
     }
 
+    @Test fun autoFallsBackToOneRequestAndFullIsNotRestored()=runBlocking {
+        val args=JSONObject().put("command","pwd")
+        gate.select(ExecutionAccess.Auto)
+        assertTrue(gate.allow("terminal_command",args))
+        assertEquals(ReviewOutcome.Auto,history().first().outcome)
+        args.put("command","bash build.sh")
+        val result=async {gate.allow("terminal_command",args,grants=ConversationGrants())}
+        val prompt=pending()
+        assertFalse(prompt.canRemember)
+        assertTrue(prompt.preview.contains("bash build.sh"))
+        prompt.answer.complete(ReviewChoice.Reject)
+        assertFalse(result.await())
+        gate.select(ExecutionAccess.Full)
+        assertTrue(gate.allow("terminal_command",args))
+        assertEquals(ReviewOutcome.Full,history().first().outcome)
+        assertNotEquals(ExecutionAccess.Full,ToolReviewGate(settings).access)
+        gate.leaveFull()
+        assertEquals(ExecutionAccess.Restricted,gate.access)
+    }
+
+    @Test fun switchingPermissionsInvalidatesAPendingCommand()=runBlocking {
+        val args=JSONObject().put("command","bash build.sh")
+        val request=async {gate.allow("terminal_command",args)}
+        val old=pending()
+        gate.select(ExecutionAccess.Auto)
+        assertFalse(old.answer.complete(ReviewChoice.Once))
+        assertFalse(request.await())
+        assertNull(gate.pending)
+        gate.select(ExecutionAccess.Full,true)
+        assertTrue(gate.rootVerified)
+        gate.leaveFull()
+        assertFalse(gate.rootVerified)
+        assertFalse(gate.permitted("list_root",JSONObject().put("path","/")))
+    }
+
+    @Test fun fullAccessRequiresExplicitWarningConfirmation(){
+        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
+            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+            scenario.onActivity {activity->
+                activity.setContent {
+                    AideTheme(settings,false){
+                        androidx.compose.runtime.CompositionLocalProvider(LocalReviewGate provides gate){
+                            ExecutionAccessPicker()
+                        }
+                    }
+                }
+            }
+            fun open(){
+                ui.onNodeWithContentDescription("执行权限，当前限制访问").performClick()
+                ui.onNodeWithText("完全访问").performClick()
+                ui.onNodeWithText("开启完全访问？").assertExists()
+                assertEquals(ExecutionAccess.Restricted,gate.access)
+            }
+            open()
+            ui.onNodeWithText("取消").performClick()
+            ui.waitForIdle()
+            open()
+            ui.onNodeWithText("确认开启").performClick()
+            ui.waitUntil(3000){gate.access==ExecutionAccess.Full}
+            assertFalse(gate.rootVerified)
+        }
+    }
+
     @Test fun approveOneOperationThenRejectTheSameRequest(){
         ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
