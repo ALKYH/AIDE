@@ -1,6 +1,7 @@
 package com.alky.aide
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -67,8 +68,18 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     val ready=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && c?.preparingFiles!=true
     val queue=LocalPromptActions.current
     if(stop!=null || holdingQueueButton()){
-        if(steer!=null && input.isNotBlank())ActionIcon("steer","补充本轮要求",onClick=steer)
-        if(queue!=null && ready)QueueSendButton("排队发送",true,true,send)
+        // Grow towards the draft, keeping the stop target stationary.
+        AnimatedVisibility(visible=steer!=null && input.isNotBlank() || queue!=null && ready,
+            enter=expandHorizontally(tween(240),expandFrom=Alignment.End)+fadeIn(tween(170))+scaleIn(tween(230),initialScale=.82f),
+            exit=shrinkHorizontally(tween(190),shrinkTowards=Alignment.End)+fadeOut(tween(130))+scaleOut(tween(180),targetScale=.86f)){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                if(steer!=null && (input.isNotBlank() || transition.targetState!=EnterExitState.Visible))
+                    ActionIcon("steer","补充本轮要求",input.isNotBlank(),onClick=steer)
+                if(queue!=null)Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
+                    QueueSendButton("排队发送",ready,true,send)
+                }
+            }
+        }
         if(stop!=null)ContextRing(c?.usage){WorkbenchIcon("stop","停止",true,click=stop)}
         else Spacer(Modifier.size(56.dp))
     }else{

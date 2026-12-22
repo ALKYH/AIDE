@@ -37,6 +37,35 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun flowShaderCompilesOnSupportedDevices(){
+        if(android.os.Build.VERSION.SDK_INT>=33)android.graphics.RuntimeShader(flowShader)
+    }
+
+    @Test fun streamingMarkdownHoldsSpaceUntilFinalLayout(){
+        val marker=ReplyReveal("table",0,true)
+        var body by mutableStateOf("未完成的表格\n\n"+"| 模块 | 检查结果 |\n".repeat(12))
+        var streaming by mutableStateOf(true)
+        val height=java.util.concurrent.atomic.AtomicInteger()
+        show {
+            Column(Modifier.fillMaxSize()){
+                Box(Modifier.fillMaxWidth().onSizeChanged {height.set(it.height)}){
+                    AssistantReply(body,rememberChatMarkdown(),marker,streaming=streaming)
+                }
+            }
+        }.use {
+            ui.waitUntil(5000){height.get()>0}
+            ui.waitForIdle()
+            val previous=height.get()
+            ui.runOnIdle {body="| 模块 | 状态 |\n| --- | --- |\n| AIDE | 已完成 |"}
+            ui.waitForIdle()
+            android.os.SystemClock.sleep(400)
+            ui.waitForIdle()
+            assertTrue(height.get()>=previous)
+            ui.runOnIdle {streaming=false}
+            ui.waitUntil(5000){height.get() in 1 until previous}
+        }
+    }
+
     @Test fun composerLightKeepsItsPositionWhenStatusChanges(){
         var signal by mutableStateOf(ChatSignal.Idle)
         show {
@@ -478,6 +507,32 @@ class AgentInteractionUiTest {
                 assertTrue(queue.waiting.isEmpty())
                 assertFalse(queue.choosing)
             }
+        }
+    }
+
+    @Test fun typingDuringReplyKeepsStopInPlace(){
+        var text by mutableStateOf("")
+        val target=PromptTarget("","local",ModelEngine.Native,AgentMode.EXECUTE)
+        val actions=PromptActions(PromptQueue(),PendingPrompt("检查",target),{_,_->true},{})
+        show {
+            CompositionLocalProvider(LocalPromptActions provides actions){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,
+                    verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    ChatSubmitActions(text,true,{},{ },"发送"){}
+                }
+            }
+        }.use {
+            fun bounds(label:String)=ui.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+            val stop=bounds("停止")
+            ui.runOnIdle {text="检查"}
+            ui.waitForIdle()
+            val send=bounds("排队发送")
+            assertEquals(stop,bounds("停止"))
+            assertTrue(send.right<=stop.left && bounds("补充本轮要求").right<=send.left)
+            ui.runOnIdle {text=""}
+            ui.waitForIdle()
+            ui.onNodeWithContentDescription("排队发送").assertDoesNotExist()
+            assertEquals(stop,bounds("停止"))
         }
     }
 

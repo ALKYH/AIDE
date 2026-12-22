@@ -120,14 +120,16 @@ internal class ConversationRows {
         snapshotFlow {if(following())list.layoutInfo else null}.collect {layout->
             val last=layout?.visibleItemsInfo?.lastOrNull() ?: return@collect
             val index=layout.totalItemsCount-1
-            if(last.index<index){
+            if(last.index<index && !replyTail){
                 list.requestScrollToItem(index)
                 return@collect
             }
             fun overflow():Int{
                 val info=list.layoutInfo
                 val tail=info.visibleItemsInfo.lastOrNull() ?: return 0
-                if(tail.index!=index || info.totalItemsCount!=index+1)return 0
+                if(info.totalItemsCount!=index+1)return 0
+                if(tail.index<index && replyTail)return info.viewportSize.height.coerceAtLeast(1)
+                if(tail.index!=index)return 0
                 return tail.offset+tail.size-info.viewportEndOffset+info.afterContentPadding
             }
             if(!replyTail){
@@ -142,7 +144,10 @@ internal class ConversationRows {
                     if(distance<=0)break
                     val elapsed=if(previous==0L)16f else ((now-previous)/1_000_000f).coerceIn(1f,48f)
                     previous=now
-                    val advance=if(distance<=3)distance.toFloat() else maxOf(1f,distance*(1f-kotlin.math.exp(-elapsed/65f)))
+                    // A tall table or image may arrive in a single measure pass.
+                    val cap=list.layoutInfo.viewportSize.height*(elapsed/320f).coerceAtMost(.09f)
+                    val advance=if(distance<=3)distance.toFloat() else
+                        maxOf(1f,minOf(cap,distance*(1f-kotlin.math.exp(-elapsed/85f))))
                     if(list.dispatchRawDelta(advance)<=0f)break
                 }
             }
@@ -196,7 +201,7 @@ internal class ConversationRows {
                                 color=MaterialTheme.colorScheme.primary)
                         }
                         val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
-                        if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset})
+                        if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
                     }
                 }
                 val id=if(actions!=null && undoOffset!=null)actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null

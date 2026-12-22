@@ -66,7 +66,7 @@ import kotlin.math.roundToInt
     val line=chatBody().lineHeight
     val open by rememberUpdatedState(expand)
     val hidden=if(folded)Modifier.blockExitingPanel() else Modifier
-    Layout(modifier=Modifier.fillMaxWidth().padding(horizontal=11.dp),content={
+    Layout(modifier=Modifier.fillMaxWidth().padding(start=11.dp),content={
         Column(hidden.fillMaxWidth(),content=extras)
         Box(Modifier.clipToBounds().layout {measurable,bounds->
             val child=measurable.measure(bounds.copy(minWidth=bounds.maxWidth))
@@ -88,24 +88,24 @@ import kotlin.math.roundToInt
                 style=chatBody(),color=MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }){children,limits->
-        val width=limits.maxWidth
+        val p=progress.value.coerceIn(0f,1f)
+        val width=(limits.maxWidth-lerp(11.dp.roundToPx(),4.dp.roundToPx(),p)).coerceAtLeast(0)
         val loose=limits.copy(minWidth=0,minHeight=0)
         val end=children[3].measure(loose)
         val left=(width-end.width).coerceAtLeast(0)
         val toolbar=children[2].measure(loose.copy(minWidth=left,maxWidth=left))
         val header=children[0].measure(loose)
-        val p=progress.value.coerceIn(0f,1f)
         val compactWidth=(left-4.dp.roundToPx()).coerceAtLeast(0)
         val preview=children.getOrNull(4)?.measure(loose.copy(maxWidth=compactWidth))
         val fieldWidth=lerp(width,compactWidth,(p*1.6f).coerceAtMost(1f))
-        val text=children[1].measure(loose.copy(minWidth=fieldWidth))
+        val text=children[1].measure(loose.copy(minWidth=fieldWidth,maxWidth=fieldWidth))
         val pad=lerp(8.dp.roundToPx(),4.dp.roundToPx(),p)
         val row=maxOf(end.height,toolbar.height)
         val active=maxOf(text.height,end.height)
         val body=lerp(header.height+text.height+row,active,p)
         val height=limits.constrainHeight(body+pad*2)
         val reveal=(1f-p*1.7f).coerceIn(0f,1f)
-        layout(width,height){
+        layout(limits.maxWidth,height){
             if(reveal>0f){
                 header.placeRelativeWithLayer(0,pad-(header.height*p).roundToInt()){alpha=reveal}
                 toolbar.placeRelativeWithLayer(0,height-pad-(row+toolbar.height)/2){

@@ -55,6 +55,8 @@ import io.noties.markwon.linkify.LinkifyPlugin
 import io.noties.markwon.movement.MovementMethodPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
@@ -326,6 +328,9 @@ private class InkReveal {
     fun measure(layout:Layout?){
         if(layout==null)return
         val at=end.coerceAtMost(layout.text.length)
+        // A previous network batch may already have finished fading. Do not
+        // expose the new document in full between setText and its first tick.
+        if(at<layout.text.length)finished=false
         height=if(finished)layout.height else if(at==0)0 else layout.getLineBottom(layout.getLineForOffset(at-1))
     }
 
@@ -341,7 +346,7 @@ private class InkReveal {
     }
 }
 
-@Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false){
+@Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false,streaming:Boolean=false){
     val context=LocalContext.current
     val touch=LocalTouch.current
     val animate=remember(marker){
@@ -384,9 +389,23 @@ private class InkReveal {
     }
     // Never replace the TextView's text on a reveal frame. Only expose a new
     // measured line when its first grapheme arrives.
+    // A table delimiter or a closing fence can reinterpret several already
+    // visible lines. Keep their space until the final layout has settled.
+    var reserved by remember(motion){mutableIntStateOf(0)}
+    val live by rememberUpdatedState(streaming)
+    if(motion!=null)LaunchedEffect(motion){
+        snapshotFlow {motion.height to live}.collectLatest {(height,receiving)->
+            if(height>=reserved)reserved=height
+            else if(!receiving){
+                delay(120)
+                androidx.compose.animation.core.animate(reserved.toFloat(),height.toFloat(),
+                    animationSpec=androidx.compose.animation.core.tween(190)){v,_->reserved=v.roundToInt()}
+            }
+        }
+    }
     val frame=if(motion==null)Modifier else Modifier.clipToBounds().layout {measurable,constraints->
         val child=measurable.measure(constraints)
-        val shown=motion.height.coerceIn(constraints.minHeight,child.height)
+        val shown=maxOf(motion.height,reserved).coerceIn(constraints.minHeight,constraints.maxHeight)
         layout(child.width,shown){child.place(0,0)}
     }
     val style=chatBody()

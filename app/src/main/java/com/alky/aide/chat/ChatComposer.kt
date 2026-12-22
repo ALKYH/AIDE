@@ -58,13 +58,14 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
 }
 
 @Composable internal fun ComposerSurface(signal:ChatSignal,layer:GraphicsLayer?,origin:()->Offset,
-    modifier:Modifier=Modifier,body:@Composable ()->Unit){
+    modifier:Modifier=Modifier,folded:Boolean=false,body:@Composable ()->Unit){
     val colors=MaterialTheme.colorScheme
     val light=colors.surface.luminance()>.5f
     val display=LocalDisplay.current
     val glass=display.style==VisualStyle.GLASS
-    val radius=ComposerRadius
-    val shape=ComposerShape
+    val radius=if(folded)32.dp else ComposerRadius
+    val animatedRadius by animateDpAsState(radius,panelSpring(),label="输入框圆角")
+    val shape=RoundedCornerShape(animatedRadius)
     val density=LocalDensity.current.density
     val level=display.glassLevel
     val surface=lerp(colors.surface,if(light)Color.White else colors.surfaceContainerHigh,.55f)
@@ -140,14 +141,36 @@ private const val flowTail=21_000
     }
     val lit by remember {derivedStateOf {strength.value>0f}}
     if(!lit)return
+    val hardware=LocalView.current.isHardwareAccelerated
+    if(Build.VERSION.SDK_INT>=33 && hardware){
+        val paint=remember {runCatching {
+            android.graphics.Paint().apply {isDither=true;shader=android.graphics.RuntimeShader(flowShader)}
+        }.getOrNull()}
+        if(paint!=null){
+            Spacer(modifier.graphicsLayer().drawBehind {
+                if(size.isEmpty())return@drawBehind
+                val shader=paint.shader as android.graphics.RuntimeShader
+                val hue=tint.value
+                val t=phase.value*2f*PI.toFloat()
+                shader.setFloatUniform("extent",size.width,size.height)
+                shader.setFloatUniform("tint",hue.red,hue.green,hue.blue,if(light).52f else .36f)
+                shader.setFloatUniform("opacity",(if(light).45f else .48f)*strength.value)
+                shader.setFloatUniform("a",.47f+.43f*sin(t+.52f*sin(2*t)),.86f-.1f*cos(2*t))
+                shader.setFloatUniform("b",.52f+.5f*cos(t-.4f*cos(3*t)),.14f+.11f*sin(2*t))
+                shader.setFloatUniform("c",.48f-.58f*sin(t+.85f),.54f+.42f*cos(t))
+                drawIntoCanvas {it.nativeCanvas.drawRect(0f,0f,size.width,size.height,paint)}
+            })
+            return
+        }
+    }
     Spacer(modifier.graphicsLayer().drawWithCache {
         // Only rebuild the shader when tint or size changes, never on motion.
         val hue=tint.value
-        val stops=Array(25){i->
-            val x=i/24f
+        val stops=Array(65){i->
+            val x=i/64f
             val core=exp(-30f*x*x)
             val color=lerp(hue,Color.White,core*if(light).52f else .36f)
-            x to color.copy(alpha=if(i==24)0f else exp(-5.4f*x*x))
+            x to color.copy(alpha=if(i==64)0f else exp(-5.4f*x*x))
         }
         val radius=(size.width*.68f).coerceAtLeast(1f)
         val field=Brush.radialGradient(*stops,center=Offset.Zero,radius=radius)
@@ -196,3 +219,28 @@ private const val flowTail=21_000
         IconHint(info,hint && usage!=null,content)
     }
 }
+
+// Evaluate the three Gaussian fields at display resolution, with no tiled
+// blur texture. A fixed subpixel dither avoids bands without temporal shimmer.
+internal const val flowShader="""
+uniform float2 extent, a, b, c;
+uniform float4 tint;
+uniform float opacity;
+float4 pool(float2 delta, float weight) {
+    float2 v = delta / float2(0.68, 1.36);
+    float r = dot(v,v);
+    float alpha = weight * opacity * exp(-5.4*r);
+    float3 rgb = mix(tint.rgb,float3(1.0),tint.a*exp(-30.0*r));
+    return float4(rgb*alpha,alpha);
+}
+half4 main(float2 pos) {
+    float2 uv = pos/extent;
+    float4 x = pool(uv-a,1.0);
+    float4 y = pool(uv-b,0.63);
+    float4 z = pool(uv-c,0.46);
+    float4 outColor = z+(1.0-z.a)*(y+(1.0-y.a)*x);
+    float noise = fract(52.982*fract(dot(pos,float2(0.06711056,0.00583715))))-0.5;
+    outColor.rgb = clamp(outColor.rgb+noise*min(outColor.a,0.00392),0.0,outColor.a);
+    return half4(outColor);
+}
+"""

@@ -86,7 +86,7 @@ val studioSkills=listOf(
             key(c.question){QuestionDock(c.question,c.openQuestion,stop)}
         }else{
             if(installer!=null)WorkbenchButton(installer){Glyph("release",16);Text("  再次安装")}
-            PromptDock { ComposerSurface(signal,layer,origin){
+            PromptDock { ComposerSurface(signal,layer,origin,folded=folded){
                 val draft=rememberSpeechDraft(input,{folded=false;edit(it)})
                 FoldingComposer(folded,input,{folded=false},extras={
                     if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)
@@ -102,14 +102,16 @@ val studioSkills=listOf(
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
                         if(c!=null)ActionIcon("plus","添加上下文与操作",!busy){actionsOpen=true}
-                        Box{
-                            var modelMenu by remember {mutableStateOf(false)}
-                            ActionIcon("model","模型，当前"+model,!busy){modelMenu=true}
-                            WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
-                                WorkbenchChoice(name,selected=name==model){chooseModel(name)}
-                            }+ WorkbenchChoice("管理模型"){sheetOpen=true})
+                        androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){
+                            Box{
+                                var modelMenu by remember {mutableStateOf(false)}
+                                ActionIcon("model","模型，当前"+model,!busy){modelMenu=true}
+                                WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
+                                    WorkbenchChoice(name,selected=name==model){chooseModel(name)}
+                                }+ WorkbenchChoice("管理模型"){sheetOpen=true})
+                            }
                         }
-                        if(c!=null)EffortPicker(c,!busy,compact=true)
+                        if(c!=null)androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){EffortPicker(c,!busy,compact=true)}
                         Box{
                             var modeMenu by remember {mutableStateOf(false)}
                             val icon=when(mode){AgentMode.EXECUTE->"play";AgentMode.PLAN->"book";AgentMode.GOAL->"skill"}
