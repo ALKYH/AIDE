@@ -256,7 +256,6 @@ class Studio:ComponentActivity(){
         var activeCodex by remember(ws){mutableStateOf<CodexAgent?>(null)}
         var phase by remember {mutableStateOf("")}
         var plan by remember {mutableStateOf(emptyList<String>())}
-        var usage by remember {mutableStateOf("")}
         var pendingQuestion by remember(ws) { mutableStateOf<AgentQuestion?>(null) }
         var questionOpen by remember(ws) { mutableStateOf(false) }
         var controlling by remember {mutableStateOf(false)}
@@ -283,6 +282,16 @@ class Studio:ComponentActivity(){
         val engineName by pref(settings,"modelEngine",ModelEngine.Native.name)
         val engine=ModelEngine.entries.firstOrNull { it.name==engineName } ?: ModelEngine.Native
         var chosenModel by pref(settings,"chatModel",if(endpoint.isBlank() || model.isBlank()) "本地助手" else model)
+        var usage by remember(ws,activeThread,endpoint,chosenModel,engine){mutableStateOf<ContextUsage?>(null)}
+        var feedback by remember(ws,activeThread){mutableStateOf(ChatSignal.Idle)}
+        val windowMap by pref(settings,"modelWindows."+chatDigest(endpoint),"{}")
+        val configured by pref(settings,windowKey(endpoint,chosenModel),"")
+        val window=remember(windowMap,chosenModel,configured){
+            configured.toLongOrNull()?.takeIf {it>0} ?: runCatching {
+                JSONObject(windowMap).optLong(chosenModel).takeIf {it>0}
+            }.getOrNull()
+        }
+        val measured=usage?.let {it.copy(capacity=it.capacity ?: window)}
         val modelCapabilities by pref(settings,"modelCapabilities."+chatDigest(endpoint),"{}")
         val effortLevels=remember(modelCapabilities,chosenModel){
             val levels=runCatching {JSONObject(modelCapabilities).optJSONArray(chosenModel)}.getOrNull()
@@ -317,7 +326,6 @@ class Studio:ComponentActivity(){
             }
         }
         val trace by pref(settings,"trace","开")
-        val stepLimit by pref(settings,"steps","16")
         val editorFont by pref(settings,"editorFont","14")
         val numbers by pref(settings,"numbers","开")
         val indent by pref(settings,"indent","4")
@@ -493,12 +501,14 @@ class Studio:ComponentActivity(){
                     val message=try {deliverChatBuild(chatApk())}
                         catch(e:CancellationException){throw e}
                         catch(e:Exception){"安装失败 · "+e.localizedMessage}
+                    if(message.startsWith("安装失败"))feedback=ChatSignal.Stopped
                     val card=prefs.getString("chatBuildCard",null)
                     if(card!=null)prefs.edit().putString("delivery.$card",message).apply()
                     else append("助手 · "+prefs.getString("chatBuildMessage","")+"\n"+message)
                     prefs.edit().putString("chatBuildState","offered").apply()
                 }
                 "failed" -> {
+                    feedback=ChatSignal.Stopped
                     if(prefs.getString("chatBuildCard",null)==null)append("助手 · "+prefs.getString("chatBuildMessage","构建失败"))
                     prefs.edit().putString("chatBuildState","idle").apply()
                 }
@@ -753,7 +763,9 @@ class Studio:ComponentActivity(){
             busy=true
             if(snapshot!=null)append("工具 · 工作区上下文 · "+snapshot.summary())
             phase=if(usesCodex && !kotlinRun)"正在连接 Codex" else ""
-            plan=emptyList();usage="";lastTool=null
+            plan=emptyList();lastTool=null
+            feedback=ChatSignal.Running
+            if(chosenModel==offlineModel || kotlinRun)usage=null
             activeSky=sky
             agentJob=scope.launch {
                 var turnEngine:TurnEngine?=null
@@ -794,12 +806,13 @@ class Studio:ComponentActivity(){
                         }
                     }
                     turnEngine=agent
-                    val limit=stepLimit.toIntOrNull()?.coerceIn(1,32) ?: 16
-                    var actions=0
-                    for(step in 1..limit){
-                        ensureActive()
+                    while(true){
+                        kotlinx.coroutines.yield()
                         sky?.checkLive()
-                        if(agent!=null)compactToolOutput(history)
+                        if(agent!=null){
+                            compactToolOutput(history)
+                            trimToolExchanges(history)
+                        }
                         if(!sandbox.ready || !sandbox.allowInspect || "sandbox_frame" !in currentGrants()){
                             for(index in history.length()-1 downTo 0)
                                 if(history.getJSONObject(index)!==deviceMessage && history.getJSONObject(index).optJSONArray("content")!=null)history.remove(index)
@@ -813,15 +826,16 @@ class Studio:ComponentActivity(){
                             mode==AgentMode.PLAN -> localPlan(history,turnTools)
                             else -> localStep(history,attached){assets.open("starter/Preview.kt").bufferedReader().use{it.readText()}}
                         }}
+                        if(agent is Agent)usage=agent.lastUsage
                         history.put(answer)
                         if(!answer.isNull("content") && answer.optString("content").isNotEmpty()){
                             reveal=if(chatVisible())marker else null
                             append("助手 · "+answer.optString("content"))
-                            if(answer.optJSONArray("tool_calls")==null && prefs.getString("repoState","")!="running")
+                            if((answer.optJSONArray("tool_calls")?.length() ?: 0)==0 && prefs.getString("repoState","")!="running")
                                 prefs.edit().remove("repoChatJob").apply()
                         }
                         val calls=answer.optJSONArray("tool_calls")
-                        if(calls==null){
+                        if(calls==null || calls.length()==0){
                             if(operation==CodexOperation.Review)prefs.edit().putBoolean("review.$turn",true).apply()
                             if(sky==null && agent is CodexAgent && operation!=CodexOperation.Review){
                                 binding.save(scopeId,timeline.history(dialogue),agent.threadId)
@@ -834,7 +848,6 @@ class Studio:ComponentActivity(){
                         var frame:String?=null
                         for(i in 0 until calls.length()){
                             ensureActive()
-                            check(++actions<=limit){"已达到本轮工具上限"}
                             val call=calls.getJSONObject(i);val fn=call.getJSONObject("function");val name=fn.getString("name")
                             val args=JSONObject(fn.getString("arguments"))
                             val card=timeline.startCall(name,if(sky==null)args else JSONObject(),turn)
@@ -1101,16 +1114,19 @@ class Studio:ComponentActivity(){
                             val image=JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,"+jpeg))
                             history.put(JSONObject().put("role","user").put("content",JSONArray().put(image)))
                         }
-                        if(step==limit)append("助手 · 达到本轮步骤上限，已停止工具调用。")
                     }
-                }catch(e:TimeoutCancellationException){preserveDraft();status="模型请求超时，可以重试";liveCall?.let {timeline.finishCall(it,"failed",status)}}
-                catch(e:CancellationException){throw e}
-                catch(e:Exception){preserveDraft();status=e.message ?: "请求失败";append("助手 · "+status);liveCall?.let {timeline.finishCall(it,"failed",status)}}
+                }catch(e:TimeoutCancellationException){feedback=ChatSignal.Stopped;preserveDraft();status="模型请求超时，可以重试";liveCall?.let {timeline.finishCall(it,"failed",status)}}
+                catch(e:CancellationException){feedback=ChatSignal.Stopped;throw e}
+                catch(e:Exception){feedback=ChatSignal.Stopped;preserveDraft();status=e.message ?: "请求失败";append("助手 · "+status);liveCall?.let {timeline.finishCall(it,"failed",status)}}
                 finally{
                     sky?.stop()
                     activeSky=null
                     if(turnEngine is CodexAgent && activeCodex===turnEngine)activeCodex=null
-                    if(phase=="正在停止" || status=="正在停止本轮助手操作")status="已停止本轮助手操作"
+                    if(phase=="正在停止" || status=="正在停止本轮助手操作"){
+                        feedback=ChatSignal.Stopped
+                        status="已停止本轮助手操作"
+                    }
+                    if(feedback==ChatSignal.Running)feedback=ChatSignal.Done
                     phase="";controlling=false
                     turnEngine?.close()
                     preserveDraft()
@@ -1271,6 +1287,7 @@ class Studio:ComponentActivity(){
             val job=agentJob
             activeSky?.stop()
             val client=activeCodex
+            feedback=ChatSignal.Stopped
             status="正在停止本轮助手操作"
             if(phase=="正在停止")Unit
             else if(client==null || phase!="执行中" || liveCall!=null)job?.cancel()
@@ -1307,7 +1324,7 @@ class Studio:ComponentActivity(){
         }
         DialogWhen(sessionStatus){WorkspaceDialog(onDismissRequest={sessionStatus=false},title="对话状态",
             text={Text(listOf(projectTitle,chosenModel,if(chosenModel==offlineModel)"离线助手" else engine.title,
-                mode.title,phase.ifEmpty {"空闲"},usage).filter(String::isNotBlank).joinToString("\n"))},
+                mode.title,phase.ifEmpty {"空闲"},measured?.label.orEmpty()).filter(String::isNotBlank).joinToString("\n"))},
             confirmButton={WorkbenchButton({sessionStatus=false}){Text("关闭")}})}
         DialogWhen(clearArchive){WorkspaceDialog(onDismissRequest={clearArchive=false},title="清除本项目 Codex 存档？",
             text={Text("清除引擎会话、分支记录和缓存。AIDE 中的聊天文字、项目文件和本轮撤销快照会保留。")},
@@ -1324,7 +1341,7 @@ class Studio:ComponentActivity(){
                                 prefs.all.keys.filter {it.startsWith("codex.")}.forEach(edit::remove)
                                 check(edit.commit())
                             }
-                            usage="";plan=emptyList();status="已清除本项目 Codex 存档"
+                            usage=null;plan=emptyList();status="已清除本项目 Codex 存档"
                         }catch(e:Exception){status=e.message.orEmpty()}finally{busy=false}
                     }
                 }
@@ -1357,7 +1374,7 @@ class Studio:ComponentActivity(){
                     val next=java.util.UUID.randomUUID().toString()
                     prefs.edit().putString("thread."+timeline.thread,dialogue).putString("thread.$next",prefix)
                         .putString("chatThread",next).putString("chat",prefix).putLong("seen.$next",System.currentTimeMillis()).apply()
-                    dialogue=prefix;activeThread=next;input="";attachments=arrayListOf();plan=emptyList();usage=""
+                    dialogue=prefix;activeThread=next;input="";attachments=arrayListOf();plan=emptyList();usage=null
                     ChatBinding(prefs,next).save(signature,timeline.history(prefix),forked)
                     status="已创建对话分支"
                 }catch(e:Exception){status=e.message.orEmpty()}finally{busy=false}
@@ -1366,12 +1383,19 @@ class Studio:ComponentActivity(){
         pendingQuestion?.let { prompt ->
             AgentQuestionSheet(questionOpen, prompt, close={questionOpen=false})
         }
+        val toolState=lastTool?.let {toolRecord(timeline,it).optString("state")}
+        val signal=when{
+            feedback==ChatSignal.Stopped -> ChatSignal.Stopped
+            chatBuildState=="building" || toolState=="running" -> ChatSignal.Running
+            toolState=="failed" || toolState=="stopped" -> ChatSignal.Stopped
+            else -> feedback
+        }
         val controls=ChatControls(attachments,{attachments=ArrayList(attachments-it)},{
             if("read_file" in currentGrants())attachFile(it) else status="请启用文件读取权限"
         },selectedRange?.takeIf {"read_file" in allowed && !apkProject}?.let {range->{attachFile(path,range.first,range.last+1)}},
             path.takeIf {"read_file" in allowed && !apkProject}.orEmpty(),{if("read_file" in allowed)ws.names() else emptyList()},
             codexSelected,prefs.contains("codex.binding."+timeline.thread),codexSelected && ws.isRepository && "git_diff" in allowed && "read_file" in allowed,
-            phase,plan,usage,steerTurn,stopTurn,{cmd->
+            phase,plan,measured,steerTurn,stopTurn,{cmd->
                 if(cmd=="/device")openDevice(input.trim().let {draft->
                     if(draft.startsWith("/") && !draft.startsWith("/device "))"" else draft.removePrefix("/device")
                 }) else localCommand(cmd)
@@ -1381,7 +1405,7 @@ class Studio:ComponentActivity(){
                     pickerThread=activeThread
                     runCatching {pickDocuments.launch(arrayOf("*/*"))}.onFailure {pickerThread=null;status="找不到系统文件选择器"}
                 } else if("read_file" !in currentGrants())status="请启用文件读取权限"
-            },preparingFiles,question=pendingQuestion,allowsQuestions=chosenModel!=offlineModel)
+            },preparingFiles,question=pendingQuestion,allowsQuestions=chosenModel!=offlineModel,signal=signal)
         CompositionLocalProvider(LocalChatControls provides controls,LocalHeaderTerminals provides terminals,LocalWorkspaceListMotion provides listMotion,
             LocalReplyReveal provides reveal?.takeIf {chatVisible() && it.thread==timeline.thread},
             LocalTimeline provides TimelineActions(timeline,busy,undoTurn,liveCall.takeIf {toolReview.pending!=null},"",{},
@@ -1480,7 +1504,7 @@ class Studio:ComponentActivity(){
             }
             val footerInset=if(shownTab==0 || (shownTab==1 && (editorTab=="编辑器" || (editorTab=="差异" && editingDiff)) && !listMotion.active))LocalDockInset.current else 0.dp
             Column(Modifier.fillMaxSize().padding(horizontal=when(shownTab){0->chatGutter();1->WorkbenchGutter;else->0.dp}).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                if(installing && !fullPreview){
+                if(installing && !fullPreview && shownTab!=0){
                     if(shownTab==2 || shownTab==3)top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
@@ -1713,7 +1737,7 @@ class Studio:ComponentActivity(){
             if(!busy)ChatHistory(prefs,dialogue,{headerPanel=null},forkTurns,::forkAt,
                 compact=if(canCompact)({send(compactCurrent=true)})else null,
                 clearArchive=if(prefs.all.keys.any {it.startsWith("codex.binding.")})({clearArchive=true})else null){
-                dialogue=it;input="";attachments=arrayListOf();plan=emptyList();usage="";activeThread=timeline.thread
+                dialogue=it;input="";attachments=arrayListOf();plan=emptyList();usage=null;activeThread=timeline.thread
             }
             else SettingsInfo("当前对话正在执行","结束本轮后即可切换")
         })

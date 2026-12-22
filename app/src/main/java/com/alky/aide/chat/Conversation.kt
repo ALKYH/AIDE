@@ -44,7 +44,7 @@ internal class ConversationRows {
     }
 }
 
-@Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier) {
+@Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,bottomInset:androidx.compose.ui.unit.Dp=0.dp) {
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
     val cache=actions?.data?.rows ?: remember {ConversationRows()}
@@ -52,7 +52,8 @@ internal class ConversationRows {
     val thread=actions?.data?.thread
     var toolDetails by rememberSaveable(thread){mutableStateOf<String?>(null)}
     var viewportPx by remember {mutableIntStateOf(0)}
-    val viewport=with(LocalDensity.current){viewportPx.toDp()}
+    val available=(viewportPx-with(LocalDensity.current){bottomInset.roundToPx()}).coerceAtLeast(0)
+    val viewport=with(LocalDensity.current){available.toDp()}
     fun toggleTool(id:String){toolDetails=if(toolDetails==id)null else id}
     val marker=LocalReplyReveal.current
     val stream=marker?.takeIf {it.live && it.thread==thread && it.offset>=transcript.length}
@@ -70,13 +71,13 @@ internal class ConversationRows {
     val detailsIndex=remember(visibleRows,toolDetails){
         if(toolDetails==null)-1 else visibleRows.indexOfFirst {it.role=="工具" && it.body=="@$toolDetails"}
     }
-    LaunchedEffect(toolDetails,detailsIndex,viewportPx){
-        if(detailsIndex<0 || viewportPx==0)return@LaunchedEffect
-        val goal=viewportPx*2/3
+    LaunchedEffect(toolDetails,detailsIndex,available){
+        if(detailsIndex<0 || available==0)return@LaunchedEffect
+        val goal=available*2/3
         snapshotFlow {list.layoutInfo}.first {layout->
             val row=layout.visibleItemsInfo.firstOrNull {it.index==detailsIndex}
             if(row==null || list.isScrollInProgress)true else {
-                val overflow=row.offset+row.size-layout.viewportEndOffset
+                val overflow=row.offset+row.size-layout.viewportEndOffset+layout.afterContentPadding
                 if(overflow>0)list.dispatchRawDelta(overflow.toFloat())
                 row.size>=goal
             }
@@ -92,21 +93,39 @@ internal class ConversationRows {
             wasMoving=moving
         }
     }
-    // Anchor history from the top. A growing last reply cannot move a paragraph being read.
-    // Follow actual measured text, including tables and asynchronous image layout.
+    // Track the moving text edge, not the changing height of the Markdown
+    // document. One frame loop absorbs bursts, including the final undo row.
+    val replyTail by rememberUpdatedState(marker!=null && visibleRows.lastOrNull()?.offset==marker.offset)
     LaunchedEffect(list,thread){
-        snapshotFlow {
-            val layout=list.layoutInfo
-            val last=layout.visibleItemsInfo.lastOrNull()
+        fun following()=toolDetails==null && follow && !list.isScrollInProgress
+        snapshotFlow {if(following())list.layoutInfo else null}.collect {layout->
+            val last=layout?.visibleItemsInfo?.lastOrNull() ?: return@collect
             val index=layout.totalItemsCount-1
-            if(toolDetails!=null || !follow || list.isScrollInProgress || last==null || index<0) null
-            else index to if(last.index<index)null else
-                (last.offset+last.size-layout.viewportEndOffset).coerceAtLeast(0)
-        }.collect {target->
-            if(target!=null){
-                val (index,distance)=target
-                if(distance==null)list.requestScrollToItem(index)
-                else if(distance>0)list.dispatchRawDelta(distance.toFloat())
+            if(last.index<index){
+                list.requestScrollToItem(index)
+                return@collect
+            }
+            fun overflow():Int{
+                val info=list.layoutInfo
+                val tail=info.visibleItemsInfo.lastOrNull() ?: return 0
+                if(tail.index!=index || info.totalItemsCount!=index+1)return 0
+                return tail.offset+tail.size-info.viewportEndOffset+info.afterContentPadding
+            }
+            if(!replyTail){
+                val distance=overflow()
+                if(distance>0)list.dispatchRawDelta(distance.toFloat())
+            }else if(overflow()>0){
+                var previous=0L
+                while(following() && replyTail && overflow()>0){
+                    val now=withFrameNanos {it}
+                    if(!following())break
+                    val distance=overflow()
+                    if(distance<=0)break
+                    val elapsed=if(previous==0L)16f else ((now-previous)/1_000_000f).coerceIn(1f,48f)
+                    previous=now
+                    val advance=if(distance<=3)distance.toFloat() else maxOf(1f,distance*(1f-kotlin.math.exp(-elapsed/65f)))
+                    if(list.dispatchRawDelta(advance)<=0f)break
+                }
             }
         }
     }
@@ -194,7 +213,7 @@ internal class ConversationRows {
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}, state=list) {
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}, state=list,contentPadding=PaddingValues(bottom=bottomInset)) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
                 message(visibleRows[i])
             }
@@ -202,7 +221,7 @@ internal class ConversationRows {
     val detailsOffscreen by remember(list,detailsIndex){
         derivedStateOf {detailsIndex>=0 && list.layoutInfo.visibleItemsInfo.none {it.index==detailsIndex}}
     }
-    if((!follow && toolDetails==null) || detailsOffscreen)Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)){
+    if((!follow && toolDetails==null) || detailsOffscreen)Box(Modifier.align(Alignment.BottomEnd).padding(bottom=bottomInset).padding(6.dp)){
         WorkbenchButton({toolDetails=null;follow=true},emphasis=WorkbenchEmphasis.Secondary){
             Glyph("down",15);Text("回到最新")
         }

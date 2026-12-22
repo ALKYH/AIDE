@@ -21,7 +21,7 @@ internal data class CodexSession(
     val argument: String = "",
     val onStatus: (String) -> Unit = {},
     val onPlan: (List<String>) -> Unit = {},
-    val onUsage: (String) -> Unit = {},
+    val onUsage: (ContextUsage) -> Unit = {},
     val effort: String? = null,
     val projectKey: String? = null,
     val skydive: Boolean = false

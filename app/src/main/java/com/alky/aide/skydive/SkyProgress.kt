@@ -4,7 +4,6 @@ import org.json.JSONObject
 import java.io.IOException
 import javax.net.ssl.SSLException
 
-internal const val skySegmentRequests=160
 internal const val skySegmentMinutes=30
 internal const val skyIdleMs=240_000L
 internal class SkyPause(val reason:String):Exception(reason)
@@ -25,7 +24,6 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     private val attempts=mutableMapOf<String,Int>()
     private val totals=mutableMapOf<SkyTool,Int>()
     private var started=clock()
-    private var segmentCalls=0
     private var misses=0
     private var observations=0
     private var recoveries=0
@@ -41,7 +39,6 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     val label get()="已执行 $steps 步 · 请求 $requests 次"
     fun resume(){
         started=clock()
-        segmentCalls=0
         recoveries=0
         misses=0
         observations=0
@@ -49,10 +46,9 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
         checking=false
     }
     fun request(){
-        if(segmentCalls>=skySegmentRequests || clock()-started>=skySegmentMinutes*60_000L)
-            throw SkyPause("本段已达时间或请求上限")
+        if(clock()-started>=skySegmentMinutes*60_000L)
+            throw SkyPause("本段已达共享确认时间")
         requests++
-        segmentCalls++
     }
     fun retryDelay(network:Boolean):Long {
         if(++recoveries>5)throw SkyPause(if(network)"连接多次失败，请检查网络" else "画面持续变化，请等待稳定")

@@ -29,11 +29,11 @@ internal class ChatControls(
     val attachments: List<ChatAttachment>, val remove: (ChatAttachment)->Unit,
     val attach: (String)->Unit, val selection:(()->Unit)?, val currentPath: String, val files: ()->List<String>,
     val codex: Boolean, val resumable: Boolean, val reviewable: Boolean,
-    val phase: String, val plan: List<String>, val usage: String,
+    val phase: String, val plan: List<String>, val usage: ContextUsage?,
     val steer: (() -> Unit)?, val stop: (() -> Unit)?, val command:(String)->Unit,
     val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?,
     val deviceFiles:List<DeviceChatFile>, val removeDevice:(DeviceChatFile)->Unit,val pickDevice:()->Unit,val preparingFiles:Boolean,
-    val question:AgentQuestion?=null,val allowsQuestions:Boolean=codex
+    val question:AgentQuestion?=null,val allowsQuestions:Boolean=codex,val signal:ChatSignal=ChatSignal.Idle
 )
 internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
@@ -63,28 +63,24 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 @Composable internal fun ChatSubmitActions(input:String,busy:Boolean,steer:(()->Unit)?,stop:(()->Unit)?,
     sendLabel:String,send:()->Unit){
     if(stop!=null){
-        if(steer!=null && input.isNotBlank())WorkbenchButton(steer){
-            Glyph("steer",18);Spacer(Modifier.width(4.dp));Text("补充")
-        }
-        ActionIcon("stop","停止",onClick=stop)
+        if(steer!=null && input.isNotBlank())ActionIcon("steer","补充本轮要求",onClick=steer)
+        ContextRing(LocalChatControls.current?.usage){WorkbenchIcon("stop","停止",true,click=stop)}
     }else{
         val c=LocalChatControls.current
         val enabled=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && !busy && c?.preparingFiles!=true
-        IconHint(sendLabel,enabled){WorkbenchIcon("send",sendLabel,enabled,prominent=true,click=send)}
+        ContextRing(c?.usage){WorkbenchIcon("send",sendLabel,enabled,prominent=true,click=send)}
     }
 }
 
 @Composable internal fun ChatProgress(c:ChatControls,main:Boolean=false){
     if(c.question!=null && main)return
-    if(c.phase.isNotBlank() || c.usage.isNotBlank()){
+    if(c.phase.isNotBlank()){
         Row(Modifier.fillMaxWidth().padding(horizontal=if(main)2.dp else 10.dp,vertical=4.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
             val style=chatLabel()
             if(c.phase.isNotBlank())Text(if(c.openQuestion==null)c.phase else "等待回答",
                 Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=style,
                 color=MiuixTheme.colorScheme.primary)
-            if(c.usage.isNotBlank())Text(c.usage,style=style,color=MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
     c.openQuestion?.let { open ->
@@ -264,11 +260,12 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
     }
 }
 
-@Composable internal fun EffortPicker(c:ChatControls,enabled:Boolean) {
+@Composable internal fun EffortPicker(c:ChatControls,enabled:Boolean,compact:Boolean=false) {
     if(!c.codex || c.levels.isEmpty())return
     var show by remember { mutableStateOf(false) }
     Box {
-        WorkbenchButton({show=true},enabled=enabled,modifier=Modifier.semantics {
+        if(compact)ActionIcon("effort","推理强度，当前"+effortLabel(c.effort),enabled){show=true}
+        else WorkbenchButton({show=true},enabled=enabled,modifier=Modifier.semantics {
             contentDescription="推理强度，当前"+effortLabel(c.effort)
         }) {
             Text("推理 · "+effortLabel(c.effort),maxLines=1)

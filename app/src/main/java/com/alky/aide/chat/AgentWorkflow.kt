@@ -33,6 +33,37 @@ internal fun compactToolOutput(history:JSONArray, budget:Int=96000){
     }
 }
 
+// Keep the original instructions and the current task. Evict only whole older
+// exchanges, never one half of a parallel batch. The on-device timeline is intact.
+internal fun trimToolExchanges(history:JSONArray,chars:Int=128_000){
+    var newest=-1
+    var oldest=-1
+    var keepFrom=-1
+    var size=0L
+    for(i in history.length()-1 downTo 0){
+        val item=history.getJSONObject(i)
+        when(item.optString("role")){
+            "tool" -> size+=item.optString("content").length+80
+            "assistant" -> {
+                val calls=item.optJSONArray("tool_calls") ?: break
+                if(newest<0)newest=i
+                oldest=i
+                size+=item.optString("content","").length+100
+                for(j in 0 until calls.length()){
+                    size+=100+(calls.optJSONObject(j)?.optJSONObject("function")?.optString("arguments")?.length ?: 0)
+                }
+                if(size<=chars || i==newest)keepFrom=i
+            }
+            // The last sandbox frame is a user message, attached to the most recent tool.
+            "user" -> if(item.optJSONArray("content")==null || newest>=0)break
+            else -> break
+        }
+    }
+    if(oldest>=0 && keepFrom>oldest){
+        for(i in keepFrom-1 downTo oldest)history.remove(i)
+    }
+}
+
 internal fun permittedTools(enabled: Set<String>, mode: AgentMode, skill: Set<String>?): Set<String> {
     val permitted = if (mode == AgentMode.PLAN) enabled.intersect(inspectTools) else enabled
     return if (skill == null || mode == AgentMode.PLAN) permitted else permitted.intersect(skill)

@@ -94,6 +94,10 @@ interface TurnEngine : java.io.Closeable {
 
 class Agent(val endpoint:String,val model:String,val token:String,private val phoneLowEffort:Boolean=false,
     private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) : TurnEngine {
+    internal var lastUsage:ContextUsage?=null
+        private set
+    internal val windows=JSONObject()
+    private var requestUsage=true
     private fun open(address: String): HttpsURLConnection =
         connect(URL(address)).apply {
             instanceFollowRedirects=false
@@ -114,11 +118,12 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             val caps=JSONObject()
             for(i in 0 until models.length()){
                 val entry=models.optJSONObject(i) ?: continue
+                val id=entry.optString("id")
+                if(id.isNotBlank())entry.windowTokens()?.let {windows.put(id,it)}
                 val levels=entry.optJSONArray("supported_reasoning_efforts") ?: entry.optJSONArray("supportedReasoningEfforts") ?: continue
                 val supported=(0 until levels.length()).map {index->
                     levels.optJSONObject(index)?.optString("reasoningEffort") ?: levels.optString(index)
                 }.filter {it.matches(Regex("[a-z][a-z0-9_-]{0,31}"))}
-                val id=entry.optString("id")
                 if(id.isNotBlank() && supported.isNotEmpty())caps.put(id,JSONArray(supported.distinct()))
             }
             onCapabilities(caps)
@@ -165,21 +170,36 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             }
             if(onText!=null){
                 payload.put("stream",true)
+                if(requestUsage)payload.put("stream_options",JSONObject().put("include_usage",true))
                 conn.setRequestProperty("Accept","text/event-stream, application/json")
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val bytes=payload.toString().toByteArray()
+            conn.outputStream.use { it.write(bytes) }
             if(onText!=null && conn.responseCode in listOf(400,422)){
                 val reason=conn.errorStream?.bufferedReader()?.use {reader->
                     val buffer=CharArray(1024)
                     val n=reader.read(buffer)
                     if(n>0)String(buffer,0,n) else ""
                 }.orEmpty()
+                if(requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){
+                    requestUsage=false
+                    return request(history,allowed,onText,opened)
+                }
                 if("stream" in reason.lowercase())return request(history,allowed,null,opened)
             }
             require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
-            if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true))
-                return conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText)}
-            return conn.readModelJson().getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            var measured:ContextUsage?=null
+            val answer=if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true)){
+                conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText){value->measured=value}}
+            }else{
+                val response=conn.readModelJson()
+                measured=nativeUsage(response)
+                response.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            }
+            // Estimate text only. Base64 image size is unrelated to vision token cost.
+            lastUsage=measured ?: if((0 until history.length()).any {history.optJSONObject(it)?.optJSONArray("content")!=null})null
+                else ContextUsage((bytes.size.toLong()+answer.toString().toByteArray().size+2)/3,estimated=true)
+            return answer
         } finally {conn.disconnect()}
     }
 }

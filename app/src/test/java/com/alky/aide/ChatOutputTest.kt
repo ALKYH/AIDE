@@ -52,4 +52,14 @@ class ChatOutputTest {
             assertEquals(file.readText(),readLogTail(file,4096))
         }finally{file.delete()}
     }
+    @Test fun usageOnlyStreamEventUpdatesTheRingWithoutReplacingTheReply(){
+        val counts=mutableListOf<ContextUsage>()
+        val text="data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"+
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":200,\"completion_tokens\":25,\"context_window\":900}}\n\ndata: [DONE]\n\n"
+        val response=readChatEvents(text.reader(),{},counts::add)
+        assertEquals("ok",response.getString("content"))
+        assertEquals(.25f,counts.single().fraction!!,0f)
+        assertNull(ContextUsage(3).fraction)
+        assertEquals(1f,ContextUsage(200,100).fraction!!,0f)
+    }
 }

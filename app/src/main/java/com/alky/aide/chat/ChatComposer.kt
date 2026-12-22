@@ -1,0 +1,173 @@
+package com.alky.aide
+
+import android.os.Build
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.*
+
+internal enum class ChatSignal(val description:String,val tint:Color){
+    Idle("",Color.Transparent),
+    Running("运行中",Color(0xff12c789)),
+    Stopped("已停止或发生错误",Color(0xffff5267)),
+    Done("已完成",Color(0xff428dff))
+}
+
+// Sample only the sibling list, never the dock's layer which also contains this input.
+@Composable internal fun ColumnScope.ChatStack(
+    capture:Boolean,history:@Composable (Modifier,Dp)->Unit,composer:@Composable (GraphicsLayer?,()->Offset)->Unit
+){
+    val density=LocalDensity.current
+    val layer=if(capture && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated)rememberGraphicsLayer() else null
+    var origin by remember {mutableStateOf(Offset.Zero)}
+    var pixels by remember {mutableIntStateOf(0)}
+    Box(Modifier.fillMaxWidth().weight(1f)){
+        val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}.drawWithContent {
+            layer.record {this@drawWithContent.drawContent()}
+            drawLayer(layer)
+        }
+        history(Modifier.fillMaxSize().then(sample),with(density){pixels.toDp()}+10.dp)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged {pixels=it.height}){
+            composer(layer){origin}
+        }
+    }
+}
+
+@Composable internal fun ComposerSurface(signal:ChatSignal,layer:GraphicsLayer?,origin:()->Offset,
+    modifier:Modifier=Modifier,body:@Composable ()->Unit){
+    val colors=MaterialTheme.colorScheme
+    val light=colors.surface.luminance()>.5f
+    val display=LocalDisplay.current
+    val glass=display.style==VisualStyle.GLASS
+    val radius=if(display.style==VisualStyle.CLASSIC)17.dp else 26.dp
+    val shape=RoundedCornerShape(radius)
+    val density=LocalDensity.current.density
+    val level=display.glassLevel
+    val surface=lerp(colors.surface,if(light)Color.White else colors.surfaceContainerHigh,.55f)
+    val coating=when{
+        layer==null->.93f
+        !glass->.83f
+        light->.71f-.09f*level
+        else->.77f-.08f*level
+    }
+    val rim=remember(light,colors,glass){
+        val shine=Color.White.copy(alpha=if(light).95f else .36f)
+        Brush.linearGradient(listOf(shine,colors.outline.copy(alpha=if(glass).19f else .1f),shine.copy(alpha=.28f)))
+    }
+    Box(modifier.fillMaxWidth().shadow(if(glass)4.dp else 2.dp,shape,clip=false)
+        .clip(shape).border(1.dp,rim,shape)
+        // Empty padding belongs to the composer, never the links scrolling behind it.
+        .pointerInput(Unit){awaitPointerEventScope {while(true)awaitPointerEvent()}}
+        .semantics {if(signal!=ChatSignal.Idle)stateDescription=signal.description}){
+        // Composite the filtered sibling over a clean base. Transparent pixels of
+        // the sample must not expose the original sharp text or the inner shadow.
+        Spacer(Modifier.matchParentSize().background(colors.surface))
+        if(layer!=null){
+            val optics=remember(light,level,density,radius,glass){
+                BackdropOptics(light,level,density,false,radius.value)
+            }
+            if(glass)Box(Modifier.matchParentSize()){DockBackdrop(layer,optics,origin)}
+            else {
+                var here by remember {mutableStateOf(Offset.Zero)}
+                Spacer(Modifier.matchParentSize().onGloballyPositioned {here=it.positionOnScreen()}
+                    .blur(16.dp).drawBehind {
+                        val delta=origin()-here
+                        translate(delta.x,delta.y){drawLayer(layer)}
+                    })
+            }
+        }
+        Spacer(Modifier.matchParentSize().background(surface.copy(alpha=coating)))
+        if(signal!=ChatSignal.Idle)androidx.compose.animation.Crossfade(
+            targetState=signal,modifier=Modifier.matchParentSize(),animationSpec=tween(240),label="执行状态"
+        ){phase->FlowLight(phase,Modifier.fillMaxSize(),light)}
+        body()
+    }
+}
+
+// Gaussian alpha stops are cached. Only the positions of the three light fields
+// change during drawing, without invalidating the chat list or blurring the text.
+@Composable private fun FlowLight(signal:ChatSignal,modifier:Modifier,light:Boolean){
+    val running=signal==ChatSignal.Running
+    val clock=if(running){
+        rememberInfiniteTransition(label="对话流光").animateFloat(0f,1f,
+            infiniteRepeatable(tween(6800,easing=LinearEasing)),label="流光相位")
+    }else key(signal){
+        val tail=remember {Animatable(0f)}
+        LaunchedEffect(Unit){tail.animateTo(1f,tween(2600,easing=LinearOutSlowInEasing))}
+        tail.asState()
+    }
+    Spacer(modifier.graphicsLayer().drawWithCache {
+        val stops=Array(17){i->
+            val x=i/16f
+            x to signal.tint.copy(alpha=if(i==16)0f else exp(-5.6f*x*x))
+        }
+        val radius=size.width*.51f
+        val field=Brush.radialGradient(*stops,center=Offset.Zero,radius=radius.coerceAtLeast(1f))
+        onDrawBehind {
+            val f=clock.value
+            val t=f*2f*PI.toFloat()
+            val strength=(if(light).43f else .51f)*(if(running)1f else 1f-.82f*f*f)
+            fun pool(x:Float,y:Float,amount:Float){
+                translate(x*size.width,y*size.height){
+                    scale(1f,(size.height*1.1f/radius).coerceIn(.35f,1.2f),Offset.Zero){
+                        drawRect(field,Offset(-radius,-radius),Size(radius*2,radius*2),alpha=amount*strength)
+                    }
+                }
+            }
+            pool(.47f+.43f*sin(t+.52f*sin(2*t)),1f-.12f*cos(2*t),1f)
+            pool(.52f+.5f*cos(t-.4f*cos(3*t)),.04f+.13f*sin(2*t),.63f)
+            pool(.48f-.58f*sin(t+.85f),.54f+.42f*cos(t),.46f)
+        }
+    })
+}
+
+@Composable internal fun ContextRing(usage:ContextUsage?,content:@Composable ()->Unit){
+    val fraction=usage?.fraction
+    val amount=animateFloatAsState(fraction ?: 0f,tween(440),label="上下文用量")
+    val colors=MaterialTheme.colorScheme
+    val ink=when{
+        fraction==null->colors.outline
+        fraction>=.9f->colors.error
+        fraction>=.75f->if(colors.surface.luminance()>.5f)Color(0xffac6709) else Color(0xffffc172)
+        else->colors.primary
+    }
+    val info=when{
+        usage==null->"暂无上下文用量"
+        fraction==null->"上下文 ${usage.label}，窗口容量未知"
+        else->"上下文 ${(fraction*100).roundToInt()}% · ${usage.label}"
+    }
+    Box(Modifier.size(56.dp).semantics {
+        stateDescription=info
+        if(fraction!=null)progressBarRangeInfo=ProgressBarRangeInfo(fraction,0f..1f)
+    }.drawBehind {
+        val stroke=2.4.dp.toPx()
+        val r=(size.minDimension-stroke)/2
+        drawCircle(ink.copy(alpha=.18f),r,style=Stroke(stroke))
+        if(amount.value>0f)drawArc(ink,-90f,360f*amount.value,false,
+            topLeft=Offset(stroke/2,stroke/2),size=Size(2*r,2*r),style=Stroke(stroke,cap=StrokeCap.Round))
+    },contentAlignment=Alignment.Center){
+        IconHint(info,usage!=null,content)
+    }
+}

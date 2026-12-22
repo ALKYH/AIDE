@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -76,14 +75,14 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
         val t=result.value
         val flash=if(t<.19f)t/.19f else (1f-t)/.81f
         drawRoundRect(wash,cornerRadius=radius,alpha=if(active).62f else .22f)
-        if(flash>0f)drawRoundRect(light,cornerRadius=radius,alpha=.18f*flash)
-        drawRoundRect(accent,cornerRadius=radius,style=edge,alpha=(if(active).16f else .09f)+flash*.53f)
+        if(flash>0f)drawRoundRect(light,cornerRadius=radius,alpha=.12f*flash)
+        drawRoundRect(accent,cornerRadius=radius,style=edge,alpha=(if(active).16f else .09f)+flash*.34f)
         val sweep=if(entry.value<1f)entry.value else t
         if(sweep>0f && sweep<1f){
             translate(left=size.width*(1.85f*sweep-.76f)){
                 // The angled gradient extends left of its origin at the bottom.
                 drawRect(band,topLeft=Offset(-size.width,0f),
-                    size=size.copy(width=size.width*3f),alpha=if(t>0f).55f else .32f)
+                    size=size.copy(width=size.width*3f),alpha=if(t>0f).35f else .26f)
             }
         }
         drawContent()
@@ -106,8 +105,8 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
         else->colors.outline
     }
     val light=when(state){
-        "ok"->Color(0xff18ca82)
-        "failed"->Color(0xffff425a)
+        "ok"->Color(0xff62ae8b)
+        "failed"->Color(0xffd28089)
         else->accent
     }
     val type=MaterialTheme.typography
@@ -220,9 +219,7 @@ private fun Modifier.toolLight(accent:Color,light:Color,entry:Animatable<Float,A
                     }){Text(record.optString("summary").ifBlank {output},maxLines=2,
                         overflow=TextOverflow.Ellipsis,style=type.bodySmall,color=colors.onSurfaceVariant)}
                 }
-                Spacer(Modifier.height(8.dp))
-                if(running)LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),color=accent,trackColor=colors.surfaceVariant)
-                else Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(10.dp))
             }
         }
     }

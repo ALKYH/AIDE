@@ -68,6 +68,7 @@ internal val glyphs=mapOf(
     "file" to "M5 2 H14 L19 7 V22 H5 Z M14 2 V8 H19 M8 13 H16 M8 17 H14",
     "check" to "M3 12 L9 18 L21 5", "term" to "M6 4 H18 Q22 4 22 8 V16 Q22 20 18 20 H6 Q2 20 2 16 V8 Q2 4 6 4 Z M6.5 9 L9.5 12 L6.5 15 M12.5 15 H17",
     "info" to "M12 21 A9 9 0 1 0 12 3 A9 9 0 0 0 12 21 Z M12 11 V16 M12 7 V8",
+    "effort" to "M3 7 H7 M13 7 H21 M7 7 A3 3 0 1 0 13 7 A3 3 0 1 0 7 7 M3 17 H11 M17 17 H21 M11 17 A3 3 0 1 0 17 17 A3 3 0 1 0 11 17",
     "model" to "M12 2 L21 7 V17 L12 22 L3 17 V7 Z M3 7 L12 12 L21 7 M12 12 V22",
     "save" to "M3 3 H17 L21 7 V21 H3 Z M7 3 V9 H16 V3 M7 21 V14 H17 V21",
     "search" to "M17 11 A6 6 0 1 1 5 11 A6 6 0 1 1 17 11 M16 16 L22 22",

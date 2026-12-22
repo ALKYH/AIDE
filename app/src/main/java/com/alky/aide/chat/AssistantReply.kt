@@ -27,7 +27,10 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.ClickableSpan
 import io.noties.markwon.core.spans.CodeBlockSpan
-import android.text.style.CharacterStyle
+import android.graphics.BlendMode
+import kotlin.math.roundToInt
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import android.util.TypedValue
 import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
@@ -51,7 +54,6 @@ import io.noties.markwon.image.network.NetworkSchemeHandler
 import io.noties.markwon.linkify.LinkifyPlugin
 import io.noties.markwon.movement.MovementMethodPlugin
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -77,7 +79,56 @@ private class ChatTextView(context:Context):TextView(context){
         inline=spans.getSpans(0,spans.length,CodeSpan::class.java)
         tables=spans.getSpans(0,spans.length,TableSpan::class.java)
     }
+    var reveal:InkReveal?=null
+    private val mask=Paint(Paint.ANTI_ALIAS_FLAG).apply {blendMode=BlendMode.DST_OUT}
+    private val selectionPath=Path()
+    private val clip=android.graphics.Rect()
+
+    override fun onLayout(changed:Boolean,left:Int,top:Int,right:Int,bottom:Int){
+        super.onLayout(changed,left,top,right,bottom)
+        reveal?.measure(layout)
+    }
+
     override fun onDraw(canvas:Canvas){
+        val motion=reveal
+        val lines=layout
+        if(motion==null || lines==null || motion.finished){
+            drawMarkdown(canvas)
+            return
+        }
+        val end=motion.end.coerceAtMost(lines.text.length)
+        if(end==0)return
+        val start=motion.fading.firstOrNull()?.start?.coerceAtMost(end) ?: end
+        val last=lines.getLineForOffset(end-1)
+        val top=totalPaddingTop+lines.getLineTop(lines.getLineForOffset(start.coerceAtMost(end-1)))
+        val bottom=totalPaddingTop+lines.getLineBottom(last)
+        // Only the newly revealed strip needs an offscreen layer. Settled
+        // paragraphs keep the same text, span geometry and line breaks.
+        if(top>0){
+            val saved=canvas.save()
+            if(canvas.clipRect(0,0,width,top))drawMarkdown(canvas)
+            canvas.restoreToCount(saved)
+        }
+        if(!canvas.getClipBounds(clip) || clip.bottom<=top || clip.top>=bottom)return
+        val saved=canvas.saveLayer(0f,top.toFloat(),width.toFloat(),bottom.toFloat(),null)
+        canvas.clipRect(0,top,width,bottom)
+        drawMarkdown(canvas)
+        canvas.translate(totalPaddingLeft.toFloat(),totalPaddingTop.toFloat())
+        fun dim(from:Int,to:Int,opacity:Float){
+            if(to<=from)return
+            selectionPath.rewind()
+            lines.getSelectionPath(from,to,selectionPath)
+            mask.alpha=(255f*(1f-opacity)).roundToInt()
+            canvas.drawPath(selectionPath,mask)
+        }
+        for(run in motion.fading){
+            val t=((motion.now-run.started)/180f).coerceIn(0f,1f)
+            dim(run.start,run.end.coerceAtMost(end),t*t*(3f-2f*t))
+        }
+        dim(end,lines.getLineEnd(last),0f)
+        canvas.restoreToCount(saved)
+    }
+    private fun drawMarkdown(canvas:Canvas){
         val lines=layout
         val spans=lines?.text as? Spanned
         if(lines==null || spans==null || (inline.isEmpty() && tables.isEmpty())){
@@ -263,8 +314,31 @@ internal fun linkProjectReferences(content:Spanned,open:(ReviewLocation)->Unit):
     return result
 }
 
-private class InkFade(private val opacity:Float):CharacterStyle(){
-    override fun updateDrawState(paint:TextPaint){paint.alpha=(paint.alpha*opacity).toInt()}
+private class InkReveal {
+    class Run(val start:Int,val end:Int,val started:Long)
+    val fading=ArrayDeque<Run>()
+    var end=0
+    var now=0L
+    var finished=false
+    var height by mutableIntStateOf(0)
+    var view:ChatTextView?=null
+
+    fun measure(layout:Layout?){
+        if(layout==null)return
+        val at=end.coerceAtMost(layout.text.length)
+        height=if(finished)layout.height else if(at==0)0 else layout.getLineBottom(layout.getLineForOffset(at-1))
+    }
+
+    fun tick(at:Int,length:Int){
+        now=SystemClock.uptimeMillis()
+        if(at<end)fading.clear()
+        if(at>end)fading.addLast(Run(end,at,now))
+        while(fading.isNotEmpty() && now-fading.first().started>=180L)fading.removeFirst()
+        end=at
+        finished=end>=length && fading.isEmpty()
+        measure(view?.layout)
+        view?.invalidate()
+    }
 }
 
 @Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false){
@@ -285,41 +359,35 @@ private class InkFade(private val opacity:Float):CharacterStyle(){
         }
     }
     val styled=document ?: return
-    var end by remember(marker){mutableIntStateOf(0)}
-    var fadedFrom by remember(marker){mutableIntStateOf(0)}
-    var softFrom by remember(marker){mutableIntStateOf(0)}
+    val motion=remember(marker,animate){if(animate)InkReveal() else null}
     LaunchedEffect(styled,marker){
-        if(!animate)return@LaunchedEffect
+        if(motion==null)return@LaunchedEffect
         marker?.claimed=true
-        end=end.coerceAtMost(styled.length)
-        val first=end
+        val first=motion.end.coerceAtMost(styled.length)
         val count=styled.length-first
-        if(count>0){
-            val boundaries=BreakIterator.getCharacterInstance().apply {setText(styled.toString())}
-            val started=SystemClock.uptimeMillis()
-            val duration=(count*18L).coerceIn(65L,1500L)
-            while(end<styled.length){
-                val elapsed=(SystemClock.uptimeMillis()-started).coerceAtMost(duration)
-                val at=(first+(elapsed*count/duration).toInt()).coerceAtLeast(end+1)
-                softFrom=fadedFrom.coerceAtMost(end)
-                fadedFrom=end
-                end=if(at>=styled.length)styled.length else boundaries.following(at-1)
+        val breaks=BreakIterator.getCharacterInstance().apply {setText(styled.toString())}
+        val duration=(count*19L).coerceIn(65L,1800L)
+        val started=SystemClock.uptimeMillis()
+        var lastTouch=0L
+        motion.tick(first,styled.length)
+        while(!motion.finished){
+            withFrameNanos {}
+            val now=SystemClock.uptimeMillis()
+            val at=first+((now-started).coerceAtMost(duration)*count/duration).toInt()
+            val edge=if(at>=styled.length)styled.length else if(at<=motion.end)motion.end else breaks.following(at-1)
+            if(edge>motion.end && now-lastTouch>=32L){
                 touch?.play(TouchCue.Type)
-                delay(32)
+                lastTouch=now
             }
+            motion.tick(edge,styled.length)
         }
-        softFrom=fadedFrom.coerceAtMost(end)
-        fadedFrom=end
-        delay(32)
-        softFrom=end
     }
-    val visible=if(animate)end.coerceAtMost(styled.length) else styled.length
-    val text=remember(styled,visible,fadedFrom,softFrom,animate){
-        if(!animate || (visible==styled.length && softFrom>=visible))styled
-        else SpannableStringBuilder(styled,0,visible).apply {
-            if(softFrom<fadedFrom.coerceAtMost(visible))setSpan(InkFade(.76f),softFrom,fadedFrom.coerceAtMost(visible),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if(fadedFrom<visible)setSpan(InkFade(.44f),fadedFrom,visible,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
+    // Never replace the TextView's text on a reveal frame. Only expose a new
+    // measured line when its first grapheme arrives.
+    val frame=if(motion==null)Modifier else Modifier.clipToBounds().layout {measurable,constraints->
+        val child=measurable.measure(constraints)
+        val shown=motion.height.coerceIn(constraints.minHeight,child.height)
+        layout(child.width,shown){child.place(0,0)}
     }
     val style=chatBody()
     val density=LocalDensity.current
@@ -334,17 +402,19 @@ private class InkFade(private val opacity:Float):CharacterStyle(){
         setTextIsSelectable(true)
         breakStrategy=android.text.Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency=android.text.Layout.HYPHENATION_FREQUENCY_NONE
-    }},modifier=if(compact)Modifier else Modifier.fillMaxWidth(),update={view->
+    }},modifier=if(compact)Modifier else Modifier.fillMaxWidth().then(frame),update={view->
+        view.reveal=motion
+        motion?.view=view
         if(view.linkTextColors.defaultColor!=link)view.setLinkTextColor(link)
         if(view.highlightColor!=selection)view.highlightColor=selection
         if(view.currentTextColor!=ink)view.setTextColor(ink)
         if(view.textSize!=px)view.setTextSize(TypedValue.COMPLEX_UNIT_PX,px)
         val extra=(height-view.paint.fontSpacing).coerceAtLeast(0f)
         if(view.lineSpacingExtra!=extra)view.setLineSpacing(extra,1f)
-        if(view.tag!==text){
-            renderer.setParsedMarkdown(view,text)
+        if(view.tag!==styled){
+            renderer.setParsedMarkdown(view,styled)
             view.decorate(inlineColor)
-            view.tag=text
+            view.tag=styled
         }
     })
 }

@@ -6,7 +6,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Complete tool arguments before handing anything to the existing tool dispatcher.
-internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject {
+internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject =
+    readChatEvents(source,onText) {}
+
+internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(ContextUsage)->Unit):JSONObject {
     // Bound reads before readLine allocates an entire malformed, unterminated event.
     val reader=object:FilterReader(source){
         private var remaining=2*1024*1024
@@ -32,6 +35,7 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject {
         if(payload=="[DONE]"){done=true;return}
         val json=JSONObject(payload)
         check(!json.has("error")){"模型返回流错误"}
+        nativeUsage(json)?.let(onUsage)
         val choices=json.optJSONArray("choices") ?: return
         val choice=(0 until choices.length()).map {choices.getJSONObject(it)}.firstOrNull {it.optInt("index",0)==0} ?: return
         val delta=choice.optJSONObject("delta")

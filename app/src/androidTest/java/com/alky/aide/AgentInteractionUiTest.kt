@@ -117,6 +117,86 @@ class AgentInteractionUiTest {
         }
     }
 
+    @Test fun revealingMarkdownReusesTheCompleteTextAndLayout(){
+        val marker=ReplyReveal("typing",0,true)
+        val body="## 项目检查总结\n\n"+"已检查 **Gallery** 模块。".repeat(45)+"报告结束"
+        show {AssistantReply(body,rememberChatMarkdown(),marker)}.use {scenario->
+            ui.mainClock.autoAdvance=false
+            try {
+                var view:android.widget.TextView?=null
+                ui.waitUntil(6000){
+                    ui.mainClock.advanceTimeBy(32)
+                    scenario.onActivity {activity->
+                        view=(activity.window.decorView as android.view.ViewGroup).descendants
+                            .filterIsInstance<android.widget.TextView>()
+                            .firstOrNull {it.text.startsWith("项目检查总结") && it.layout!=null}
+                    }
+                    view!=null
+                }
+                val initial=ui.runOnUiThread {checkNotNull(view).let {it.text to it.layout}}
+                assertTrue(initial.first.endsWith("报告结束"))
+                repeat(4){
+                    ui.mainClock.advanceTimeBy(48)
+                    ui.runOnUiThread {
+                        assertSame(initial.first,view!!.text)
+                        assertSame(initial.second,view!!.layout)
+                    }
+                }
+            }finally {ui.mainClock.autoAdvance=true}
+        }
+    }
+
+    @Test fun composerInsetsTrackMultilineDraftAndPreserveModeMenu(){
+        val transcript=(1..18).joinToString("\n\n"){"你 · 项目 $it\n\n助手 · 第 $it 项完成"}
+        var input by mutableStateOf("")
+        var mode by mutableStateOf(AgentMode.EXECUTE)
+        show {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()){
+                Column(Modifier.safeDrawingPadding().padding(horizontal=chatGutter(),vertical=8.dp)){
+                    ChatPage(transcript,input,{input=it},{},false,false,"Codex",listOf("Codex"),{},{},true,null,
+                        mode=mode,chooseMode={mode=it},goal="",continueGoal={},finishGoal={},stop=null)
+                }
+            }
+        }.use {scenario->
+            fun assertTail(){
+                ui.waitUntil(8000){
+                    var end=Int.MAX_VALUE
+                    scenario.onActivity {activity->
+                        val view=(activity.window.decorView as android.view.ViewGroup).descendants.filterIsInstance<android.widget.TextView>()
+                            .firstOrNull {it.text.contains("第 18 项完成") && it.height>0}
+                        if(view!=null){
+                            val xy=IntArray(2)
+                            view.getLocationInWindow(xy)
+                            end=xy[1]+view.height
+                        }
+                    }
+                    end>0 && end<ui.onNodeWithContentDescription("消息").fetchSemanticsNode().boundsInWindow.top
+                }
+            }
+            assertTail()
+            ui.runOnIdle {input="第一行\n第二行\n第三行\n第四行"}
+            ui.waitForIdle()
+            assertTail()
+            ui.onNodeWithContentDescription("模型，当前Codex").performClick()
+            ui.onNodeWithText("Codex").performClick()
+            ui.onNodeWithContentDescription("对话模式，当前执行").performClick()
+            ui.onNodeWithText("计划").performClick()
+            ui.onNodeWithContentDescription("对话模式，当前计划").assertExists()
+        }
+    }
+
+    @Test fun contextRingHasAMeasuredRangeOnlyWhenCapacityIsKnown(){
+        var usage by mutableStateOf(ContextUsage(126,420))
+        show {ContextRing(usage){WorkbenchIcon("send","发送",true,click={})}}.use {
+            val range=SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+            val value=ui.onNode(range).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            assertEquals(.3f,value.current,.001f)
+            ui.runOnIdle {usage=ContextUsage(500)}
+            ui.onNode(range).assertDoesNotExist()
+            ui.onNodeWithContentDescription("发送").assertIsEnabled()
+        }
+    }
+
     @Test fun toolCardExpandsAndScrollsInline(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val key="inline-test-"+java.util.UUID.randomUUID()

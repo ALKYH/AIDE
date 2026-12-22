@@ -80,6 +80,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                 if (list) {
                     val ids = withContext(Dispatchers.IO) { client.listModels { capabilities ->
                         context.getSharedPreferences("studio",android.content.Context.MODE_PRIVATE).edit()
+                            .putString("modelWindows."+chatDigest(url),client.windows.toString())
                             .putString("modelCapabilities."+chatDigest(url),capabilities.toString()).apply()
                     } }
                     if (ids.isEmpty()) feedback = "服务返回了空列表，可手动填写模型 ID" else discovered = ids

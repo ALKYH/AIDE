@@ -46,12 +46,13 @@ class SkyProgressTest {
     @Test fun segmentExtensionRetainsProgressAndHonorsTime(){
         val task=SkyProgress("逐项检查"){now}
         task.record(tap(0),frame(0),frame(1),"demo")
-        repeat(skySegmentRequests){task.request()}
+        repeat(2000){task.request()}
+        now+=skySegmentMinutes*60_000L
         pauses {task.request()}
         task.resume()
         task.request()
         assertEquals(1,task.steps)
-        assertEquals(skySegmentRequests+1,task.requests)
+        assertEquals(2001,task.requests)
         now+=skySegmentMinutes*60_000L
         pauses {task.request()}
     }
