@@ -12,4 +12,5 @@ interface IProjectDevice {
     void skyCancel() = 7;
     String skyForeground() = 8;
     void skyInterrupt() = 9;
+    String listRoot(String path) = 10;
 }

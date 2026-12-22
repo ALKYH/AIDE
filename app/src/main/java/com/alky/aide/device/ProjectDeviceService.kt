@@ -19,6 +19,12 @@ internal object ProjectCommands {
         require(androidUser(uid)==androidUser(caller) && uid % perUser in 10000..19999) {"需要当前用户下的独立应用 UID"}
         return listOf("/system/bin/logcat","-b","main","-b","crash","--uid="+uid,"-d","-v","brief")
     }
+    fun directoryArgs(path:String):List<String>{
+        require(path.startsWith("/") && path.length<=4096 && path.none {it.isISOControl()} &&
+            (path=="/" || path.drop(1).split('/').all {it.isNotEmpty() && it!="." && it!=".."}))
+        return listOf("/system/bin/ls","-1Ap",path)
+    }
+    fun listRoot(path:String,root:Boolean)=execute(directoryArgs(path),root=root)
     fun rootUid()=execute(listOf("/system/bin/id","-u"),root=true)
     fun readLogs(uid:Int,caller:Int,root:Boolean=false)=execute(logs(uid,caller),root=root)
 
@@ -37,8 +43,7 @@ internal object ProjectCommands {
         Thread(task,"AIDE-device-io").apply {isDaemon=true;start()}
     }
     private fun execute(args:List<String>,input:InputStream?=null,root:Boolean=false):String {
-        // su receives only constants and decimal integers constructed above.
-        val cmd=if(root) listOf("su","-c","exec "+args.joinToString(" ")) else args
+        val cmd=if(root) listOf("su","-c","exec "+args.joinToString(" "){"'"+it.replace("'","'\\''")+"'"}) else args
         val process=ProcessBuilder(cmd).redirectErrorStream(true).start()
         try {
             val output=worker {
@@ -52,7 +57,10 @@ internal object ProjectCommands {
                         captured.write(buffer,0,minOf(n,49152-captured.size()))
                     }
                 }
-                captured.toString("UTF-8").trim()
+                val text=captured.toString("UTF-8")
+                if(args.first()=="/system/bin/ls"){
+                    if(captured.size()==49152)text.substringBeforeLast('\n',"")+"\n…（仅显示前 48 KiB）" else text.trimEnd('\n')
+                }else text.trim()
             }
             val written=worker {process.outputStream.use {dst->input?.copyTo(dst)}}
             check(process.waitFor(if(input==null)20L else 75L,TimeUnit.SECONDS)) {"设备操作超时"}
@@ -71,6 +79,10 @@ internal object ProjectCommands {
 
 class ProjectDeviceService : IProjectDevice.Stub() {
     override fun destroy() = kotlin.system.exitProcess(0)
+    override fun listRoot(path:String):String {
+        check(identity()==0)
+        return ProjectCommands.listRoot(path,false)
+    }
     override fun identity()=android.os.Process.myUid()
     private val sky=SkyDeviceBridge()
     override fun skyWindow(target:String,uid:Int)=sky.window(target,uid,Binder.getCallingUid())

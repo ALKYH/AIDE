@@ -34,7 +34,7 @@ internal object DeviceAccess {
     internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
         check(brokerReady()){brokerStatus()}
         val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))
-            .processNameSuffix("project_device").daemon(false).version(6)
+            .processNameSuffix("project_device").daemon(false).version(7)
         var connection:ServiceConnection?=null
         try {
             val binder=withContext(Dispatchers.Main.immediate) {
@@ -64,6 +64,14 @@ internal object DeviceAccess {
         }
     }
 
+    suspend fun listRoot(context:Context,path:String)=withContext(Dispatchers.IO){
+        check(context.getSharedPreferences("studio",0).getString("deviceMode","")==DeviceMode.ROOT.name)
+        if(rootBroker())broker(context,true){it.listRoot(path)}
+        else {
+            check(ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
+            ProjectCommands.listRoot(path,true)
+        }
+    }
     suspend fun verifyRoot(context:Context)=withContext(Dispatchers.IO){
         if(rootBroker())return@withContext broker(context,true){"已授权 · UID "+it.identity()+" · Shizuku/Sui"}
         check(ProjectCommands.rootUid()=="0") {"Root 管理器未授予 UID 0"}

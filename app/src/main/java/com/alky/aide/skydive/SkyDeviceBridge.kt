@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal const val skyStaleFrame="画面已变化，请重新观察"
 
 // A fixed set of operations for a visible, selected window. No command strings cross Binder.
+internal val sensitiveLabel=Regex("验证码|支付密码|确认支付|确认转账|付款码|一次性口令|verification code|one.time password|confirm payment",RegexOption.IGNORE_CASE)
+
 internal object SkyDeviceRules {
     private val sensitive=Regex("bank|wallet|authenticator|password|keychain|payment|alipay|permissioncontroller|packageinstaller",RegexOption.IGNORE_CASE)
     fun candidate(pkg:String,uid:Int,caller:Int):Boolean =
@@ -213,7 +215,7 @@ internal class SkyDeviceBridge(preferLive:Boolean=true) {
     }
     private val space=Regex("\\s+")
     private val number=Regex("""\d+""")
-    private val sensitiveLabel=Regex("验证码|支付密码|确认支付|确认转账|付款码|一次性口令|verification code|one.time password|confirm payment",RegexOption.IGNORE_CASE)
+
     private fun inspect(pkg:String,uid:Int,key:String,caller:Int,generation:Long):Snapshot {
         require(SkyDeviceRules.candidate(pkg,uid,caller))
         val displays=run(listOf("/system/bin/dumpsys","window","displays"))

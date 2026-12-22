@@ -1,0 +1,164 @@
+package com.alky.aide
+
+import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.content.Intent
+import android.graphics.Point
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo as Node
+import android.view.accessibility.AccessibilityWindowInfo as Window
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+
+class SkyAccessibility:AccessibilityService(){
+    companion object {
+        @Volatile internal var connected:SkyAccessibility?=null
+            private set
+    }
+    override fun onServiceConnected(){
+        // A cached label can make a completed tap look ineffective to the next turn.
+        if(android.os.Build.VERSION.SDK_INT>=33)setCacheEnabled(false)
+        connected=this
+    }
+    override fun onAccessibilityEvent(event:AccessibilityEvent?){}
+    override fun onInterrupt(){}
+    override fun onUnbind(intent:Intent?):Boolean {
+        if(connected===this)connected=null
+        return super.onUnbind(intent)
+    }
+    override fun onDestroy(){if(connected===this)connected=null;super.onDestroy()}
+}
+
+internal interface SkyInput {
+    val ready:Boolean
+    fun skyForeground():String
+    fun skyWindow(pkg:String,uid:Int):String
+    fun skyObserve(pkg:String,uid:Int,key:String):String
+    suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)
+    fun skyInterrupt()
+    fun skyCancel()
+}
+internal class BrokerInput(private val remote:IProjectDevice):SkyInput {
+    override val ready get()=runCatching {DeviceAccess.brokerReady()}.getOrDefault(false)
+    override fun skyForeground():String=remote.skyForeground()
+    override fun skyWindow(pkg:String,uid:Int):String=remote.skyWindow(pkg,uid)
+    override fun skyObserve(pkg:String,uid:Int,key:String):String=remote.skyObserve(pkg,uid,key)
+    override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String)=
+        remote.skyAct(ticket,op,x,y,endX,endY,text)
+    override fun skyInterrupt()=remote.skyInterrupt()
+    override fun skyCancel()=remote.skyCancel()
+}
+
+// Resolve the user's confirmed step against fresh semantic controls only.
+internal class AccessibilityInput(private val service:SkyAccessibility,private val size:Point):SkyInput {
+    private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val top:Int,val bottom:Int)
+    private data class Pending(val ticket:String,val screen:Screen,val time:Long=SystemClock.elapsedRealtime())
+    private val pending=AtomicReference<Pending?>()
+    @Volatile private var stopped=false
+    override val ready get()=!stopped && SkyAccessibility.connected===service
+    override fun skyInterrupt(){pending.set(null)}
+    override fun skyCancel(){stopped=true;skyInterrupt()}
+    private fun active():Window {
+        check(ready && !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+        return service.windows.singleOrNull {it.type==Window.TYPE_APPLICATION && it.isActive && it.isFocused}
+            ?: error("请打开单个全屏应用")
+    }
+    override fun skyForeground()=checkNotNull(active().root?.packageName).toString()
+    private fun bounds(window:Window)=Rect().also {window.getBoundsInScreen(it)}
+    override fun skyWindow(pkg:String,uid:Int):String {
+        val win=active()
+        val rect=bounds(win)
+        check(win.root?.packageName?.toString()==pkg && service.skyTarget(pkg)?.uid==uid)
+        check(rect.left==0 && rect.right==size.x && rect.top in 0..size.y/8 && rect.bottom>=size.y*7/8)
+        return "$pkg:$uid:${win.id}:$rect"
+    }
+    private fun inspect(pkg:String,uid:Int,key:String,collect:(Node,Rect)->Unit={_,_->}):Screen {
+        val win=active()
+        val root=checkNotNull(win.root)
+        check(key=="$pkg:$uid:${win.id}:${bounds(win)}" && root.packageName?.toString()==pkg)
+        val w=size.x
+        val h=size.y
+        val top=bounds(win).top*800/h
+        val bottom=service.windows.filter {it.type==Window.TYPE_INPUT_METHOD}
+            .map {bounds(it).top}.plus(bounds(win).bottom).min()*800/h
+        val lines=StringBuilder()
+        var count=0
+        fun visit(node:Node,depth:Int){
+            if(android.os.Build.VERSION.SDK_INT<33)check(node.refresh()){skyStaleFrame}
+            check(++count<=1800 && depth<=60){"页面过于复杂"}
+            check(!node.isPassword){"密码页面已停止操作"}
+            if(node.isVisibleToUser){
+                val raw=if(node.isEditable)"[input]" else node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}
+                check(!sensitiveLabel.containsMatchIn(raw)){"敏感页面已停止操作"}
+                val r=Rect().also {node.getBoundsInScreen(it)}
+                val box=Rect(r.left*480/w,r.top*800/h,r.right*480/w,r.bottom*800/h)
+                if(node.isEnabled && node.packageName?.toString()==pkg && !box.isEmpty)collect(node,box)
+                if((raw.isNotBlank() || node.isClickable) && !box.isEmpty && box.left>=0 && box.right<=480 &&
+                    box.top>=top && box.bottom<=bottom){
+                    val role=if(node.isClickable)"button" else "view"
+                    lines.append("$role [${box.left},${box.top},${box.right},${box.bottom}] ")
+                        .append(raw.take(90).replace('\n',' ').replace('\r',' ')).append('\n')
+                }
+            }
+            for(i in 0 until node.childCount)node.getChild(i)?.let {visit(it,depth+1)}
+        }
+        visit(root,0)
+        check(skyWindow(pkg,uid)==key)
+        return Screen(pkg,uid,key,lines.toString(),top,bottom)
+    }
+    override fun skyObserve(pkg:String,uid:Int,key:String):String {
+        val frame=inspect(pkg,uid,key)
+        val id=UUID.randomUUID().toString()
+        pending.set(Pending(id,frame))
+        return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
+            .put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
+    }
+    override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String){
+        val prior=checkNotNull(pending.getAndSet(null)){skyStaleFrame}
+        val f=prior.screen
+        check(prior.ticket==ticket && SystemClock.elapsedRealtime()-prior.time<60000){skyStaleFrame}
+        SkyDeviceRules.input(op,x,y,endX,endY,text,size.x,size.y,f.bottom)
+        if(op==1 || op==2)check(y>=f.top && (op!=2 || endY>=f.top))
+        if(op==1)check(!SkyDeviceRules.restrictedTap(f.controls,x,y)){"请手动操作该按钮"}
+        val targets=mutableListOf<Node>()
+        val fresh=inspect(f.pkg,f.uid,f.key){node,box->
+            if(when(op){
+                1->box.contains(x,y) && node.isClickable && box.top>=f.top && box.bottom<=f.bottom
+                2->box.contains(x,y) && node.isScrollable
+                3->node.isEditable && node.isFocused
+                else->false
+            })targets.add(node)
+        }
+        check(fresh==f && ready){skyStaleFrame}
+        val node=targets.lastOrNull()
+        val ok=when(op){
+            1->node?.performAction(Node.ACTION_CLICK)
+            2->{
+                val direction=when {
+                    abs(endY-y)>abs(endX-x)->if(endY<y)Node.AccessibilityAction.ACTION_SCROLL_DOWN else Node.AccessibilityAction.ACTION_SCROLL_UP
+                    endX<x->Node.AccessibilityAction.ACTION_SCROLL_RIGHT
+                    else->Node.AccessibilityAction.ACTION_SCROLL_LEFT
+                }
+                node?.performAction(direction.id)
+            }
+            3->{
+                val edit=checkNotNull(node)
+                val old=edit.text?.toString().orEmpty()
+                val start=edit.textSelectionStart.takeIf {it in 0..old.length} ?: old.length
+                val end=edit.textSelectionEnd.takeIf {it in start..old.length} ?: start
+                edit.performAction(Node.ACTION_SET_TEXT,Bundle().apply {
+                    putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,old.replaceRange(start,end,text))
+                })
+            }
+            else->service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        }
+        check(ok==true){"控件不支持此操作，请手动完成后继续"}
+        delay(180)
+    }
+}

@@ -180,7 +180,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private val returnHome=icon("returnApp","返回 AIDE",accent,accentBg).apply {
         setOnClickListener {
             try {
-                context.startActivity(Intent(context,Studio::class.java).addFlags(
+                context.startActivity(Intent(context,Studio::class.java).setAction(TaskAlerts.route).putExtra("page",0).addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }catch(_:RuntimeException){
                 Toast.makeText(context,"请从桌面打开 AIDE",Toast.LENGTH_SHORT).show()
@@ -308,6 +308,31 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         interrupting=false
         place()
     }
+    private var decision:CompletableDeferred<Boolean>?=null
+    private val approval=LinearLayout(context).apply {
+        visibility=View.GONE
+        for(allow in listOf(false,true))addView(label(15,if(allow)accent else secondary).apply {
+            text=if(allow)"执行这一步" else "拒绝"
+            gravity=Gravity.CENTER
+            filterTouchesWhenObscured=true
+            setOnClickListener {decision?.complete(allow)}
+        },LinearLayout.LayoutParams(0,dp(48),1f))
+    }
+    suspend fun approve(prompt:SkyPrompt)=withContext(Dispatchers.Main.immediate){
+        check(!closed && !interrupting)
+        val wait=CompletableDeferred<Boolean>()
+        decision=wait
+        try {
+            feedback(prompt.detail)
+            approval.visibility=View.VISIBLE
+            expandTools(true)
+            kotlinx.coroutines.withTimeoutOrNull(45000){wait.await()}==true
+        }finally{
+            decision=null
+            approval.visibility=View.GONE
+            expandTools(false)
+        }
+    }
     private val actions=LinearLayout(context).apply {
         gravity=Gravity.CENTER
         for(action in listOf(keyboard,returnHome,voice))addView(action,LinearLayout.LayoutParams(dp(50),dp(50)).apply {
@@ -330,6 +355,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         header.contentDescription=if(inputWait==null)"收起工具" else if(editing)"取消文字输入" else "取消语音"
     }
     private fun collapse(){
+        decision?.complete(false)
         inputWait?.let {it.complete(null);return}
         expandTools(false)
     }
@@ -375,6 +401,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         addView(View(context).apply {setBackgroundColor(shade("#13000000","#24FFFFFF"))},
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,1).apply {setMargins(dp(7),dp(7),dp(7),dp(4))})
         addView(resumeTask,LayoutParams.MATCH_PARENT,dp(44))
+        addView(approval,LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
         addView(actions,LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
     }
     private val panel=LinearLayout(context).apply {
@@ -632,6 +659,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         controls()
     }
     fun close(){
+        decision?.complete(false)
         if(closed)return
         closed=true
         if(editing)ime.hideSoftInputFromWindow(editor.windowToken,0)

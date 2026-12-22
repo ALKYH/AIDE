@@ -60,6 +60,9 @@ import java.io.File
             }
         }
         DeviceMode.ROOT->{
+            var showRoot by remember {mutableStateOf(false)}
+            if(showRoot)RootBrowser {showRoot=false}
+            SettingsAction("浏览根目录","只读 · 不会将系统文件加入项目或发送给助手"){showRoot=true}
             SettingsInfo("授权服务","Root Shizuku、Sui 或设备的 su 管理器")
             SettingsAction(if(probing)"正在检测…" else "检测 Root 授权",enabled=!probing){probing=true;scope.launch {
                 try {feedback=DeviceAccess.verifyRoot(context)}catch(e:Exception){feedback="Root 不可用 · "+e.localizedMessage}
