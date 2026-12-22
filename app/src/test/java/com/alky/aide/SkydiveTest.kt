@@ -8,6 +8,46 @@ import org.junit.Test
 import java.io.StringWriter
 
 class SkydiveTest {
+    @Test fun naturalRequestsResolveInstalledAppsOnly(){
+        val clock=SkyTarget("Clock","com.google.android.deskclock",10120)
+        val calc=SkyTarget("Calculator","org.fossify.math",10121)
+        val apps=listOf(calc,clock)
+        val task="请帮我打开时钟，查看第一条闹钟，然后用计算器算出结果"
+        assertEquals(task,apps.naturalPhoneTask(task))
+        assertEquals(listOf(clock,calc),apps.requestedApps(task))
+        assertEquals("Open Clock",apps.naturalPhoneTask("Open Clock"))
+        assertEquals("时钟",skyLaunchName("请帮我打开时钟"))
+        assertNull(skyLaunchName(task))
+        assertEquals("请在时钟里搜索 Tokyo",apps.naturalPhoneTask("请在时钟里搜索 Tokyo"))
+        assertEquals("接着点击 Count",apps.naturalPhoneTask("接着点击 Count",true))
+        for(text in listOf("打开 Clockwork","接着点击 Count","在时钟里怎么设置","如何打开时钟","打开时钟时闪退","用计算器写一个项目","打开时钟吗？","打开不存在")){
+            assertNull(text,apps.naturalPhoneTask(text))
+        }
+        assertNull((apps+calc.copy(pkg="com.miui.calculator")).naturalPhoneTask("打开计算器"))
+    }
+
+    @Test fun previousAppIsUserDataOnly(){
+        val run=SkyProgress("task"){0L}
+        val old=SkyFrame("old-ticket","image-content","TextView [1,2,3,4] unique-data-label\nbutton [1,2,3,4] [input]\nTextView [1,2,3,4] 验证码")
+        run.record(SkyAction(SkyTool.OpenApp,old.id,emptyMap(),"new"),old,old.copy(id="next"),"old.pkg")
+        assertTrue(run.previousScreens().contains("unique-data-label"))
+        assertFalse(run.instructions().contains("unique-data-label"))
+        for(value in listOf("old-ticket","image-content","[input]","验证码","1,2,3,4"))assertFalse(run.previousScreens().contains(value))
+    }
+
+    @Test fun calculatorShortcutsNeedFreshUnambiguousControls(){
+        val pkg="org.fossify.math"
+        val buttons="0123456789+-×÷=".mapIndexed {i,k->"button [1,${50+i*30},40,${75+i*30}] $k"}.joinToString("\n")
+        val frame=SkyFrame("ticket","","TextView [1,3,40,10] 0\n"+buttons)
+        fun plan(keys:String,id:String="ticket")=JSONObject().put("status","keypad").put("frame",id).put("keys",keys).toString()
+        assertEquals("24×3=",SkyKeypad.plan(plan("24*3="),frame,pkg))
+        assertFalse(SkyKeypad.available("other",frame))
+        for(reply in listOf(plan("24×3=","expired"),plan("12+3"),plan("1+2=5"),plan("C1+2="))){
+            assertThrows(SkyPause::class.java){SkyKeypad.plan(reply,frame,pkg)}
+        }
+        assertThrows(SkyPause::class.java){SkyKeypad.plan(plan("1+2="),frame.copy(controls=frame.controls+"\n"+buttons),pkg)}
+    }
+
     @Test fun explicitPhoneRequestsOnly(){
         assertEquals("打开 Sky Test",directPhoneTask("请直接操作我的手机，打开 Sky Test"))
         assertEquals("点击 Count",directPhoneTask("手机操作：点击 Count"))

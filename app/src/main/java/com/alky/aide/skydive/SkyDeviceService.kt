@@ -47,32 +47,38 @@ private class DevicePort(
     // /device has a visible, session-scoped mode. Project sandbox preferences do not apply.
     override fun authorized(tool:SkyTool)=(tool!=SkyTool.OpenApp || follow) && (!config.readOnly || tool==SkyTool.Observe) &&
         Settings.canDrawOverlays(context) && api.ready
-    fun reset(){app=null;window="";expected=null}
+    fun reset(){app=null;window="";expected=null;afterInput=false}
     suspend fun launchOnly(task:String,fromOverlay:Boolean):String? {
         check(review.permitted(phoneTool,JSONObject().put("task",task))){"安全规则已禁止手机操作"}
         if(config.readOnly)return null
         val query=skyLaunchName(task) ?: return null
-        val destination=context.skyTargets().resolveApp(query) ?: return null
+        val destination=apps.resolveApp(query) ?: return null
         if(!follow && destination!=config.target)return null
-        if(follow && (fromOverlay || config.initial!=destination))openApp(destination)
+        if(follow && (fromOverlay || (app ?: config.initial)!=destination))openApp(destination)
         withTimeout(10000){bind()}
         guard()
         check(target==destination.pkg){"无法核实目标应用"}
         return "已核验 · 已打开 "+destination.label
     }
-    suspend fun resumeChatTarget(){
+    private val apps by lazy {config.chatApps.ifEmpty {context.skyTargets()}}
+    fun appHints(task:String)=if(config.chatLoop)config.chatApps else apps.requestedApps(task)
+    suspend fun resumeChatTarget(task:String){
         check(config.chatLoop && !config.readOnly)
-        openApp(checkNotNull(config.target))
+        openApp(config.target ?: apps.firstRequestedApp(task) ?: appBeforeReturn ?: checkNotNull(config.initial))
         withTimeout(10000){bind()}
         guard()
     }
+    var appBeforeReturn:SkyTarget?=null
+        private set
+    fun rememberTarget(){appBeforeReturn=app}
     suspend fun startFromOverlay(task:String){
         if(!follow || config.readOnly || config.endpoint.isBlank() || task.isBlank() || (config.quickTap && SkyQuickTap.parse(task)!=null))return
-        val destination=context.skyTargets().firstRequestedApp(task) ?: return
+        val destination=apps.firstRequestedApp(task) ?: return
         openApp(destination)
     }
     private suspend fun openApp(destination:SkyTarget){
         currentCoroutineContext().ensureActive()
+        check(!config.chatLoop || destination in config.chatApps){"目标应用不在本次授权范围"}
         checkPolicy(SkyTool.OpenApp)
         api.skyInterrupt()
         overlay.state("打开 "+destination.label)
@@ -81,7 +87,7 @@ private class DevicePort(
             context.launchSkyApp(destination)
         }
         expected=destination
-        delay(350)
+        delay(90)
     }
     fun checkDevice(){
         check(config.binding==null || config.binding==SkyBinding.current(context)){"当前对话已切换"}
@@ -114,24 +120,33 @@ private class DevicePort(
         try {block().also {guard();if(capture.changed)throw SkyChanged()}} finally {watcher.cancelAndJoin()}
     }
 
+    private var afterInput=false
     private suspend fun bind(){
-        if(!follow && app!=null){guard();return}
+        // Only a confirmed dispatch may replace a fixed app's Activity window.
+        // Keep the package and UID pinned and always issue a new frame ticket.
+        val rebind=afterInput
+        afterInput=false
+        if(!follow && app!=null && !rebind){guard();return}
         val fixed=expected ?: config.target
         var waiting=false
         while(true){
             currentCoroutineContext().ensureActive()
             checkDevice()
             val pkg=try {api.skyForeground()}catch(_:IllegalStateException){null}
+            if(rebind && !follow && pkg!=null && pkg!=fixed?.pkg)throw SkySwitch()
             val next=if(pkg==null || (fixed!=null && pkg!=fixed.pkg))null
                 else context.skyTarget(pkg)?.takeIf {fixed==null || it.uid==fixed.uid}
+            if(next!=null && config.chatLoop && next !in config.chatApps)throw SkySwitch()
             val key=next?.let {try {api.skyWindow(it.pkg,it.uid)}catch(_:IllegalStateException){null}}
             if(next==null || key==null){
                 if(!waiting)overlay.state(if(follow)"请切换到要操作的应用" else "等待目标应用")
                 waiting=true
                 if(follow)app=null
-                delay(300)
+                delay(if(fixed!=null)90 else 300)
                 continue
             }
+            // Let the insets of a newly opened Activity settle (notably its IME).
+            if(rebind && app!=null && window!=key)delay(160)
             expected=null
             app=next
             window=key
@@ -148,7 +163,15 @@ private class DevicePort(
         val selected=checkNotNull(app)
         checkPolicy(SkyTool.Observe)
         val start=SystemClock.elapsedRealtime()
-        val frame=JSONObject(api.skyObserve(selected.pkg,selected.uid,window))
+        // The IME can change insets during the first tree read. Retry only that
+        // observation, on the same verified window, never the input dispatch.
+        val frame=try {JSONObject(api.skyObserve(selected.pkg,selected.uid,window))}
+        catch(e:IllegalStateException){
+            if(e.message !in setOf("窗口在观察时发生变化","无法确认键盘位置，请先关闭键盘"))throw e
+            delay(180)
+            guard()
+            JSONObject(api.skyObserve(selected.pkg,selected.uid,window))
+        }
         check(frame.getInt("w")==screen.x && frame.getInt("h")==screen.y){"当前窗口与主屏尺寸不一致，请退出分屏或小窗"}
         timing(if(frame.optBoolean("live"))"tree-live" else "tree-dump",start)
         val captureStart=SystemClock.elapsedRealtime()
@@ -161,7 +184,7 @@ private class DevicePort(
     override suspend fun apply(action:SkyAction) {
         if(action.op==SkyTool.OpenApp){
             check(follow && !config.readOnly)
-            val destination=context.skyTargets().resolveApp(action.text) ?: error("未找到唯一的可用应用，请使用准确名称或包名")
+            val destination=apps.resolveApp(action.text) ?: error("未找到唯一的可用应用，请使用准确名称或包名")
             guard()
             openApp(destination)
             return
@@ -187,6 +210,7 @@ private class DevicePort(
             if(e.message==skyStaleFrame)throw SkyChanged()
             throw e
         }
+        afterInput=true
         timing("act-and-settle",start)
         // The bridge waits for a target UI event or its bounded settling interval.
         currentCoroutineContext().ensureActive()
@@ -202,13 +226,20 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         "Available actions: "+turn.tools.sorted().joinToString()+". Use only one function call per response."
     val boundary=if(port.follow && !watch)"Open or switch apps when needed with skydive_open_app(frame,text). Use an exact app label or package. Verify the current foreground each time."
         else "Stay in this foreground window."
+    val hints=if(port.follow && !watch)port.appHints(task).joinToString {it.pkg} else ""
+    fun goal()=task+run.previousScreens()
+    fun keypad(frame:SkyFrame)=config.quickTap && !watch && !config.accessibility && !run.keypadSent &&
+        SkyKeypad.available(port.target,frame)
+    fun keypadHint(frame:SkyFrame)=if(keypad(frame))
+        """The calculator input is already zero. A smaller formula above it is history; never try to clear history. For a requested simple integer calculation, return ONLY this JSON object, without using any tool calls: {"status":"keypad","frame":"current frame ID","keys":"integer expression ending in ="} Use only digits, + - × ÷ and a final =, up to 18 characters. Results will be observed separately. For other tasks use the normal tool protocol. """
+        else ""
     fun startHistory(frame:SkyFrame):JSONArray {
         val instructions="Use the supplied Android screenshot and frame ID directly. $skyFrameInstructions"
         return JSONArray().put(msg("system","$instructions $policy $boundary"+
             " Only type ordinary ASCII. Never interact with account, payment, security or system settings."+
             " Do not send messages, post, delete data, submit forms or change permissions."+
-            " Prefer a direct tool call without narration. "+run.instructions()))
-            .put(skyInitialRequest(task,frame))
+            " Prefer a direct tool call without narration. "+(if(hints.isEmpty())"" else "Launcher package IDs for this task: $hints. ")+keypadHint(frame)+run.instructions()))
+            .put(skyInitialRequest(goal(),frame))
     }
     val quick=if(config.quickTap && !watch)SkyQuickTap.parse(task) else null
     check(quick!=null || config.endpoint.isNotBlank()){"请配置模型服务，当前仅支持快捷点击"}
@@ -266,10 +297,27 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 throw e
             }
             port.timing("model-and-guards",requestStart)
-            expireSkyFrame(history,task)
+            expireSkyFrame(history,goal())
             val call=skyCall(answer,turn.tools)
             if(call==null){
                 val reply=(answer.opt("content") as? String).orEmpty()
+                val keys=if(keypad(frame))SkyKeypad.plan(reply,frame,port.target) else null
+                if(keys!=null){
+                    val original=port.target
+                    run.keypadSent=true
+                    if(client is CodexAgent){client.close();client=null}
+                    for((i,key) in keys.withIndex()){
+                        if(port.target!=original)throw SkyPause("已离开计算器，停止输入")
+                        val args=SkyQuickTap(key.toString(),1).resolve(frame) ?: throw SkyPause("按键已变化，停止输入")
+                        val receipt=turn.execute("key-$serial-$i",SkyTool.Tap.wire,args,::approve)
+                        run.record(SkyTool.Tap.parse(args),frame,receipt.frame,original)
+                        frame=receipt.frame
+                        if(port.target!=original || receipt.changed!=true)throw SkyPause("算式输入未确认，请检查当前画面")
+                    }
+                    history=startHistory(frame)
+                    observedAt=SystemClock.elapsedRealtime()
+                    continue
+                }
                 val result=run.verdict(reply,frame)
                 if(result!=null){
                     // Re-read immediately before reporting success. A stale proposal
@@ -287,10 +335,11 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 if(call.name!=SkyTool.Observe.wire && SystemClock.elapsedRealtime()-observedAt>55_000L)throw SkyChanged()
                 val original=port.target
                 val action=SkyTool.entries.single {it.wire==call.name}.parse(call.args)
+                val hadKeypad=keypad(frame)
                 val receipt=turn.execute(call.id,call.name,call.args,::approve)
                 run.record(action,frame,receipt.frame,original)
                 frame=receipt.frame
-                if(history.length()>=24){
+                if(history.length()>=24 || action.op==SkyTool.OpenApp || (!hadKeypad && keypad(frame))){
                     // Roll the model context, retaining the goal, counters, recent
                     // dispatches and the newest validated frame, never previous JPEGs.
                     if(client is CodexAgent){client.close();client=null}
@@ -368,13 +417,13 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox?,publish:(S
                 val round=async {
                     try {
                         if(saved==null){
-                            if(fromChat)port.resumeChatTarget()
-                            val opened=port.launchOnly(task,fromOverlay)
+                            if(fromChat)port.resumeChatTarget(task)
+                            val opened=port.launchOnly(task,fromOverlay && !fromChat)
                             if(opened!=null){
                                 publish(opened)
                                 return@async "助手 · "+opened
                             }
-                            if(fromOverlay)port.startFromOverlay(task)
+                            if(fromOverlay && !fromChat)port.startFromOverlay(task)
                         }
                         val local=port.config.quickTap && !port.config.readOnly && SkyQuickTap.parse(instruction)!=null
                         var answer:String
@@ -432,6 +481,7 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox?,publish:(S
                             panel.idle(answer)
                             if(inbox!=null && answer.startsWith("助手 · ") && (!fromOverlay || fromChat)){
                                 port.checkDevice()
+                                port.rememberTarget()
                                 withContext(Dispatchers.Main.immediate){panel.returnToChat()}
                             }
                         }
@@ -482,6 +532,11 @@ class SkyDeviceService:Service(){
         private val notices=kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity=1)
         internal val outcomes:kotlinx.coroutines.flow.SharedFlow<String> = notices
         @Volatile private var chatInbox:SkyChatInbox?=null
+        internal fun outsideScope(context:Context,targets:List<SkyTarget>):Boolean {
+            val cfg=chatInbox?.config ?: return false
+            return cfg.binding==SkyBinding.current(context) && targets.any {it !in cfg.chatApps}
+        }
+        internal fun inConversation(context:Context)=chatInbox?.config?.binding?.let {it==SkyBinding.current(context)}==true
         internal fun submitChat(context:Context,task:String,endpoint:String,model:String,engine:ModelEngine):Boolean {
             val box=chatInbox ?: return false
             val cfg=box.config
@@ -601,7 +656,7 @@ class SkyDeviceService:Service(){
                         api=remote
                         try {
                             val port=DevicePort(this@SkyDeviceService,config,remote,size,frames,panel)
-                            val inbox=if(config.chatLoop && config.target!=null && config.binding!=null && !config.readOnly)SkyChatInbox(config) else null
+                            val inbox=if(config.chatLoop && config.initial in config.chatApps && config.binding!=null && !config.readOnly)SkyChatInbox(config) else null
                             chatInbox=inbox
                             try {deviceSession(port,inbox){notices.tryEmit("手机操作 · "+it.take(180))}}
                             finally {if(chatInbox===inbox)chatInbox=null}

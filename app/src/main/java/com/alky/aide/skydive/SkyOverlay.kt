@@ -482,10 +482,13 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         cursor.visibility=View.VISIBLE
         wm.updateViewLayout(cursor,point)
     }
-    suspend fun state(text:String)=withContext(Dispatchers.Main.immediate){
+    suspend fun state(text:String,refresh:Boolean=false)=withContext(Dispatchers.Main.immediate){
         check(!closed && panel.isAttachedToWindow)
         hide()
         message.text=summary(text)
+        // Collapsed cards hide the text. Redraw the masked bubble as well so a
+        // static window supplies a fresh projection buffer without a timer.
+        if(refresh && bubble.visibility==View.VISIBLE)bubble.invalidate()
     }
     suspend fun mask():Rect=withContext(Dispatchers.Main.immediate){
         val p=IntArray(2)

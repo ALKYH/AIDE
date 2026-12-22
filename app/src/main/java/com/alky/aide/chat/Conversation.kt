@@ -112,7 +112,13 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
             val row=layout.visibleItemsInfo.firstOrNull {it.index==detailsIndex}
             if(row==null || list.isScrollInProgress)true else {
                 val overflow=row.offset+row.size-layout.viewportEndOffset+layout.afterContentPadding
-                if(overflow>0)list.dispatchRawDelta(overflow.toFloat())
+                if(overflow>0){
+                    withFrameNanos { }
+                    val latest=list.layoutInfo
+                    val current=latest.visibleItemsInfo.firstOrNull {it.index==detailsIndex} ?: return@first true
+                    val delta=current.offset+current.size-latest.viewportEndOffset+latest.afterContentPadding
+                    if(delta>0 && !list.isScrollInProgress)list.dispatchRawDelta(delta.toFloat())
+                }
                 row.size>=goal
             }
         }
@@ -167,6 +173,11 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                 return tail.offset+tail.size-info.viewportEndOffset+info.afterContentPadding
             }
             if(!replyTail){
+                // snapshotFlow can resume inside LazyColumn measurement. Never force
+                // another measure there. Re-read the viewport on the next frame.
+                if(overflow()<=0)return@collect
+                withFrameNanos { }
+                if(!following() || replyTail)return@collect
                 val distance=overflow()
                 if(distance>0)list.dispatchRawDelta(distance.toFloat())
             }else if(overflow()>0){
