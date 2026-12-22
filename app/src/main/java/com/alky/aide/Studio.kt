@@ -373,7 +373,7 @@ class Studio:ComponentActivity(){
                 turn.stop()
                 skyApproval?.second?.complete(false)
                 agentJob?.cancel()
-                status="Skydive 权限已变化，操作已停止"
+                status="phone-use 权限已变化，操作已停止"
             }
         }
         val trace by pref(settings,"trace","开")
@@ -683,7 +683,7 @@ class Studio:ComponentActivity(){
             if(!keepDraft && phoneTool in currentGrants() &&
                 SkyDeviceService.submitChat(this,draft.trim(),endpoint,chosenModel,engine)){
                 input=""
-                status="已交给当前 Skydive 会话"
+                status="已交给当前 phone-use 会话"
                 return
             }
             if(SkyDeviceService.reveal(this)){
@@ -742,14 +742,14 @@ class Studio:ComponentActivity(){
             val skyTask=skyRequest(request)
             val sky=if(skyTask!=null){
                 if(!usesCodex || mode!=AgentMode.EXECUTE || apkProject || resumeGoal){
-                    status="Skydive 需要普通项目、Codex Rust 模型和执行模式";return
+                    status="phone-use 需要普通项目、Codex Rust 模型和执行模式";return
                 }
                 if(turnFiles.isNotEmpty() || turnDevices.isNotEmpty()){
-                    status="Skydive 使用独立回合，请先移除附件";return
+                    status="phone-use 使用独立回合，请先移除附件";return
                 }
                 val port=AndroidSkydive(sandbox){currentGrants()}
                 if(!port.authorized(SkyTool.Observe)){
-                    status="请到设置 → 助手权限连接调试应用，启用 Skydive 并允许观察";return
+                    status="请到设置 → 助手权限连接调试应用，启用 phone-use 并允许观察";return
                 }
                 SkydiveTurn(port,android.os.SystemClock::elapsedRealtime)
             }else null

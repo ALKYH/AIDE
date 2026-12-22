@@ -114,7 +114,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
                 }catch(e:Exception){request.result.completeExceptionally(e)}
             }
         },Handler(thread.looper))
-        display=checkNotNull(projection.createVirtualDisplay("AIDE Skydive",width,height,
+        display=checkNotNull(projection.createVirtualDisplay("AIDE phone-use",width,height,
             context.resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,null,null))
     }

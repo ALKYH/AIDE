@@ -12,7 +12,7 @@
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-[安装与校验](#install) · [Android 上手](#quickstart) · [工作区与 Git](#workspace) · [构建与调试](#build) · [助手与队列](#assistant) · [Skydive](#skydive) · [iOS](#iphone) · [环境管理](#settings) · [编译源码](#source)
+[安装与校验](#install) · [Android 上手](#quickstart) · [工作区与 Git](#workspace) · [构建与调试](#build) · [助手与队列](#assistant) · [phone-use](#phone-use) · [iOS](#iphone) · [环境管理](#settings) · [编译源码](#source)
 
 </div>
 
@@ -30,7 +30,7 @@
 | 查看差异、提交、切换分支 | 在手机上操作 Git 仓库 | 连接开发主机，使用主机的 Git 身份 |
 | 执行命令和构建 | 内置 Bash、轻量打包、MicroPython 或外部 Termux | 运行主机预设任务，单独授权后可用交互式 Bash |
 | 与模型对话 | 本地工作流、Chat Completions 或 Codex Responses | 直连 Chat Completions，或使用主机提供的模型 |
-| 处理 APK、操作手机界面 | APK 分析与回编译、Skydive 手机操作 | 暂未提供 |
+| 处理 APK、操作手机界面 | APK 分析与回编译、phone-use 手机操作 | 暂未提供 |
 
 **编辑、预览和手动构建不需要模型密钥。** 如果只想改网页，可以直接从下面的第一条路线开始。编译 Kotlin 项目需要配置 Gradle 环境。
 
@@ -205,19 +205,20 @@ Codex 首次使用优先从 GitHub 下载，失败后尝试镜像。当前引擎
 <details>
 <summary>普通话听写与离线语音模型</summary>
 
-在对话或工作区助手点麦克风，识别结果会插入光标位置或替换选区。核对后手动发送。Skydive 的语音任务在听写结束时直接发出。
+在对话或工作区助手点麦克风，识别结果会插入光标位置或替换选区。核对后手动发送。phone-use 的语音任务在听写结束时直接发出。
 
 「设置 → 语音识别」可下载、试用或移除 Vosk，也可导入原版 [vosk-model-small-cn-0.22.zip](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip)。下载约 42 MB，部署时建议预留 120 MB。选择「仅本地」可禁用系统服务。使用系统语音服务可能联网。
 
 </details>
 
 <a id="skydive"></a>
-## Skydive 手机操作 · Android 实验功能
+<a id="phone-use"></a>
+## phone-use 手机操作 · Android 实验功能
 
 | 场景 | 入口与授权 |
 | --- | --- |
-| 操作手机上的应用 | 从桌面启动 **Skydive**，或在对话执行模式输入 `/device`。准备 Shizuku 或兼容的 Sui 服务、悬浮窗和本次屏幕共享授权。可以先启动空任务浮窗，稍后再输入要求。 |
-| 测试自己的调试应用 | 在「设置 → 助手权限」连接项目沙箱或主动接入的 Debug 应用，再通过 Codex 执行模式输入 `/skydive`。只读取选定窗口，输入动作逐次确认。 |
+| 操作手机上的应用 | 从桌面启动 **phone-use**，或在对话执行模式输入 `/device`。准备 Shizuku 或兼容的 Sui 服务、悬浮窗和本次屏幕共享授权。可以先启动空任务浮窗，稍后再输入要求。 |
+| 测试自己的调试应用 | 在「设置 → 助手权限」连接项目沙箱或主动接入的 Debug 应用，再通过 Codex 执行模式输入 `/phone-use`。只读取选定窗口，输入动作逐次确认。 |
 
 可先试「打开 应用名」这样的本地操作。远程视觉任务需要兼容模型，可先点「测试 API」或选择「只观察」。长任务会在完成前重新读屏核对结果。屏幕共享每 30 分钟暂停确认，可在 4 分钟内点「继续原任务」。可选实时视觉连接和 Vosk 语音打断。
 

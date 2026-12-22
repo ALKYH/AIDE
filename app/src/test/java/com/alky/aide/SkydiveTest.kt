@@ -67,6 +67,7 @@ class SkydiveTest {
     @Test fun explicitPhoneRequestsOnly(){
         assertEquals("打开 Sky Test",directPhoneTask("请直接操作我的手机，打开 Sky Test"))
         assertEquals("点击 Count",directPhoneTask("手机操作：点击 Count"))
+        assertEquals("tap Count",directPhoneTask("phone-use: tap Count"))
         assertEquals("tap Count",directPhoneTask("Skydive: tap Count"))
         for(text in listOf("Skydive 如何工作", "如何操作手机", "手机操作 需要权限吗", "手机操作： ", "手机操作："+"字".repeat(1201)))
             assertNull(directPhoneTask(text))
@@ -133,6 +134,10 @@ class SkydiveTest {
 
     @Test fun explicitCommandOnly(){
         assertNull(skyRequest("/skydiver"))
+        assertNull(skyRequest("test /phone-use"))
+        assertNull(skyRequest("/phone-user"))
+        assertEquals("执行",skyRequest("/phone-use\n执行"))
+        assertEquals(skyRequest("/skydive"),skyRequest("/phone-use"))
         assertNull(skyRequest("test /skydive"))
         assertEquals("执行",skyRequest("/skydive\n执行"))
         assertTrue(skyRequest("/skydive")!!.contains("不执行"))

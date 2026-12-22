@@ -68,7 +68,7 @@ internal class AndroidSkydive(private val session:SandboxSession, private val gr
         targets=withContext(Dispatchers.IO){skydiveTargets(context)}
         if(selection !in targets)selection=targets.firstOrNull().orEmpty()
     }
-    SettingsSection("Skydive · Android 调试") {
+    SettingsSection("phone-use · Android 调试") {
         if(!session.ready){
             SettingsInfo("连接调试应用","打开当前项目的调试沙箱，或选择主动接入调试桥的 Debug 应用。仅操作目标窗口。")
             if(targets.isNotEmpty()){
@@ -79,9 +79,9 @@ internal class AndroidSkydive(private val session:SandboxSession, private val gr
             SettingsAction("重新查找调试应用",if(targets.isEmpty())"尚未找到独立调试目标" else null){refresh++}
             if(session.status.isNotEmpty())SettingsInfo("连接状态",session.status)
         }else{
-            SettingsSwitch("本次连接启用 Skydive",session.skydiveEnabled,summary=session.targetName){session.skydiveEnabled=it}
+            SettingsSwitch("本次连接启用 phone-use",session.skydiveEnabled,summary=session.targetName){session.skydiveEnabled=it}
             if(session.skydiveEnabled) {
-                SettingsInfo("使用 Codex 执行模式","输入 /skydive 和任务。画面及控件会发给当前模型服务，请勿展示敏感信息。每步操作需确认，断开后权限失效。")
+                SettingsInfo("使用 Codex 执行模式","输入 /phone-use 和任务。画面及控件会发给当前模型服务，请勿展示敏感信息。每步操作需确认，断开后权限失效。")
                 SettingsSwitch("允许发送画面和控件",session.allowInspect,summary="还需开启下方的沙箱观察权限。"){session.allowInspect=it}
                 SettingsSwitch("允许逐步操作",session.allowInput,enabled=session.allowInspect,summary="沿用下方的沙箱交互权限。"){session.allowInput=it}
                 key(session.lease,grants){

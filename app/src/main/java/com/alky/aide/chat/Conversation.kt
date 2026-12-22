@@ -245,12 +245,16 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                             Text("AIDE",style=chatLabel().copy(fontWeight=FontWeight.Bold,letterSpacing=.85.sp),
                                 color=MaterialTheme.colorScheme.primary)
                         }
-                        val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
+                        val content=when {
+                            stream?.offset==offset -> draft?.value.orEmpty()
+                            role=="助手" && body.startsWith("Skydive · ") -> "phone-use · "+body.removePrefix("Skydive · ")
+                            else -> body
+                        }
                         if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
                         if(phone!=null && actions?.busy==false && stream==null && rows.firstOrNull()?.offset==offset &&
-                            role=="助手" && !content.startsWith("Skydive · ") && phoneGuide.containsMatchIn(content)){
+                            role=="助手" && !content.startsWith("phone-use · ") && phoneGuide.containsMatchIn(content)){
                             val goal=rows.firstOrNull {it.role=="你"}?.body.orEmpty()
-                            if(goal.isNotBlank())MenuRow("device","交给 Skydive 执行"){
+                            if(goal.isNotBlank())MenuRow("device","交给 phone-use 执行"){
                                 phone.command("/device "+skyGuidedTask(goal,content))
                             }
                         }

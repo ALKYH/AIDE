@@ -78,8 +78,8 @@ class SkydiveSettingsTest {
             }
             try {
                 click("连接并打开应用")
-                awaitText("本次连接启用 Skydive")
-                click("本次连接启用 Skydive")
+                awaitText("本次连接启用 phone-use")
+                click("本次连接启用 phone-use")
                 click("允许发送画面和控件")
                 click("允许逐步操作")
                 ui.runOnIdle {assertTrue(session.skydiveEnabled && session.allowInput)}

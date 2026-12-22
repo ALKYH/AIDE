@@ -189,7 +189,7 @@ internal class CodexRpc(
         send(obj("method" to "initialized"))
         if(session.skydive)require(!session.persistent && session.previous.isEmpty() &&
             session.operation==CodexOperation.Chat && SkyTool.Observe.wire in allowed &&
-            allowed.all {name->SkyTool.entries.any {it.wire==name}}){"Skydive 需要独立的临时回合"}
+            allowed.all {name->SkyTool.entries.any {it.wire==name}}){"phone-use 需要独立的临时回合"}
         val tools = agentToolDefinitions(allowed)
         val dynamic = JSONArray()
         for (i in 0 until tools.length()) {

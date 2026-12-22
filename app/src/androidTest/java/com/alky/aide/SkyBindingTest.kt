@@ -21,7 +21,7 @@ class SkyBindingTest {
             val chat=prefs.getString("chat","").orEmpty()
             assertEquals(2,chatLines(chat).size)
             assertEquals("点击 Count",link.currentTask(isolated))
-            assertTrue(chat.contains("Skydive · Count = 1"))
+            assertTrue(chat.contains("phone-use · Count = 1"))
             prefs.edit().putString("chatThread","another").putString("chat","").apply()
             runBlocking {link.record(isolated,"旧任务","禁止写入新对话")}
             assertEquals("",prefs.getString("chat",null))

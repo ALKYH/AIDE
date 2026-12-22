@@ -55,7 +55,7 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                 return true;
             }
             if (external && message.what != 6 && !guardedDispatch)
-                throw new IllegalStateException("此目标只允许 Skydive 单步操作");
+                throw new IllegalStateException("此目标只允许 phone-use 单步操作");
             if (message.what == 2) {
                 StringBuilder tree = new StringBuilder();
                 describe(root,root,tree,new int[]{0});

@@ -117,7 +117,7 @@ internal class SandboxSession(private val ws:Workspace, private val scope:Corout
                         val pm=context.packageManager
                         val info=pm.getPackageInfo(external,PackageManager.GET_SERVICES or PackageManager.GET_META_DATA)
                         check(info.skydiveOptIn(context.packageName) && pm.getLaunchIntentForPackage(external)!=null){
-                            "目标未接入 Skydive 调试桥"
+                            "目标未接入 phone-use 调试桥"
                         }
                         return@withContext info
                     }
@@ -211,8 +211,8 @@ internal class SandboxSession(private val ws:Workspace, private val scope:Corout
         if(old!=null && pendingProbe && type!=6){old.second.await();yield()}
         check(ready && pending==null){"沙箱正在处理操作"}
         if(type==10 || type==11){
-            check(skydiveEnabled && allowInspect && (type==10 || allowInput) && expectedLease==lease){"Skydive 授权已变化"}
-        }else if(type!=6)check(externalPackage==null && !skydiveEnabled){"当前连接只接受 Skydive 指令"}
+            check(skydiveEnabled && allowInspect && (type==10 || allowInput) && expectedLease==lease){"phone-use 授权已变化"}
+        }else if(type!=6)check(externalPackage==null && !skydiveEnabled){"当前连接只接受 phone-use 指令"}
         val id=++nextId;val gate=CompletableDeferred<String>();pending=id to gate
         pendingFrame=type==7 || type==10
         pendingProbe=type==6

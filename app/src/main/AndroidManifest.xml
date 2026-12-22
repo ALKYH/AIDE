@@ -33,7 +33,7 @@
  <intent-filter android:label="在 AIDE 浏览 GitHub"><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
  <intent-filter android:label="在 AIDE 预览工具链方案"><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="aide" android:host="toolchain" android:path="/import"/></intent-filter>
  </activity>
- <activity android:name=".SkyActivity" android:label="Skydive" android:icon="@drawable/ic_skydive"
+ <activity android:name=".SkyActivity" android:label="phone-use" android:icon="@drawable/ic_skydive"
      android:exported="true" android:launchMode="singleTask" android:taskAffinity="com.alky.aide.skydive"
      android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize">
      <intent-filter android:priority="-1">
@@ -41,7 +41,7 @@
          <category android:name="android.intent.category.LAUNCHER"/>
      </intent-filter>
  </activity>
- <service android:name=".SkyAccessibility" android:label="AIDE · Skydive" android:exported="true"
+ <service android:name=".SkyAccessibility" android:label="AIDE · phone-use" android:exported="true"
      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
    <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
    <meta-data android:name="android.accessibilityservice" android:resource="@xml/sky_accessibility"/>

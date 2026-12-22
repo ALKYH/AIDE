@@ -1,6 +1,6 @@
-# Android 手机操作延迟
+# phone-use · Android 手机操作延迟
 
-## 和桌面 Skydive 的区别
+## phone-use 与 OpenAI 桌面版 Skydive 的区别
 
 [OpenAI 对 Skydive 的技术说明](https://openai.com/index/meet-skydive/)介绍了桌面版 ChatGPT，并在 12 月 18 日补充了 Windows 支持。模型能在动作执行期间持续接收画面，还能直接接收语音 token。服务端推理和设备端控制都做了实时优化。在本机的 [Codex 开源版本 ae78265f08](https://github.com/openai/codex/tree/ae78265f08) 中能看到 Computer Use 配置和工具调度代码，未找到同名的完整 Skydive 实现。公开资料无法确定其具体帧率、编码器和内部传输协议。
 
