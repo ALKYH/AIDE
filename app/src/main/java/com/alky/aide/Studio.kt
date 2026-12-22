@@ -662,6 +662,9 @@ class Studio:ComponentActivity(){
                 tab=3
                 status="配置完成后回到对话，发送已保留的任务"
             })
+        val launcherApps by produceState<List<SkyTarget>>(emptyList(),phoneTool in allowed){
+            if(phoneTool in allowed)value=withContext(Dispatchers.IO){runCatching {skyTargets()}.getOrDefault(emptyList())}
+        }
         fun openDevice(draft:String,keepDraft:Boolean=false){
             if(draft.isBlank() && SkyDeviceService.reveal(this)){status="已展开当前手机操作";return}
             if(busy || preparingFiles){status="请等待当前任务结束";return}
@@ -671,6 +674,11 @@ class Studio:ComponentActivity(){
             if(sandbox.ready){status="请先断开调试应用";return}
             if(!toolReview.permitted(phoneTool,JSONObject().put("task",draft))){
                 status="工具安全规则已禁止手机操作";return
+            }
+            if(!keepDraft && SkyDeviceService.inConversation(this) &&
+                SkyDeviceService.outsideScope(this,launcherApps.requestedApps(draft))){
+                status="任务包含未授权的应用，请先停止当前共享再发送。草稿已保留"
+                return
             }
             if(!keepDraft && phoneTool in currentGrants() &&
                 SkyDeviceService.submitChat(this,draft.trim(),endpoint,chosenModel,engine)){
@@ -704,7 +712,8 @@ class Studio:ComponentActivity(){
                 return
             }
             if(queued==null && !resumeGoal && !fromWorkspace && !compactCurrent && phoneTool in currentGrants()){
-                directPhoneTask(request)?.let {
+                (directPhoneTask(request) ?: if(mode==AgentMode.EXECUTE && !apkProject && turnFiles.isEmpty() &&
+                    turnDevices.isEmpty() && !sandbox.ready)launcherApps.naturalPhoneTask(request,SkyDeviceService.inConversation(this)) else null)?.let {
                     if(ToolReviewPolicy.decode(reviewRules).allowsDirectPhone()){openDevice(it);return}
                 }
             }

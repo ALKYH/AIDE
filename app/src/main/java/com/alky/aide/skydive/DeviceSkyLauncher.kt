@@ -39,7 +39,7 @@ internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:S
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
     val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
-    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,
+    val accessibility:Boolean=false,val binding:SkyBinding?=null,val chatLoop:Boolean=false,val chatApps:List<SkyTarget> = emptyList(),
     val clientFactory:(()->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
@@ -55,20 +55,52 @@ internal fun List<SkyTarget>.resolveApp(query:String):SkyTarget? {
     val name=query.trim()
     if(name.isBlank())return null
     return singleOrNull {it.pkg==name} ?: singleOrNull {it.label.equals(name,true)}
+        ?: singleOrNull {name in it.aliases()}
 }
 
 internal fun skyLaunchName(task:String):String? {
-    val name=Regex("""(?:打开|进入|启动|切换到|切到|open\s+|launch\s+|switch to\s+)\s*[「“"]?([^，。！？,!?；;\n]{1,120})""",RegexOption.IGNORE_CASE)
+    val name=Regex("""(?:(?:请你|请|帮我|替我|麻烦你|麻烦|直接|再|接着|然后|please\s+)\s*)*(?:打开|进入|启动|切换到|切到|回到|转到|open\s+|launch\s+|switch to\s+)\s*[「“"]?([^，。！？,!?；;\n]{1,120})""",RegexOption.IGNORE_CASE)
         .matchEntire(task.trim().trimEnd('。','！','!'))?.groupValues?.get(1) ?: return null
     return name.trim().trimEnd('」','”','"').ifBlank {null}
 }
 
-internal fun List<SkyTarget>.firstRequestedApp(task:String):SkyTarget? {
-    val request=Regex("""(?:打开|进入|启动|切换到|切到|\bopen\b|\blaunch\b|\bswitch to\b)\s*[「“"]?""",
-        RegexOption.IGNORE_CASE).find(task) ?: return null
-    val suffix=task.substring(request.range.last+1)
-    val match=filter {it.label.length>=2 && suffix.startsWith(it.label,true)}.maxByOrNull {it.label.length}
-    return match?.let {resolveApp(it.label)}
+// Translate common launcher names locally. Never send the installed app list.
+internal val calculatorPackages=setOf("org.fossify.math","com.android.calculator2","com.google.android.calculator","com.miui.calculator")
+private fun SkyTarget.aliases():List<String> = when(pkg){
+    "com.google.android.deskclock","com.android.deskclock" -> listOf("时钟","闹钟")
+    in calculatorPackages -> listOf("计算器")
+    "com.google.android.calendar","com.android.calendar" -> listOf("日历")
+    "com.android.chrome" -> listOf("谷歌浏览器")
+    "com.google.android.apps.maps" -> listOf("谷歌地图")
+    "com.google.android.apps.photos","com.miui.gallery" -> listOf("相册")
+    else -> emptyList()
+}
+private val appVerb=Regex("""(?:打开|进入|启动|切换到|切到|回到|转到|使用|在|用|去|\bopen\b|\blaunch\b|\bswitch to\b|\bin\b)\s*[「“"]?""",RegexOption.IGNORE_CASE)
+private val directIntent=Regex("""^(?:(?:请你|请|帮我|替我|麻烦你|麻烦|直接|先|再|接着|然后|在手机上|用手机|please\s+)\s*)*(?:打开|进入|启动|切换到|切到|回到|转到|使用|在|用|去|open\s+|launch\s+|switch to\s+)""",RegexOption.IGNORE_CASE)
+private val advice=Regex("""如何|教程|怎么|能否|可不可以|不要打开|别打开|(?:吗|么)[。？！?!]?$|[?？]|代码|实现|源码|报错|闪退|为何|为什么|写一个|开发|项目|工程|示例|[$`/\\\n]""")
+private fun List<SkyTarget>.atApp(text:String):SkyTarget? {
+    fun Char.wordChar()=this in 'A'..'Z' || this in 'a'..'z' || this.isDigit() || this=='_'
+    val name=asSequence().flatMap {sequenceOf(it.label,it.pkg)+it.aliases().asSequence()}
+        .filter {it.length>=2 && text.startsWith(it,true) && !(it.last().wordChar() && text.getOrNull(it.length)?.wordChar()==true)}
+        .maxByOrNull {it.length} ?: return null
+    return resolveApp(name)
+}
+internal fun List<SkyTarget>.requestedApps(task:String)=appVerb.findAll(task).mapNotNull {
+    atApp(task.substring(it.range.last+1))
+}.distinctBy {it.pkg}.toList()
+internal fun List<SkyTarget>.firstRequestedApp(task:String)=requestedApps(task).firstOrNull()
+private val inAppAction=Regex("查看|搜索|查找|切换|点击|计算|算出|找出|打开|读取|看看|查一下|输入")
+private val nextStep=Regex("""^(?:然后|接着|再|继续|下一步)[，, ]*(?:点击|点按|向上滑|向下滑|切换到|返回上一页|查看当前页面|读取当前画面)""")
+internal fun List<SkyTarget>.naturalPhoneTask(text:String,active:Boolean=false):String? {
+    if(text.length !in 2..1200 || advice.containsMatchIn(text))return null
+    if(active && nextStep.containsMatchIn(text))return text
+    val prefix=directIntent.find(text) ?: return null
+    val rest=text.drop(prefix.value.length).trimStart().trimStart('「','“','"')
+    if(atApp(rest)==null)return null
+    if(prefix.value.endsWith("在") || prefix.value.endsWith("用") || prefix.value.endsWith("去")){
+        if(!inAppAction.containsMatchIn(rest))return null
+    }
+    return text
 }
 
 internal fun Context.launchSkyApp(target:SkyTarget){
@@ -195,6 +227,9 @@ internal fun Context.skyTargets():List<SkyTarget> {
         }else failure="未共享屏幕，任务尚未开始"
     }
     val loop=continuous && selected!=null && !readOnly && !standalone && !local && !realtime
+    val scopeApps=remember(follow,selected,request,targets){
+        (listOfNotNull(selected)+if(follow)targets.requestedApps(request) else emptyList()).distinctBy {it.pkg}
+    }
     val shortcut=!readOnly && quick=="on" && SkyQuickTap.parse(selected?.tapInstruction(request) ?: request)!=null
     val openOnly=if(follow && !readOnly)skyLaunchName(request)?.let {targets.resolveApp(it)} else null
     val standaloneIdle=request.isBlank() && !readOnly
@@ -236,10 +271,10 @@ internal fun Context.skyTargets():List<SkyTarget> {
             if(follow && selected==null && request.isNotBlank() && openOnly==null && targets.firstRequestedApp(request)==null)
                 Text("请指定起始应用，或共享后自行切到目标应用。",style=MaterialTheme.typography.bodySmall)
             if(!standalone && !readOnly && !local && !realtime && selected!=null){
-                SettingsSwitch("连续对话操作",loop,summary="仅限「"+selected?.label+"」。完成后返回对话，共享保持开启。发送「手机操作：…」继续，空闲 4 分钟或长按浮标停止。"){continuous=it}
+                SettingsSwitch("连续对话操作",loop,summary="仅限「"+scopeApps.joinToString("、"){it.label}+"」。完成后回到对话，直接说下一步。空闲 4 分钟或长按浮标停止共享。"){continuous=it}
             }
-            if(!loop)SettingsSwitch("跨应用执行",follow,summary=if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
-            SettingsAction(if(follow && !loop)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
+            SettingsSwitch("跨应用执行",follow,summary=if(loop && follow)"仅可切换到上方列出的应用" else if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
+            SettingsAction(if(follow)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
                 ?: if(follow)"跟随当前前台 · 点此指定" else "点此选择应用",!resolving && pending==null){
                 search=""
                 picking=true
@@ -298,7 +333,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
             if(standalone && configured)SettingsAction("模型服务",provider){leave("模型服务")}
             if(standalone && !configured && !local)Text("本机模式支持打开应用、快捷点击。长按浮标停止共享。",style=MaterialTheme.typography.bodySmall)
             if(shortcut)Text("本次快捷点击仅在设备上处理。"+if(local || configured)"后续其他指令会把画面和控件文字发给 $provider。" else "未配置模型，仅支持快捷点击。",style=MaterialTheme.typography.bodySmall)
-            else if(local || configured)Text("执行时将当前应用的画面与控件文字发送给 $provider。请隐藏通知，避开敏感页面。长按悬浮图标或面板标题可停止，返回 AIDE 将结束共享。",style=MaterialTheme.typography.bodySmall)
+            else if(local || configured)Text("执行时将当前应用的画面与控件文字发送给 $provider。请隐藏通知，避开敏感页面。长按悬浮图标或面板标题可停止。",style=MaterialTheme.typography.bodySmall)
             if(failure.isNotBlank())Text(failure,color=MaterialTheme.colorScheme.error)
             else if(hint.isNotEmpty() && (configured || local))Text(hint)
         }
@@ -309,7 +344,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 val review=ToolReviewGate(settings)
                 check(review.permitted(phoneTool,org.json.JSONObject().put("task",request)) &&
                     review.deviceAllowed(SkyTool.Observe.wire,org.json.JSONObject())){"当前工具安全规则不允许自动手机操作"}
-                val target=if(follow && !loop)null else requireNotNull(selected)
+                val target=if(follow && (!loop || scopeApps.size>1))null else requireNotNull(selected)
                 val token=if(local || !configured)"" else key()
                 if(realtime)skyRealtimeUrl(endpoint,selectedModel) else if(!local && configured)skyServiceUrl(engine,endpoint)
                 check(settings.getString("deviceMode",DeviceMode.STANDARD.name)==mode.name){"设备模式已改变，请重试"}
@@ -318,7 +353,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 val first=target ?: openOnly ?: selected ?: if(follow && !readOnly)targets.firstRequestedApp(request) else null
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else selectedModel,
                     if(local)skyLocalEndpoint else if(configured)endpoint else "",token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,first,handoff,lowEffort,
-                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop)
+                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding,chatLoop=loop,chatApps=if(loop)scopeApps else emptyList())
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())

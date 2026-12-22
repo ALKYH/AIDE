@@ -115,7 +115,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
         check(pending.compareAndSet(null,request))
         try {
             // Invalidate the masked status area so static screens also produce a new buffer.
-            overlay.state("读取画面")
+            overlay.state("读取画面",refresh=true)
             return withTimeout(4500){request.result.await()}
         } finally {request.result.cancel();pending.compareAndSet(request,null)}
     }

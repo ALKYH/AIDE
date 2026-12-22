@@ -37,3 +37,24 @@ internal fun SkyTarget.tapInstruction(task:String):String {
     if(name!=pkg && !name.equals(label,true))return task
     return if(SkyQuickTap.parse(parts[2])!=null)parts[2] else task
 }
+
+// A calculator expression is the only supported multi-key grammar. A plan
+// carries labels, never cached coordinates or an instruction to another app.
+internal object SkyKeypad {
+    private val expression=Regex("""[0-9]{1,8}(?:[+×÷-][0-9]{1,8}){1,3}=""")
+    private val operators=setOf("×","÷","+","-","=")
+    fun available(pkg:String,frame:SkyFrame):Boolean {
+        if(pkg !in calculatorPackages)return false
+        val keys=frame.controls.lineSequence().filter {it.startsWith("button ")}.map {it.substringAfter("] ")}.toSet()
+        return keys.containsAll(operators) && (0..9).all {it.toString() in keys} &&
+            frame.controls.lineSequence().any {it.startsWith("TextView ") && it.endsWith("] 0")}
+    }
+    fun plan(reply:String,frame:SkyFrame,pkg:String):String? {
+        val data=runCatching {JSONObject(reply.trim().removePrefix("```json").removeSuffix("```").trim())}.getOrNull()
+        if(data?.optString("status")!="keypad")return null
+        val keys=data.optString("keys").replace('*','×').replace('/','÷')
+        if(data.opt("frame")!=frame.id || !available(pkg,frame) || keys.length>18 || !expression.matches(keys) ||
+            keys.toSet().any {SkyQuickTap(it.toString(),1).resolve(frame)==null})throw SkyPause("算式或按键与当前计算器不匹配")
+        return keys
+    }
+}
