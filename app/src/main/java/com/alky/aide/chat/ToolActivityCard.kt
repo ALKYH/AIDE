@@ -42,7 +42,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 
 private fun toolGlyph(name:String)=when(name){
-    "list_files" -> "files"
+    "list_files","list_root" -> "files"
     "read_file","read_lines" -> "file"
     "search_source" -> "search"
     "write_file","replace_at" -> "code"
@@ -65,6 +65,7 @@ private fun toolTitle(name:String)=when(name){
     "git_diff" -> "Git 差异"
     "git_review" -> "审查差异"
     "sandbox_inspect" -> "界面控件"
+    "list_root" -> "Root 目录"
     "terminal_command" -> "终端命令"
     else -> reviewTool(name)?.title ?: name.replace('_',' ')
 }

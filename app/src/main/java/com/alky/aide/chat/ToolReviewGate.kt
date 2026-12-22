@@ -23,7 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class ReviewOutcome(val label:String){
-    Allowed("规则允许"), Approved("单次允许"), Conversation("对话内允许"), Blocked("规则拦截"), Rejected("手动拒绝"), Cancelled("已取消")
+    Auto("自动审批"), Full("完全访问"), Allowed("规则允许"), Approved("单次允许"), Conversation("对话内允许"), Blocked("规则拦截"), Rejected("手动拒绝"), Cancelled("已取消")
 }
 
 internal data class ReviewEntry(val timestamp:Long,val id:String,val outcome:ReviewOutcome){
@@ -95,8 +95,30 @@ internal fun reviewPreview(args:JSONObject,details:String):String {
     return visibleArgument(parts.joinToString("\n\n"))
 }
 
-internal class ToolReviewGate(private val settings:SharedPreferences){
+internal class ToolReviewGate(val settings:SharedPreferences){
     private val requests=Mutex()
+    private val fallback get()=if(settings.getBoolean("execution.auto",false) && policy().mode==ReviewMode.Standard)ExecutionAccess.Auto else ExecutionAccess.Restricted
+    var access by mutableStateOf(fallback)
+        private set
+    var rootVerified by mutableStateOf(false)
+        private set
+    var revision by mutableIntStateOf(0)
+        private set
+    fun select(next:ExecutionAccess,verified:Boolean=false){
+        if(next!=ExecutionAccess.Restricted){
+            val rules=policy()
+            check(!rules.invalid && rules.mode==ReviewMode.Standard){"请先切回敏感操作审批规则集"}
+        }
+        pending?.answer?.complete(ReviewChoice.Reject)
+        revision++
+        rootVerified=next==ExecutionAccess.Full && verified
+        access=next
+        if(next!=ExecutionAccess.Full)settings.edit().putBoolean("execution.auto",next==ExecutionAccess.Auto).apply()
+    }
+    fun leaveFull(){
+        if(access==ExecutionAccess.Full)select(ExecutionAccess.Restricted)
+    }
+    private fun decision(name:String,args:JSONObject)=policy().evaluate(name,args,access=access,rootVerified=rootVerified)
     var pending by mutableStateOf<ToolReviewPrompt?>(null)
         private set
 
@@ -107,11 +129,11 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
     }
 
     // Implicit context (e.g. a workspace snapshot) cannot stand in for per-call consent.
-    fun canUseImplicitly(name:String,args:JSONObject)=policy().evaluate(name,args).effect==ReviewEffect.Allow
+    fun canUseImplicitly(name:String,args:JSONObject)=decision(name,args).effect==ReviewEffect.Allow
 
     // A preflight for callers which provide their own confirmation UI. This does not grant consent.
     fun permitted(name:String,args:JSONObject):Boolean {
-        val allowed=policy().evaluate(name,args).effect!=ReviewEffect.Block
+        val allowed=decision(name,args).effect!=ReviewEffect.Block
         if(!allowed)log(name,ReviewOutcome.Blocked)
         return allowed
     }
@@ -130,14 +152,19 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
                 ensureActive()
                 if(grants?.active==false)return@withLock false
                 val initial=policy()
-                val result=initial.evaluate(name,args)
+                val version=revision
+                val result=initial.evaluate(name,args,access=access,rootVerified=rootVerified)
                 when(result.effect){
                     ReviewEffect.Block -> {
                         log(name,ReviewOutcome.Blocked)
                         false
                     }
                     ReviewEffect.Allow -> {
-                        log(name,ReviewOutcome.Allowed)
+                        log(name,when(access){
+                            ExecutionAccess.Full->ReviewOutcome.Full
+                            ExecutionAccess.Auto->ReviewOutcome.Auto
+                            else->ReviewOutcome.Allowed
+                        })
                         true
                     }
                     ReviewEffect.Ask -> {
@@ -158,7 +185,7 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
                             ensureActive()
                             outcome=when{
                                 accepted==ReviewChoice.Reject -> ReviewOutcome.Rejected
-                                args.toString()!=snapshot || policy()!=initial || grants?.active==false -> ReviewOutcome.Blocked
+                                revision!=version || args.toString()!=snapshot || policy()!=initial || grants?.active==false -> ReviewOutcome.Blocked
                                 accepted==ReviewChoice.Once -> ReviewOutcome.Approved
                                 reusable==null -> ReviewOutcome.Blocked
                                 else -> {

@@ -294,7 +294,7 @@ class Studio:ComponentActivity(){
         val mode=AgentMode.entries.firstOrNull {it.name==modeName} ?: AgentMode.EXECUTE
         var goal by pref(prefs,"agentGoal","")
         var checkpoint by pref(prefs,"agentCheckpoint","")
-        val toolReview=LocalReviewGate.current
+        val toolReview=checkNotNull(LocalReviewGate.current)
         var lastTool by remember(ws,activeThread){mutableStateOf<String?>(null)}
         val endpoint by pref(settings,"url","")
         val model by pref(settings,"model","")
@@ -346,15 +346,27 @@ class Studio:ComponentActivity(){
         }
         var groupSetting by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
         var deniedSetting by pref(settings,"agentDeniedTools","")
-        fun currentGrants()=groupSetting.split(",").flatMap {toolGroups[it].orEmpty()}.toSet()-deniedSetting.split(",").toSet()
+        val deviceModeName by pref(settings,"deviceMode",DeviceMode.STANDARD.name)
+        val deviceMode=DeviceMode.from(deviceModeName)
+        val agentTerminal by pref(settings,"execution.terminal","off")
+        DisposableEffect(toolReview,activeThread,endpoint,chosenModel,engine,deviceMode){
+            onDispose {toolReview.leaveFull()}
+        }
+        fun currentGrants():Set<String>{
+            val enabled=groupSetting.split(",").flatMap {toolGroups[it].orEmpty()}.toMutableSet()
+            if(agentTerminal=="on")enabled.add("terminal_command")
+            if(toolReview.rootVerified && "文件读取" in groupSetting.split(",") &&
+                "list_files" !in deniedSetting.split(","))enabled.add("list_root")
+            return enabled-deniedSetting.split(",").toSet()
+        }
         val reviewRules by pref(settings,ToolReviewPolicy.key,"")
-        val grants=remember(ws,activeThread,reviewRules,groupSetting,deniedSetting,endpoint,chosenModel,engine){
+        val grants=remember(ws,activeThread,reviewRules,toolReview.revision,agentTerminal,groupSetting,deniedSetting,endpoint,chosenModel,engine){
             ConversationGrants()
         }
         DisposableEffect(grants){onDispose {grants.close()}}
         suspend fun reviewCall(name:String,args:JSONObject,details:String="",project:String=projectTitle)=
             toolReview.allow(name,args,details,project,grants){TaskAlerts.prompt(this@Studio,if(it)"助手需要操作授权" else null)}
-        val allowed=remember(groupSetting,deniedSetting,apkProject){if(apkProject)currentGrants().intersect(setOf("inspect_release","list_artifacts")) else currentGrants()}
+        val allowed=remember(groupSetting,deniedSetting,apkProject,toolReview.revision,deviceMode,agentTerminal){if(apkProject)currentGrants().intersect(setOf("inspect_release","list_artifacts")) else currentGrants()}
         LaunchedEffect(activeSky,sandbox.lease,groupSetting,deniedSetting){
             val turn=activeSky ?: return@LaunchedEffect
             if(!turn.stillAuthorized()){
@@ -436,8 +448,6 @@ class Studio:ComponentActivity(){
             val apk=androidx.core.content.FileProvider.getUriForFile(this,packageName+".releases",file)
             startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(apk,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
-        val deviceModeName by pref(settings,"deviceMode",DeviceMode.STANDARD.name)
-        val deviceMode=DeviceMode.from(deviceModeName)
         val quick by pref(settings,"quickInstall","开")
         val launchInstalled by pref(settings,"launchInstalled","开")
         val projectLogs by pref(settings,"deviceLogs","开")
@@ -1064,6 +1074,18 @@ class Studio:ComponentActivity(){
                                         plan=steps
                                         timeline.savePlan(turn,steps)
                                         steps.joinToString("\n").ifEmpty {"清单已清空"}
+                                    }
+                                    "list_root" -> {
+                                        val version=toolReview.revision
+                                        check(toolReview.rootVerified && name in currentGrants())
+                                        val listing=DeviceAccess.listRoot(this@Studio,args.getString("path"),toolReview)
+                                        check(toolReview.rootVerified && version==toolReview.revision && name in currentGrants()){"Root 授权已撤销"}
+                                        listing.take(16000)
+                                    }
+                                    "terminal_command" -> {
+                                        check(settings.getString("execution.terminal","off")=="on")
+                                        check(TermuxRuntime.installed(this@Studio)){"请先在设置中部署内置 Bash"}
+                                        TermuxRuntime.execute(ws,args.getString("command")).takeLast(16000)
                                     }
                                     pythonTool -> AgentPython(this@Studio,ws.projectId).run(args.getString("code"))
                                     "checkpoint_goal" -> {
