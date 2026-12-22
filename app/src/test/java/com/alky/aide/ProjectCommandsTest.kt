@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectCommandsTest {
+    @Test fun rootBrowsingOnlyAcceptsAbsoluteDirectoryPaths(){
+        assertEquals(listOf("/system/bin/ls","-1Ap","/"),ProjectCommands.directoryArgs("/"))
+        assertEquals("/a b",ProjectCommands.directoryArgs("/a b").last())
+        for(path in listOf("","-la","relative","/../file","/a//b","/x/./z","/x\ny"))
+            assertThrows(IllegalArgumentException::class.java){ProjectCommands.directoryArgs(path)}
+    }
+    @Test fun guidedTasksKeepTheGoalAndBoundTheReference(){
+        val result=skyGuidedTask("打开计数器","点击".repeat(1200))
+        assertTrue(result.contains("打开计数器"))
+        assertTrue(result.contains("点击"))
+        assertEquals(1200,result.length)
+    }
     @Test fun defaultAndUnknownModesUseSystemInstaller(){
         assertEquals(DeviceMode.STANDARD,DeviceMode.from(null))
         assertEquals(DeviceMode.STANDARD,DeviceMode.from("future-value"))

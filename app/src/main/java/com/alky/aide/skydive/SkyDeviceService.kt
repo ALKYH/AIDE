@@ -22,7 +22,7 @@ private class SkyChanged:IllegalStateException("画面持续变化，请在稳�
 private class SkySwitch:IllegalStateException("前台窗口已切换")
 
 private class DevicePort(
-    val context:Context, val config:SkyLaunch, val api:IProjectDevice,
+    val context:Context, val config:SkyLaunch, val api:SkyInput,
     val screen:Point, val capture:SkyCapture, val overlay:SkyOverlay
 ):SkydivePort {
     private val trace=context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
@@ -45,7 +45,7 @@ private class DevicePort(
     val follow get()=config.target==null
     // /device has a visible, session-scoped mode. Project sandbox preferences do not apply.
     override fun authorized(tool:SkyTool)=(tool!=SkyTool.OpenApp || follow) && (!config.readOnly || tool==SkyTool.Observe) &&
-        Settings.canDrawOverlays(context) && runCatching {DeviceAccess.brokerReady()}.getOrDefault(false)
+        Settings.canDrawOverlays(context) && api.ready
     fun reset(){app=null;window="";expected=null}
     suspend fun launchOnly(task:String,fromOverlay:Boolean):String? {
         check(review.permitted(phoneTool,JSONObject().put("task",task))){"安全规则已禁止手机操作"}
@@ -76,6 +76,7 @@ private class DevicePort(
         delay(350)
     }
     fun checkDevice(){
+        check(config.binding==null || config.binding==SkyBinding.current(context)){"当前对话已切换"}
         check(context.getSystemService(PowerManager::class.java).isInteractive &&
             !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
             authorized(SkyTool.Observe)){"设备锁定或授权已改变"}
@@ -208,6 +209,16 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
     // Overlap the TLS upgrade with the first observation. No screen data goes out until guard().
     var client=if(config.realtime && quick==null)connect() else null
     var serial=0
+    suspend fun approve(prompt:SkyPrompt):Boolean {
+        run.before(prompt.action,prompt.frame)
+        port.overlay.present(prompt)
+        if(!config.accessibility)return true
+        if(port.capture.changed)throw SkyChanged()
+        // Opening the approval sheet changes the projection. Revalidate the window
+        // and semantic controls after confirmation instead of sampling the sheet.
+        port.capture.pause()
+        return port.overlay.approve(prompt)
+    }
     suspend fun observe()=turn.execute("local-${++serial}",SkyTool.Observe.wire,JSONObject()){error("观察不应执行输入")}.frame
     try {
         var frame=observe()
@@ -216,11 +227,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
             while(run.steps<quick.count){
                 check(port.target==original){"已切换应用，停止连续点击"}
                 val args=quick.resolve(frame) ?: throw SkyPause("未找到唯一且可操作的同名按钮")
-                val receipt=turn.execute("quick-${run.steps}",SkyTool.Tap.wire,args){prompt->
-                    run.before(prompt.action,prompt.frame)
-                    port.overlay.present(prompt)
-                    true
-                }
+                val receipt=turn.execute("quick-${run.steps}",SkyTool.Tap.wire,args,::approve)
                 run.record(SkyTool.Tap.parse(args),frame,receipt.frame,original)
                 frame=receipt.frame
                 port.progress(run,"核对点击结果")
@@ -272,11 +279,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 if(call.name!=SkyTool.Observe.wire && SystemClock.elapsedRealtime()-observedAt>55_000L)throw SkyChanged()
                 val original=port.target
                 val action=SkyTool.entries.single {it.wire==call.name}.parse(call.args)
-                val receipt=turn.execute(call.id,call.name,call.args){prompt->
-                    run.before(prompt.action,prompt.frame)
-                    port.overlay.present(prompt)
-                    true
-                }
+                val receipt=turn.execute(call.id,call.name,call.args,::approve)
                 run.record(action,frame,receipt.frame,original)
                 frame=receipt.frame
                 if(history.length()>=24){
@@ -400,6 +403,7 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                         }else {
                             saved=null
                             port.config.handoff?.result?.complete(answer)
+                            if(port.config.handoff==null || fromOverlay)port.config.binding?.record(port.context,task,answer)
                             panel.idle(answer)
                         }
                         null
@@ -410,6 +414,7 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                     round.cancel()
                     port.api.skyInterrupt()
                     round.join()
+                    if(port.config.handoff==null || fromOverlay)port.config.binding?.record(port.context,task,"已打断")
                     if(it==SkyEntry.Speech){
                         val spoken=withTimeoutOrNull(8000){speech?.await()}.orEmpty()
                         withContext(Dispatchers.Main.immediate){panel.spoken(spoken)}
@@ -423,6 +428,7 @@ private suspend fun deviceSession(port:DevicePort,publish:(String)->Unit):Unit=c
                     saved?.resume()
                     continue
                 }
+                if(port.config.handoff==null || fromOverlay)port.config.binding?.record(port.context,task,"已改为新的悬浮窗任务")
                 port.config.handoff?.result?.complete("尚未完成 · 已改为新的悬浮窗任务")
                 saved=null
             }
@@ -460,7 +466,7 @@ class SkyDeviceService:Service(){
     private var overlay:SkyOverlay?=null
     private var capture:SkyCapture?=null
     private var session:Job?=null
-    @Volatile private var api:IProjectDevice?=null
+    @Volatile private var api:SkyInput?=null
     private var handoff:PhoneHandoff?=null
     private var ended=false
     private fun finish(){
@@ -534,19 +540,23 @@ class SkyDeviceService:Service(){
             check(config.handoff?.result?.isActive!=false){"任务已取消"}
             val review=ToolReviewGate(getSharedPreferences("studio",MODE_PRIVATE))
             check(review.deviceAllowed(SkyTool.Observe.wire,JSONObject())){"安全规则禁止读取手机画面"}
+            check(config.binding==null || config.binding==SkyBinding.current(this)){"当前对话已切换"}
             config.initial?.let {
                 check(review.deviceAllowed(SkyTool.OpenApp.wire,JSONObject())){"安全规则禁止打开应用"}
                 launchSkyApp(it)
             }
             session=scope.launch {
                 val summary=try {
-                    DeviceAccess.broker(this@SkyDeviceService,config.root){remote->
+                    suspend fun drive(remote:SkyInput){
                         api=remote
                         try {
                             val port=DevicePort(this@SkyDeviceService,config,remote,size,frames,panel)
                             deviceSession(port){notices.tryEmit("手机操作 · "+it.take(180))}
                         } finally {api=null;runCatching {remote.skyCancel()}}
                     }
+                    if(config.accessibility)withContext(Dispatchers.IO){
+                        drive(AccessibilityInput(checkNotNull(SkyAccessibility.connected){"请重新启用无障碍"},size))
+                    }else DeviceAccess.broker(this@SkyDeviceService,config.root){drive(BrokerInput(it))}
                     "会话结束"
                 }catch(e:TimeoutCancellationException){"等待超时，屏幕共享已结束"}
                 catch(e:CancellationException){throw e}

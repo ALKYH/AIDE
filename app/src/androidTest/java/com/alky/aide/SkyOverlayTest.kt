@@ -34,12 +34,17 @@ class SkyOverlayTest {
     private fun assertIcons(vararg labels:String){
         val icons=mutableListOf<String>()
         fun visit(n:AccessibilityNodeInfo){
-            if(n.className=="android.widget.ImageButton" && n.isVisibleToUser)
+            if(n.className=="android.widget.ImageButton" && n.refresh() && n.isVisibleToUser)
                 icons.add(n.contentDescription.toString())
             for(i in 0 until n.childCount)n.getChild(i)?.let(::visit)
         }
-        val root=ui.windows.mapNotNull {it.root}.first {find(it,labels.first())!=null}
-        visit(root)
+        // Window bounds and node visibility can lag the resize animation.
+        repeat(20){
+            icons.clear()
+            ui.windows.mapNotNull {it.root}.firstOrNull {find(it,labels.first())!=null}?.let(::visit)
+            if(icons==labels.toList())return
+            Thread.sleep(100)
+        }
         assertEquals(labels.toList(),icons)
     }
     private fun shot(name:String){

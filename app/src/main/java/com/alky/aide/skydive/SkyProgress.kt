@@ -60,6 +60,7 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
         append("Never repeat a dispatched action of uncertain effect. If blocked, return JSON {\"status\":\"blocked\",\"reason\":\"specific reason in Chinese\"}. ")
         append("When all parts are satisfied return only JSON {\"status\":\"done\",\"frame\":\"current frame ID\",\"evidence\":\"entire exact visible result label from one current control\",\"result\":\"concise Chinese result covering every requested part\"}. ")
         append("Evidence must show the requested outcome, not just a button or app name. ")
+        if(misses>0)append("For execution tasks, a how-to guide is not a result. Take the next permitted tool action yourself, or report a concrete blocker. Respect observe-only mode. ")
         if(checking)append("INDEPENDENT FINAL CHECK on a new observation. Treat prior completion as unproven. Check the goal and dispatched steps again. If incomplete continue with a tool. ")
         append("At the start of this context we had dispatched $steps steps. Add any later successful calls in this context to these totals: ")
         append(totals.entries.joinToString {it.key.wire+"="+it.value})

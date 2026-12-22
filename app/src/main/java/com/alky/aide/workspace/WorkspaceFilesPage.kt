@@ -39,6 +39,9 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
 @Composable internal fun WorkspaceFilesPage(ws:Workspace,current:String,directory:String,
     revision:Int,overlayOpen:Boolean,goTo:(String)->Unit,open:(String)->Unit,create:()->Unit,changed:(String?,String?)->Unit,editor:()->Unit){
     var request by remember(ws){mutableStateOf<FileRequest?>(null)}
+    val deviceMode by pref(ws.context.getSharedPreferences("studio",0),"deviceMode",DeviceMode.STANDARD.name)
+    var showRoot by remember {mutableStateOf(false)}
+    if(showRoot && deviceMode==DeviceMode.ROOT.name)RootBrowser {showRoot=false}
     var addMenu by remember {mutableStateOf(false)}
     var searching by rememberSaveable {mutableStateOf(false)}
     var query by rememberSaveable {mutableStateOf("")}
@@ -78,7 +81,8 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
                 Box{
                     ActionIcon("plus","新建条目",entries!=null){addMenu=true}
                     WorkbenchMenu(addMenu,{addMenu=false},listOf(WorkbenchChoice("新建文件"){create()},
-                        WorkbenchChoice("新建文件夹"){request=FileRequest(FileAction.MKDIR,directory,true)}),alignEnd=true)
+                        WorkbenchChoice("新建文件夹"){request=FileRequest(FileAction.MKDIR,directory,true)})+
+                        if(deviceMode==DeviceMode.ROOT.name)listOf(WorkbenchChoice("浏览根目录"){showRoot=true}) else emptyList(),alignEnd=true)
                 }
             }
             }

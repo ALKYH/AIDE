@@ -41,6 +41,11 @@
          <category android:name="android.intent.category.LAUNCHER"/>
      </intent-filter>
  </activity>
+ <service android:name=".SkyAccessibility" android:label="AIDE · Skydive" android:exported="true"
+     android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+   <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+   <meta-data android:name="android.accessibilityservice" android:resource="@xml/sky_accessibility"/>
+ </service>
  <service android:name=".SkyDeviceService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="mediaProjection|microphone"/>
  <service android:name=".TurnService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync"/>
  <service android:name=".CodexService" android:process=":codex" android:exported="false"/>

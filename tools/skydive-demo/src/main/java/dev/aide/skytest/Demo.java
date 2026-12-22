@@ -14,6 +14,8 @@ public class Demo extends Activity {
         super.onCreate(state);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
+        // Keep the result and buttons outside the recording chip on edge-to-edge devices.
+        panel.setFitsSystemWindows(true);
         panel.setPadding(8, 8, 8, 8);
         status = new TextView(this);
         status.setTextSize(16);

@@ -39,6 +39,7 @@ internal data class SkyLaunch(val target:SkyTarget?,val voice:Boolean,val task:S
     val key:String,val readOnly:Boolean,val root:Boolean,val engine:ModelEngine,
     val initial:SkyTarget?=target,val handoff:PhoneHandoff?=null,val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
+    val accessibility:Boolean=false,val binding:SkyBinding?=null,
     val clientFactory:(()->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
@@ -123,7 +124,13 @@ internal fun Context.skyTargets():List<SkyTarget> {
     var request by remember(task){mutableStateOf(task)}
     var local by remember {mutableStateOf(false)}
     var broker by remember {mutableStateOf("")}
-    var ready by remember {mutableStateOf(false)}
+    val binding=remember(task,handoff){SkyBinding.current(context)}
+    val lastTask=remember(binding){binding.currentTask(context)}
+    var channel by pref(settings,"phone.channel","自动")
+    var brokerReady by remember {mutableStateOf(false)}
+    var accessReady by remember {mutableStateOf(false)}
+    val accessibility=channel=="无障碍" || (channel=="自动" && !brokerReady && accessReady)
+    val ready=if(accessibility)accessReady else brokerReady
     var overlay by remember {mutableStateOf(false)}
     var failure by remember {mutableStateOf("")}
     var pending by remember {mutableStateOf<SkyLaunch?>(null)}
@@ -163,10 +170,11 @@ internal fun Context.skyTargets():List<SkyTarget> {
         catch(_:Exception){failure="无法读取可启动的应用，请手动打开目标应用"}
         finally{resolving=false}
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(mode) {
         while(true){
+            accessReady=SkyAccessibility.connected!=null
             broker=DeviceAccess.brokerStatus()
-            ready=runCatching {DeviceAccess.brokerReady() && (mode!=DeviceMode.ROOT || Shizuku.getUid()==0)}.getOrDefault(false)
+            brokerReady=runCatching {DeviceAccess.brokerReady() && (mode!=DeviceMode.ROOT || Shizuku.getUid()==0)}.getOrDefault(false)
             overlay=Settings.canDrawOverlays(context)
             delay(750)
         }
@@ -187,12 +195,12 @@ internal fun Context.skyTargets():List<SkyTarget> {
     }
     val shortcut=!readOnly && quick=="on" && SkyQuickTap.parse(request)!=null
     val openOnly=if(follow && !readOnly)skyLaunchName(request)?.let {targets.resolveApp(it)} else null
-    val standaloneIdle=standalone && request.isBlank() && !readOnly
+    val standaloneIdle=request.isBlank() && !readOnly
     val canStart=!resolving && (handoff==null || request.isNotBlank()) && (local || configured || shortcut || standaloneIdle || openOnly!=null) && (follow || selected!=null) &&
         ready && overlay && !testing && pending==null
     val hint=when {
         !configured && !local -> "配置支持图片和工具调用的模型，或直接输入「点击 Count」"
-        !ready && mode==DeviceMode.ROOT -> "需要以 Root 启动的 Shizuku 或 Sui"
+        !ready -> "请启用无障碍或授权 Shizuku"
         else -> ""
     }
     WorkspaceDialog(::close,if(picking)"选择目标应用" else if(standalone)"Skydive" else "手机操作",text={
@@ -213,10 +221,18 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 }
             }
         }else Column(Modifier.verticalScroll(rememberScrollState())){
-            if(standalone)Text("可直接启动悬浮窗，之后输入「打开 应用名」或说出任务。",style=MaterialTheme.typography.bodyMedium)
+            Text("已绑定当前对话 · 浮窗任务和结果会写回，切换项目或对话即停止。",style=MaterialTheme.typography.bodyMedium)
+            if(request.isBlank() && lastTask.isNotBlank())SettingsAction("接着上次请求执行",lastTask.take(48)){request=lastTask}
+            SettingsChoice("操作通道",listOf("自动","无障碍","Shizuku"),channel,
+                if(accessibility)"无障碍 · 逐步确认控件操作" else "优先使用已授权的 Shizuku 自动执行"){channel=it}
+            if(channel!="Shizuku" && !accessReady)SettingsAction("开启无障碍",context.getString(R.string.sky_access_description)){
+                runCatching {context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))}.onFailure {failure="请在系统设置中打开无障碍"}
+            }
             SpeechInput(request,{request=it},Modifier.fillMaxWidth(),label="本次任务",limit=1200,owner=task,
                 active=pending==null)
             Text("不限请求次数，每 $skySegmentMinutes 分钟确认是否继续共享。模型报完成后会再次读屏核验，可能增加用量。",style=MaterialTheme.typography.bodySmall)
+            if(follow && selected==null && request.isNotBlank() && openOnly==null && targets.firstRequestedApp(request)==null)
+                Text("请指定起始应用，或共享后自行切到目标应用。",style=MaterialTheme.typography.bodySmall)
             SettingsSwitch("跨应用执行",follow,summary=if(follow)"助手可主动打开和切换普通应用，下一屏将继续共享" else "只操作指定应用"){follow=it}
             SettingsAction(if(follow)"起始应用" else "目标应用",selected?.let {it.label+" · "+it.pkg}
                 ?: if(follow)"跟随当前前台 · 点此指定" else "点此选择应用",!resolving && pending==null){
@@ -265,7 +281,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
             }else if(!local)SettingsAction("配置模型服务",hint){leave("模型服务")}
             SettingsSwitch("只观察",readOnly,summary=if(readOnly)"只读取画面，不执行输入"
                 else if(follow)"可打开应用、点击、滑动、输入和返回" else "可点击、滑动、输入和返回"){readOnly=it}
-            if(!ready)SettingsAction("授权 Shizuku",broker){
+            if(!ready && channel!="无障碍")SettingsAction("授权 Shizuku",broker){
                 runCatching {Shizuku.requestPermission(4271)}.onFailure {failure="请先启动 Shizuku"}
             }
             if(!overlay)SettingsAction("允许悬浮窗","显示任务输出和操作入口"){
@@ -273,7 +289,7 @@ internal fun Context.skyTargets():List<SkyTarget> {
                     .onFailure {failure="请在系统设置里允许 AIDE 显示在其他应用上层"}
             }
             if(debug && !configured)SettingsSwitch("本地 Qwen 测试",local,summary="调试用 · 127.0.0.1:19879 · 不发送密钥"){local=it}
-            if(ready && overlay)Text("Shizuku "+broker+" · 悬浮窗就绪",style=MaterialTheme.typography.bodySmall)
+            if(ready && overlay)Text((if(accessibility)"无障碍" else "Shizuku "+broker)+" · 悬浮窗就绪",style=MaterialTheme.typography.bodySmall)
             if(standalone && configured)SettingsAction("模型服务",provider){leave("模型服务")}
             if(standalone && !configured && !local)Text("本机模式支持打开应用、快捷点击。长按浮标停止共享。",style=MaterialTheme.typography.bodySmall)
             if(shortcut)Text("本次快捷点击仅在设备上处理。"+if(local || configured)"后续其他指令会把画面和控件文字发给 $provider。" else "未配置模型，仅支持快捷点击。",style=MaterialTheme.typography.bodySmall)
@@ -293,14 +309,15 @@ internal fun Context.skyTargets():List<SkyTarget> {
                 if(realtime)skyRealtimeUrl(endpoint,selectedModel) else if(!local && configured)skyServiceUrl(engine,endpoint)
                 check(settings.getString("deviceMode",DeviceMode.STANDARD.name)==mode.name){"设备模式已改变，请重试"}
                 check(!voice || hasMicrophonePermission(context)){"请重新授权麦克风或关闭悬浮窗语音"}
+                check(binding==SkyBinding.current(context)){"当前对话已切换，请重新打开手机操作"}
                 val first=openOnly ?: selected ?: if(follow && !readOnly)targets.firstRequestedApp(request) else null
                 pending=SkyLaunch(target,voice,request.trim(),if(local)"Qwen3.5-0.8B" else selectedModel,
                     if(local)skyLocalEndpoint else if(configured)endpoint else "",token,readOnly,mode==DeviceMode.ROOT,if(local)ModelEngine.Codex else engine,first,handoff,lowEffort,
-                    realtime,quick=="on",voice && canInterrupt && barge)
+                    realtime,quick=="on",voice && canInterrupt && barge,accessibility=accessibility,binding=binding)
                 val manager=context.getSystemService(MediaProjectionManager::class.java)
                 capture.launch(if(Build.VERSION.SDK_INT>=34)manager.createScreenCaptureIntent(
                     MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent())
             }.onFailure {pending=null;failure=it.message ?: "无法申请屏幕共享"}
-        },enabled=canStart){Text(if(request.isBlank())"启动悬浮窗" else if(readOnly)"共享并观察" else "共享并自动执行")}
+        },enabled=canStart){Text(if(request.isBlank())"启动悬浮窗" else if(readOnly)"共享并观察" else if(accessibility)"共享并逐步执行" else "共享并自动执行")}
     },dismissButton={WorkbenchButton(::close){Text(if(picking)"返回" else "取消")}})
 }

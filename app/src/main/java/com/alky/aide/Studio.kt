@@ -628,14 +628,22 @@ class Studio:ComponentActivity(){
             return true
         }
         var deviceTask by remember {mutableStateOf<String?>(null)}
+        var preservePhoneDraft by remember {mutableStateOf(false)}
         var phoneHandoff by remember {mutableStateOf<PhoneHandoff?>(null)}
         LaunchedEffect(Unit){SkyDeviceService.outcomes.collect {status=it}}
+        DisposableEffect(prefs){
+            val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener {store,key->
+                if(key=="chat")dialogue=store.getString("chat","").orEmpty()
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose {prefs.unregisterOnSharedPreferenceChangeListener(listener)}
+        }
         DeviceSkyLauncher(deviceTask,phoneHandoff,settings,deviceMode,engine,chosenModel,endpoint,effortLevels,
             {modelSession.key(this@Studio,endpoint)}, {
                 deviceTask=null
                 phoneHandoff?.takeUnless {it.started}?.result?.complete("用户已拒绝")
             },
-            {if(phoneHandoff==null)input="" else phase="手机操作中";status="手机操作已启动，可在悬浮窗中停止"},
+            {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status="手机操作已启动，可在悬浮窗中停止"},
             {draft,page->
                 phoneHandoff?.result?.complete("已转到设置，尚未执行")
                 input=("/device "+draft).trimEnd()
@@ -644,7 +652,8 @@ class Studio:ComponentActivity(){
                 tab=3
                 status="配置完成后回到对话，发送已保留的任务"
             })
-        fun openDevice(draft:String){
+        fun openDevice(draft:String,keepDraft:Boolean=false){
+            if(SkyDeviceService.reveal(this)){status="已展开当前手机操作，请在浮窗内输入新要求";return}
             if(busy || preparingFiles){status="请等待当前任务结束";return}
             if(mode!=AgentMode.EXECUTE || apkProject || attachments.isNotEmpty() || deviceFiles.isNotEmpty()){
                 status="请在普通项目的执行模式下使用手机操作，先移除附件";return
@@ -653,6 +662,7 @@ class Studio:ComponentActivity(){
             if(!toolReview.permitted(phoneTool,JSONObject().put("task",draft))){
                 status="工具安全规则已禁止手机操作";return
             }
+            preservePhoneDraft=keepDraft
             deviceTask=draft.trim()
         }
         fun promptTarget()=PromptTarget(endpoint,chosenModel,engine,mode)
@@ -1525,7 +1535,8 @@ class Studio:ComponentActivity(){
             path.takeIf {"read_file" in allowed && !apkProject}.orEmpty(),{if("read_file" in allowed)ws.names() else emptyList()},
             codexSelected,prefs.contains("codex.binding."+timeline.thread),codexSelected && ws.isRepository && "git_diff" in allowed && "read_file" in allowed,
             phase,plan,measured,steerTurn,stopTurn,{cmd->
-                if(cmd=="/device")openDevice(input.trim().let {draft->
+                if(cmd.startsWith("/device "))openDevice(cmd.removePrefix("/device "),keepDraft=true)
+                else if(cmd=="/device")openDevice(input.trim().let {draft->
                     if(draft.startsWith("/") && !draft.startsWith("/device "))"" else draft.removePrefix("/device")
                 }) else localCommand(cmd)
             },{ProjectGit(ws).view(60).commits},effortLevels,effort,{chosenEffort=it},pendingQuestion?.let { {questionOpen=true} },

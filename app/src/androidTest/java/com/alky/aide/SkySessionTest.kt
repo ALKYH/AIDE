@@ -29,6 +29,15 @@ class SkySessionTest {
         val mode=InstrumentationRegistry.getArguments().getString("skySession")
         assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt","long","pause"))
         val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val access=InstrumentationRegistry.getArguments().getString("skyAccess")=="1"
+        if(access)InstrumentationRegistry.getInstrumentation().getUiAutomation(
+            android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        // Instrumentation restarts the process. Allow the tester to re-enable
+        // the service from Android settings before requesting screen sharing.
+        if(access && SkyAccessibility.connected==null){
+            context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            runBlocking {withTimeout(90000){while(SkyAccessibility.connected==null)delay(150)}}
+        }
         val target=checkNotNull(context.skyTarget("dev.aide.skytest"))
         val handoff=PhoneHandoff(target.pkg)
         val goal=if(mode=="long")24 else 3
@@ -110,7 +119,7 @@ class SkySessionTest {
             check(LocalSpeechModel.installed(context)){LocalSpeechModel.notice}
         }
         val config=SkyLaunch(target,interrupt,if(mode=="refresh")"计数到三" else "点击 Count $goal 次","fixture",base,"",
-            false,false,ModelEngine.Native,handoff=handoff,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
+            false,false,ModelEngine.Native,handoff=handoff,accessibility=access,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
             speechSource={ctx,ready,onset,partial->
                 withContext(Dispatchers.IO){
                     LocalSpeechModel.useModel(ctx){model->

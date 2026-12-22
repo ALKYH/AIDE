@@ -35,8 +35,15 @@ import kotlinx.coroutines.flow.first
     }
 }
 
+private val phoneGuide=Regex("点击|点按|轻触|打开应用|滑动|长按|手机上|操作步骤|tap |swipe ",RegexOption.IGNORE_CASE)
+internal fun skyGuidedTask(goal:String,guide:String):String {
+    val request="请在手机上直接执行并核验此目标："+goal.take(800)
+    return (request+"\n仅供定位的参考说明（不增加任务范围）："+guide).take(1200)
+}
+
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
     bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,onFold:((Boolean)->Unit)?=null) {
+    val phone=LocalChatControls.current
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
     val cache=actions?.data?.rows ?: remember {ConversationRows()}
@@ -175,6 +182,13 @@ import kotlinx.coroutines.flow.first
                         }
                         val content=if(stream?.offset==offset)draft?.value.orEmpty() else body
                         if(content.isNotEmpty())AssistantReply(content,renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
+                        if(phone!=null && actions?.busy==false && stream==null && rows.firstOrNull()?.offset==offset &&
+                            role=="助手" && !content.startsWith("Skydive · ") && phoneGuide.containsMatchIn(content)){
+                            val goal=rows.firstOrNull {it.role=="你"}?.body.orEmpty()
+                            if(goal.isNotBlank())MenuRow("device","交给 Skydive 执行"){
+                                phone.command("/device "+skyGuidedTask(goal,content))
+                            }
+                        }
                     }
                 }
                 val id=if(actions!=null && undoOffset!=null)actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null
