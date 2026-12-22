@@ -124,7 +124,7 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
     }
 
     suspend fun allow(name:String,args:JSONObject,details:String="",project:String="",
-        grants:ConversationGrants?=null):Boolean =
+        grants:ConversationGrants?=null,waiting:(Boolean)->Unit={}):Boolean =
         withContext(Dispatchers.Main.immediate){
             requests.withLock {
                 ensureActive()
@@ -153,6 +153,7 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
                         pending=prompt
                         var outcome=ReviewOutcome.Cancelled
                         try {
+                            waiting(true)
                             val accepted=prompt.answer.await()
                             ensureActive()
                             outcome=when{
@@ -167,6 +168,7 @@ internal class ToolReviewGate(private val settings:SharedPreferences){
                             }
                             outcome==ReviewOutcome.Approved || outcome==ReviewOutcome.Conversation
                         }finally{
+                            waiting(false)
                             pending=null
                             prompt.answer.cancel()
                             log(name,outcome)

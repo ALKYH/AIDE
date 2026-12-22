@@ -177,5 +177,8 @@ internal fun Workspace.finishApkRebuild(id:String,result:Bundle?) {
         }
     } catch(e:Exception) {
         if(current()) prefs.edit(commit=true){putString("rebuildState","failed");putString("rebuildMessage",e.localizedMessage)}
-    } finally { raw.delete();signed.delete();dir.deleteRecursively() }
+    } finally {
+        raw.delete();signed.delete();dir.deleteRecursively()
+        if(prefs.getString("rebuildId","")==id)TaskAlerts.built(context,prefs.getString("rebuildState","") in setOf("ready","editable"),"APK 工作区任务")
+    }
 }

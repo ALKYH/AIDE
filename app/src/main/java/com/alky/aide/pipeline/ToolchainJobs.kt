@@ -85,6 +85,7 @@ internal fun Workspace.endSchemeJob(job:String,result:String){
         preferences.edit().remove("scheme.job").remove("scheme.active").remove("scheme.owner")
             .remove("scheme.outputs").putString("scheme.log.$key",result.takeLast(15000)).commit()
     }
+    TaskAlerts.built(context,result.startsWith("运行成功"),"工具链任务")
     runCatching {handoff(job).deleteRecursively()}
 }
 

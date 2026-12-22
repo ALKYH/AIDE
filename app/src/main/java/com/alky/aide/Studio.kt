@@ -43,11 +43,17 @@ class Studio:ComponentActivity(){
     private val promptQueues by lazy {ViewModelProvider(this)[PromptQueues::class.java]}
     private val modelSession by lazy { ViewModelProvider(this)[ModelSession::class.java] }
     private var inForeground by mutableStateOf(false)
-    override fun onResume() { super.onResume(); inForeground=true }
+    private var taskPage by mutableIntStateOf(-1)
+    override fun onResume() { super.onResume(); inForeground=true; TaskAlerts.visibility(this,true) }
+    override fun onStop() { TaskAlerts.visibility(this,false); super.onStop() }
     override fun onPause() { inForeground=false; super.onPause() }
     private var sharedRepo by mutableStateOf<String?>(null)
     private var incomingScheme by mutableStateOf<String?>(null)
     private fun acceptShare(request:Intent) {
+        if(request.action==TaskAlerts.route){
+            taskPage=if(request.getIntExtra("page",0)==2)2 else 0
+            return
+        }
         if(request.action==Intent.ACTION_VIEW){
             val uri=request.data ?: return
             if(uri.scheme=="aide" && uri.authority=="toolchain" && uri.path=="/import"){
@@ -159,6 +165,15 @@ class Studio:ComponentActivity(){
         val ws=opened.workspace
         val prefs=ws.preferences
         val settings=remember {getSharedPreferences("studio",MODE_PRIVATE)}
+        val notifyPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
+        fun requestAlerts(){
+            if(inForeground && android.os.Build.VERSION.SDK_INT>=33 && !settings.getBoolean("askedTaskAlerts",false) &&
+                settings.getString("taskAlerts","开")=="开" &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                settings.edit().putBoolean("askedTaskAlerts",true).apply()
+                notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         val library=getSharedPreferences("projects",MODE_PRIVATE)
         var headerPanel by rememberSaveable(ws.projectId){mutableStateOf<HeaderPanel?>(null)}
         var libraryPage by rememberSaveable {mutableStateOf("项目")}
@@ -338,7 +353,7 @@ class Studio:ComponentActivity(){
         }
         DisposableEffect(grants){onDispose {grants.close()}}
         suspend fun reviewCall(name:String,args:JSONObject,details:String="",project:String=projectTitle)=
-            toolReview.allow(name,args,details,project,grants)
+            toolReview.allow(name,args,details,project,grants){TaskAlerts.prompt(this@Studio,if(it)"助手需要操作授权" else null)}
         val allowed=remember(groupSetting,deniedSetting,apkProject){if(apkProject)currentGrants().intersect(setOf("inspect_release","list_artifacts")) else currentGrants()}
         LaunchedEffect(activeSky,sandbox.lease,groupSetting,deniedSetting){
             val turn=activeSky ?: return@LaunchedEffect
@@ -391,6 +406,7 @@ class Studio:ComponentActivity(){
                 repoPermission.launch("com.termux.permission.RUN_COMMAND")
                 try {check(granted.await()){"Termux 运行权限未授予"}}finally{repoPermissionWait=null}
             }
+            if(!chat)requestAlerts()
             val id=withContext(Dispatchers.IO){ws.startRepoJob(test,chat,debugSandbox)}
             if(chat)liveCall?.let {card->
                 externalMediaDirs.firstOrNull()?.let {dir->timeline.attachLog(card,java.io.File(dir,"repo-jobs/$id/log.txt"))}
@@ -575,7 +591,7 @@ class Studio:ComponentActivity(){
             busy=true
             try {
                 if(setup) withContext(Dispatchers.IO){ws.setupToolchain(sdk)}
-                else {val profile=currentProfile();withContext(Dispatchers.IO){ws.launchPhoneGradle(profile,release,chatRun=true,installWhenReady=false)}}
+                else {requestAlerts();val profile=currentProfile();withContext(Dispatchers.IO){ws.launchPhoneGradle(profile,release,chatRun=true,installWhenReady=false)}}
             }
             catch(e:Exception){status=e.localizedMessage.orEmpty()} finally {busy=false}
         } }
@@ -812,7 +828,9 @@ class Studio:ComponentActivity(){
             feedback=ChatSignal.Running
             if(chosenModel==offlineModel || kotlinRun)usage=null
             activeSky=sky
-            agentJob=scope.launch {
+            val remoteTurn=sky==null && chosenModel!=offlineModel && !kotlinRun
+            if(remoteTurn)requestAlerts()
+            val job=scope.launch(start=CoroutineStart.LAZY) {
                 var turnEngine:TurnEngine?=null
                 fun preserveDraft(){
                     val draft=reveal ?: return
@@ -1021,13 +1039,13 @@ class Studio:ComponentActivity(){
                                     askUserTool -> {
                                         check(interaction)
                                         val prompt = AgentQuestion.from(args)
-                                        pendingQuestion=prompt; questionOpen=tab!=0
+                                        pendingQuestion=prompt; questionOpen=tab!=0;TaskAlerts.prompt(this@Studio,"助手需要你回答问题")
                                         try {
                                             val reply = prompt.answer.await()
                                             if(reply==null) "问题："+prompt.title+"\n用户跳过，未选择答案。"
                                             else "问题："+prompt.title+"\n用户回答："+reply
                                         } finally {
-                                            pendingQuestion=null; questionOpen=false
+                                            pendingQuestion=null; questionOpen=false;TaskAlerts.prompt(this@Studio,null)
                                         }
                                     }
                                     planTool,codexPlanTool -> {
@@ -1190,8 +1208,18 @@ class Studio:ComponentActivity(){
                     turnEngine?.close()
                     preserveDraft()
                     liveCall?.let {timeline.finishCall(it,"stopped","执行已停止")};liveCall=null;busy=false;agentJob=null
+                    if(remoteTurn && feedback!=ChatSignal.Idle && prefs.getString("chatBuildState","")!="building" &&
+                        prefs.getString("repoState","")!="running")TaskAlerts.finished(this@Studio,feedback==ChatSignal.Failed)
                 }
             }
+            agentJob=job
+            if(remoteTurn){
+                if(!TurnService.begin(this@Studio,turn,job))status="后台运行受限，请保持应用在前台"
+                job.invokeOnCompletion {
+                    android.os.Handler(mainLooper).post {TurnService.end(turn)}
+                }
+            }
+            job.start()
         }
         DialogWhen(projectsOpen){LibraryDialog(library,ws.projectId,{projectsOpen=false},libraryPage) { id ->
             if(tab==1)flushEditor()
@@ -1277,6 +1305,12 @@ class Studio:ComponentActivity(){
             navigate(2)
             if(tab==2)output.build()
         }
+        LaunchedEffect(taskPage){
+            if(taskPage>=0){
+                if(taskPage==2)openBuild() else navigate(0)
+                taskPage=-1
+            }
+        }
         var selectedScheme by pref(prefs,"scheme.selection","android")
         val schemeJob by pref(prefs,"scheme.job","")
         LaunchedEffect(ws){withContext(Dispatchers.IO){ws.recoverSchemeJob()}}
@@ -1295,6 +1329,7 @@ class Studio:ComponentActivity(){
                         val wait=CompletableDeferred<Boolean>();repoPermissionWait=wait
                         try{repoPermission.launch("com.termux.permission.RUN_COMMAND");check(wait.await()){"需要允许 Termux 命令"}}finally{repoPermissionWait=null}
                     }
+                    requestAlerts()
                     ws.startScheme(scheme)
                 }catch(e:CancellationException){throw e}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}
             }

@@ -83,6 +83,15 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
             "Termux" -> termux()
             "语音识别" -> SpeechSettings()
             "对话偏好" -> {
+                var alerts by pref(settings,"taskAlerts","开")
+                SettingsSection("后台运行"){
+                    ToggleRow("任务与确认通知",alerts=="开"){alerts=if(it)"开" else "关"}
+                    SettingsLink("settings","系统通知设置","后台完成、失败或需要你确认时提醒，通知中隐藏对话和代码。"){
+                        ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,ctx.packageName))
+                    }
+                    SettingsInfo("长任务","运行中的在线对话使用前台服务。锁屏时如经常中断，请检查系统对 AIDE 和 Termux 的电池限制。")
+                }
                 var trace by pref(settings,"trace","开")
                 SettingsSection("工具调用"){
                     SettingsInfo("连续调用","工具调用不限轮数，可随时停止。长任务可能增加模型用量。")

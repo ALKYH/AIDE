@@ -65,6 +65,7 @@ class GradleResult : BroadcastReceiver() {
             putString("jobLog", (prefs.getString("jobLabel","构建") + if (ok) "成功" else "失败")+"\n"+log.takeLast(6000))
         }
         if (!chat) {
+            TaskAlerts.built(context,ok,"Gradle 构建")
             ChatTimeline(prefs).finishJob(id,ok,(if(ok)"Gradle 构建完成" else "Gradle 构建失败")+"\n"+log.takeLast(5000))
             return
         }
@@ -90,6 +91,7 @@ class GradleResult : BroadcastReceiver() {
             } catch(e:Exception) {
                 prefs.edit(commit=true) { putString("chatBuildMessage","构建或签名失败："+e.localizedMessage); putString("chatBuildState","failed") }
             } finally {
+                TaskAlerts.built(context,prefs.getString("chatBuildState","")=="ready","APK 构建",prefs.getBoolean("chatBuildInstall",true))
                 val timeline=ChatTimeline(prefs)
                 val progress=context.externalMediaDirs.firstOrNull()?.let {java.io.File(it,"build-results/$id.log")}
                 val tail=progress?.let {runCatching {readLogTail(it,8000)}.getOrDefault("")}.orEmpty()
