@@ -179,12 +179,24 @@ private class DevicePort(
         }
     }
 
+    override suspend fun afterAction(before:SkyFrame,tool:SkyTool):SkyFrame {
+        // A search input can be intentionally redacted. Its paired result
+        // check already waits for asynchronous suggestions.
+        if(tool==SkyTool.Type || tool==SkyTool.OpenApp)return observe()
+        return observeSkyEffect(before,::awaitChange,::observe)
+    }
     override suspend fun observe():SkyFrame {
         overlay.state("检查前台")
         // Wait for a verified target, then tolerate a short splash / content
         // gap. Only retry observation, including after an already dispatched tap.
         val wait=when {expected!=null->9000L;app==null->skyIdleMs;else->4500L}
-        withTimeout(wait){bind()}
+        if(withTimeoutOrNull(wait){bind()}==null){
+            if(expected==null)throw SkyPause("等待前台窗口超时，请核对页面")
+            // Cold launches can exceed nine seconds. Keep waiting only for
+            // this exact package and uid, without issuing another launch.
+            overlay.state("继续等待目标应用")
+            withTimeout(12000){bind()}
+        }
         val start=SystemClock.elapsedRealtime()
         for(attempt in 0..6){
             currentCoroutineContext().ensureActive()
@@ -249,7 +261,10 @@ private class DevicePort(
                 points["endX"] ?: 0,points["endY"] ?: 0,action.text)
         }catch(e:IllegalStateException){
             // Only the pre-dispatch digest mismatch guarantees that no input was sent.
-            if(e.message==skyStaleFrame)throw SkyChanged()
+            if(e.message==skyStaleFrame){
+                timing("stale-before-input",start)
+                throw SkyChanged()
+            }
             throw e
         }
         if(op==3)delay(210)
@@ -273,14 +288,22 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         else "Stay in this foreground window."
     val hints=if(!watch)port.appHints(task).joinToString {it.pkg} else ""
     val planApps=if(!watch)port.appHints(task) else emptyList()
-    fun planning()=(planApps.size>1 || SkyPlan.isSearch(task)) && config.plans && !watch && !run.planned && !run.checking && run.steps==0
+    val links=if(config.accessibility && config.controlsOnly && port.handoff==null)SkyPlan.namedLinks(task) else emptyList()
+    fun planning()=(planApps.size>1 || SkyPlan.isSearch(task) || links.isNotEmpty()) && config.plans && !watch && !run.planned && !run.checking && run.steps==0
     fun goal()=task+run.previousScreens()
     fun keypad(frame:SkyFrame)=config.quickTap && !watch && !config.accessibility && !run.keypadSent &&
         SkyKeypad.available(port.target,frame)
     fun keypadHint(frame:SkyFrame)=if(keypad(frame))
         """The calculator input is already zero. A smaller formula above it is history; never try to clear history. For a requested simple integer calculation, return ONLY this JSON object, without using any tool calls: {"status":"keypad","frame":"current frame ID","keys":"integer expression ending in ="} Use only digits, + - × ÷ and a final =, up to 18 characters. Results will be observed separately. For other tasks use the normal tool protocol. """
         else ""
+    var proposedWebResult=false
     fun startHistory(frame:SkyFrame):JSONArray {
+        // Ask for a tool-free assessment after the requested route. An
+        // incomplete assessment can still be followed by further safe work.
+        if(run.linksComplete && !proposedWebResult && config.engine==ModelEngine.Native && !route.live){
+            proposedWebResult=true
+            return run.reviewHistory(frame)
+        }
         val instructions=if(frame.controlsOnly)
             "Only Android control labels and bounds are available. Use visible controls only. Never guess coordinates or visual details. $skyFrameInstructions"
             else "Use the supplied Android screenshot and frame ID directly. $skyFrameInstructions"
@@ -305,7 +328,9 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
     run.routeNotice=route.notice
     var serial=0
     suspend fun approve(prompt:SkyPrompt,verifiedLocal:Boolean=false):Boolean {
-        run.before(prompt.action,prompt.frame)
+        // Model proposals were validated before turn.execute. Local plans
+        // use the same protections here, before any prompt or dispatch.
+        if(verifiedLocal)run.before(prompt.action,prompt.frame)
         port.overlay.present(prompt)
         // Only exact user taps and the validated navigation/search plan may
         // skip the accessibility sheet. Free-form model actions still need approval.
@@ -318,8 +343,9 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 val x=action.coordinates.getValue("x")
                 val y=action.coordinates.getValue("y")
                 val label=SkyDeviceRules.buttonAt(prompt.frame.controls,x,y)
-                if(label!=null && SkyPlan.navigationLabel(label) && task.contains(label,true) &&
-                    SkyQuickTap(label,1).resolve(prompt.frame)!=null)return true
+                if(links.isNotEmpty() && run.nextLink?.let {SkyPlan.hitsLink(prompt.frame,it,task,x,y)}==true)return true
+                if(label!=null && SkyPlan.navigationLabel(label) && task.contains(SkyPlan.navigationKey(label),true) &&
+                    SkyPlan.navigationTap(prompt.frame,label)!=null)return true
             }
         }
         if(port.changed)throw SkyChanged()
@@ -392,7 +418,8 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                     if(port.changed)frame=observe()
                     if(port.target!=expected)throw SkySwitch()
                     return when(step.op){
-                        "tap"->SkyQuickTap(step.value,1).resolve(frame)!=null
+                        "link"->step.value in links && step.value==run.nextLink && SkyPlan.linkTap(frame,step.value,task)!=null
+                        "tap"->SkyPlan.navigationTap(frame,step.value)!=null
                         "type"->frame.controls.lineSequence().any {it=="Focused search field"}
                         "see"->SkyPlan.evidence(frame,step.value)!=null
                         "calc"->keypad(frame)
@@ -403,7 +430,12 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 // Wait for asynchronous suggestions locally rather than sending the
                 // empty loading screen back to the model. Never replay input.
                 var matches=ready()
-                val waits=if(step.op=="see" && task.contains(step.value,true))listOf(180L,350L,650L,1000L,1500L,1800L) else listOf(180L,320L)
+                val waits=when {
+                    step.op=="see" && task.contains(step.value,true)->listOf(180L,350L,650L,1000L,1500L,1800L)
+                    step.op=="link"->listOf(160L,340L,680L,1200L,1800L)
+                    step.op=="tap" || step.op=="type"->listOf(120L,260L,480L,800L)
+                    else->listOf(180L,320L)
+                }
                 for(wait in waits){
                     if(matches)break
                     port.awaitChange(wait)
@@ -415,7 +447,21 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 val args=JSONObject().put("frame",frame.id)
                 run.planSummary="Attempted step ${index+1} (${step.op}); do not repeat it"
                 when(step.op){
-                    "tap"->if(!localAction(SkyTool.Tap,SkyQuickTap(step.value,1).resolve(frame) ?: return@step false,planTap=true))return@step false
+                    "link"->{
+                        suspend fun openLink():Boolean {
+                            val target=SkyPlan.linkTap(frame,step.value,task) ?: return false
+                            return localAction(SkyTool.Tap,target,planTap=true)
+                        }
+                        // A closing keyboard can resize the viewport between
+                        // matching and preflight. Only retry a known unsent tap.
+                        val opened=try {openLink()}catch(_:SkyChanged){
+                            delay(180)
+                            frame=observe()
+                            ready() && openLink()
+                        }
+                        if(!opened)return@step false
+                    }
+                    "tap"->if(!localAction(SkyTool.Tap,SkyPlan.navigationTap(frame,step.value) ?: return@step false,planTap=true))return@step false
                     "type"->{
                         // SkyChanged here means an expired pre-dispatch ticket.
                         // Other failures can be ambiguous and must stop the plan.
@@ -427,7 +473,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                             localAction(SkyTool.Type,args.put("frame",frame.id))
                         }
                     }
-                    "see"->Unit
+                    "see"->SkyPlan.evidence(frame,step.value)?.let {run.remember(expected,it)}
                     "open"->{
                         expected=planApps.resolveApp(step.value)?.pkg ?: return@step false
                         if(!localAction(SkyTool.OpenApp,args.put("text",expected)))return@step false
@@ -446,6 +492,13 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 frame=observe()
             }
             port.timing("local-plan",start)
+        }
+        // An unambiguous user-specified path needs no speculative model
+        // plan. Each destination is still resolved against its own fresh page.
+        if(planning() && !route.live && links.isNotEmpty() && planApps.size==1){
+            SkyPlan.webSteps(frame,task)?.let {steps->
+                executePlan {dispatch->steps.all {dispatch(it)}}
+            }
         }
         var history=startHistory(frame)
         var observedAt=SystemClock.elapsedRealtime()
@@ -488,7 +541,28 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
             }
             port.timing("model-and-guards",requestStart)
             expireSkyFrame(history,goal())
-            val call=if(review)null else skyCall(answer,turn.tools)
+            // Recover only before dispatch. Never convert a denied approval or
+            // an ambiguous result of a real action into a replay.
+            val call=try {
+                if(review)null else skyCall(answer,turn.tools)?.also {proposal->
+                    val action=SkyTool.entries.single {it.wire==proposal.name}.parse(proposal.args)
+                    require(action.op==SkyTool.Observe || action.frame==frame.id)
+                    if(config.accessibility && action.op==SkyTool.Tap && "\nWeb content\n" in frame.controls){
+                        require(SkyDeviceRules.buttonAt(frame.controls,action.coordinates.getValue("x"),action.coordinates.getValue("y"))!=null)
+                    }
+                    run.before(action,frame)
+                }
+            }catch(e:Exception){
+                if(e !is IllegalArgumentException && e !is org.json.JSONException && e !is SkyPause)throw e
+                val wait=run.correctProposal()
+                port.progress(run,"重新规划下一步")
+                if(client is CodexAgent){client.close();client=null}
+                delay(wait)
+                frame=observe()
+                history=startHistory(frame)
+                observedAt=SystemClock.elapsedRealtime()
+                continue
+            }
             if(call==null){
                 // An independent review may only return text, never dispatch input.
                 val unexpected=review && (answer.optString("role")!="assistant" || (answer.optJSONArray("tool_calls")?.length() ?: 0)>0)
@@ -518,6 +592,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                     throw SkyChanged()
                 }
                 port.progress(run,"重新读屏核验")
+                delay(run.recheckDelay)
                 // Codex cannot accept a tool result once the ephemeral turn has ended.
                 if(client is CodexAgent){client.close();client=null}
                 frame=observe()
@@ -530,8 +605,8 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 val receipt=turn.execute(call.id,call.name,call.args){approve(it)}
                 run.record(action,frame,receipt.frame,original)
                 frame=receipt.frame
-                if(run.steps==1 && action.op==SkyTool.Tap)history.put(1,msg("user",goal()))
-                if(history.length()>=24 || action.op==SkyTool.OpenApp || (!hadKeypad && keypad(frame))){
+                if(action.op==SkyTool.Tap && (run.steps==1 || links.isNotEmpty()))history.put(1,msg("user",goal()))
+                if(run.linksComplete && !proposedWebResult || history.length()>=24 || action.op==SkyTool.OpenApp || (!hadKeypad && keypad(frame))){
                     // Roll the model context, retaining the goal, counters, recent
                     // dispatches and the newest validated frame, never previous JPEGs.
                     if(client is CodexAgent){client.close();client=null}
@@ -632,8 +707,10 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox,initial:Sky
                         val local=port.config.quickTap && !port.config.readOnly && SkyQuickTap.parse(run.task)!=null
                         var answer:String
                         while(true){
+                            val attemptStart=SystemClock.elapsedRealtime()
                             try {answer=deviceConversation(port,run);break}
                             catch(e:SkyDowngrade){
+                                port.timing("fallback-${e.category}",attemptStart)
                                 port.checkDevice()
                                 if(port.route.controlsOnly && !port.config.controlsOnly)port.stopSharing()
                                 run.routeNotice=e.reason

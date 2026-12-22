@@ -1,6 +1,10 @@
 package com.alky.aide
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Point
@@ -79,6 +83,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     @Volatile private var stopped=false
     override val ready get()=!stopped && SkyAccessibility.connected===service
     @Volatile private var observedWindow:String?=null
+    private var editorFocused=false
     override fun skyInterrupt(){pending.set(null);observedWindow=null}
     override fun skyCancel(){stopped=true;skyInterrupt()}
     private fun active():Window {
@@ -115,20 +120,29 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             check(!node.isPassword){"密码页面已停止操作"}
             if(node.isVisibleToUser){
                 if(android.os.Build.VERSION.SDK_INT>=34)check(!node.isAccessibilityDataSensitive){"敏感控件已停止操作"}
+                val webRole=node.extras.getString("AccessibilityNodeInfo.chromeRole")
+                if(webRole=="rootWebArea")lines.append("Web content\n")
+                val search=webRole=="searchBox" && node.isEditable && node.isEnabled
                 if(node.isEditable && node.isFocused && node.isEnabled && node.packageName?.toString()==pkg){
                     editor=true
-                    if(listOfNotNull(node.viewIdResourceName,node.hintText,node.contentDescription).any {
+                    if(search || listOfNotNull(node.viewIdResourceName,node.hintText,node.contentDescription).any {
                         it.contains("search",true) || it.contains("搜索") || it.contains("查找")
                     })lines.append("Focused search field\n")
                 }
-                val raw=if(node.isEditable)"[input]" else node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}
+                // Use a fixed role label. Never expose a query, address or placeholder.
+                val raw=if(search)"Search" else if(node.isEditable)"[input]" else node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}
                 check(!sensitiveLabel.containsMatchIn(raw)){"敏感页面已停止操作"}
                 val r=Rect().also {node.getBoundsInScreen(it)}
                 val box=Rect(r.left*480/w,r.top*800/h,r.right*480/w,r.bottom*800/h)
                 if(node.isEnabled && node.packageName?.toString()==pkg && !box.isEmpty)collect(node,box)
                 if((raw.isNotBlank() || node.isClickable) && !box.isEmpty && box.left>=0 && box.right<=480 &&
                     box.top>=top && box.bottom<=bottom){
-                    val role=if(node.isClickable)"button" else "view"
+                    val role=when {
+                        !node.isClickable || !node.isEnabled || webRole=="heading"->"view"
+                        webRole=="link"->"link"
+                        else->"button"
+                    }
+                    if(search && node.text.isNullOrEmpty())lines.append("Empty web search\n")
                     lines.append("$role [${box.left},${box.top},${box.right},${box.bottom}] ")
                         .append(raw.take(90).replace('\n',' ').replace('\r',' ')).append('\n')
                 }
@@ -143,16 +157,21 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         var frame=inspect(pkg,uid,key)
         // WindowManager can still animate the launch after the app takes focus.
         // Settle the first observation locally before spending a model round.
-        if(observedWindow!=key){
+        // The editor may gain focus one layout before the IME changes the
+        // visible bounds. Issue a ticket after that transition, so an approval
+        // does not immediately expire. The actual dispatch still requires equality.
+        val focusing=frame.editor && (observedWindow!=key || !editorFocused)
+        if(observedWindow!=key || focusing){
             for(attempt in 0..2){
                 delay(48)
                 val next=inspect(pkg,uid,key)
                 val stable=next==frame && next.controls.isNotBlank()
                 frame=next
-                if(stable)break
+                if(stable && (!focusing || next.bottom<740 || attempt>0))break
             }
             observedWindow=key
         }
+        editorFocused=frame.editor
         val id=UUID.randomUUID().toString()
         pending.set(Pending(id,frame))
         return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
@@ -168,7 +187,8 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val targets=mutableListOf<Node>()
         val fresh=inspect(f.pkg,f.uid,f.key){node,box->
             if(when(op){
-                1->box.contains(x,y) && node.isClickable && box.top>=f.top && box.bottom<=f.bottom
+                1->box.contains(x,y) && node.isClickable && box.top>=f.top && box.bottom<=f.bottom &&
+                    node.extras.getString("AccessibilityNodeInfo.chromeRole")!="heading"
                 2->box.contains(x,y) && node.isScrollable
                 3->node.isEditable && node.isFocused
                 else->false
@@ -177,7 +197,31 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         check(fresh==f && ready){skyStaleFrame}
         val node=targets.lastOrNull()
         val ok=when(op){
-            1->node?.performAction(Node.ACTION_CLICK)
+            1->when {
+                node==null->false
+                node.extras.getString("AccessibilityNodeInfo.chromeRole") in setOf("link","searchBox")->{
+                    // Some virtual web nodes acknowledge ACTION_CLICK without
+                    // activation. Select one dispatch method, never replay it.
+                    check(targets.size==1 && node.isVisibleToUser && node.isEnabled)
+                    val rect=Rect().also {node.getBoundsInScreen(it)}
+                    val px=rect.centerX()
+                    val py=rect.centerY()
+                    val cx=px*480/size.x
+                    val cy=py*800/size.y
+                    SkyDeviceRules.input(1,cx,cy,0,0,"",size.x,size.y,f.bottom)
+                    check(!SkyDeviceRules.restrictedTap(f.controls,cx,cy) &&
+                        SkyDeviceRules.buttonAt(f.controls,x,y)?.let {it==SkyDeviceRules.buttonAt(f.controls,cx,cy)}==true)
+                    check(ready && skyWindow(f.pkg,f.uid)==f.key){skyStaleFrame}
+                    val result=CompletableDeferred<Boolean>()
+                    val stroke=GestureDescription.StrokeDescription(Path().apply {moveTo(px.toFloat(),py.toFloat())},0,55)
+                    val gesture=GestureDescription.Builder().addStroke(stroke).build()
+                    service.dispatchGesture(gesture,object:AccessibilityService.GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription){result.complete(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription){result.complete(false)}
+                    },null) && withTimeoutOrNull(1500){result.await()}==true
+                }
+                else->node.performAction(Node.ACTION_CLICK)
+            }
             2->{
                 val direction=when {
                     abs(endY-y)>abs(endX-x)->if(endY<y)Node.AccessibilityAction.ACTION_SCROLL_DOWN else Node.AccessibilityAction.ACTION_SCROLL_UP

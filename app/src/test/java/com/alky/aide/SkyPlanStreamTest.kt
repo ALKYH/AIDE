@@ -36,6 +36,32 @@ class SkyPlanStreamTest {
         assertNull(prefix(start+"""["tap","Search"],"""))
     }
 
+    @Test fun webLinksNeedUserDirectionAndAnUnambiguousVisibleTarget(){
+        val frame=SkyFrame("ticket","","link [22,61,78,87] 参观路线")
+        val goal="点击「参观路线」，然后点击「地图」"
+        val links="""{"status":"plan","frame":"ticket","steps":[["link","参观路线"],["link","地图"]]}"""
+        assertEquals(2,SkyPlan.parse(links,frame,goal,"demo.first",apps,false)!!.size)
+        assertTrue(SkyPlan.parse(links,frame,"查看路线","demo.first",apps,false)!!.isEmpty())
+        assertEquals(50,SkyPlan.linkTap(frame,"参观路线",goal)!!.getInt("x"))
+        assertNull(SkyPlan.linkTap(frame,"参观路线","只查看「参观路线」"))
+        assertNull(SkyPlan.linkTap(frame,"参观路线","不要点击「参观路线」"))
+        assertTrue(SkyPlan.namedLinks("如果方便，点击「参观路线」").isEmpty())
+        assertTrue(SkyPlan.namedLinks("点击「登录」，点击「参观路线」").isEmpty())
+        assertNull(SkyPlan.linkTap(frame.copy(controls=frame.controls+"\nlink [12,90,78,116] 参观路线"),"参观路线",goal))
+        assertNull(SkyPlan.linkTap(frame.copy(controls=frame.controls.replace("link","button")),"参观路线",goal))
+        for(label in listOf("Login","购买","删除","Download","Subscribe","Submit")){
+            assertNull(SkyPlan.linkTap(frame.copy(controls=frame.controls.replace("参观路线",label)),label,"点击「$label」"))
+        }
+    }
+    @Test fun optionalNavigationPrefixRequiresASingleExactMeaning(){
+        val frame=SkyFrame("ticket","","button [1,1,30,30] Go to next month")
+        assertEquals(15,SkyPlan.navigationTap(frame,"Next month")!!.getInt("x"))
+        assertNull(SkyPlan.navigationTap(frame,"Next"))
+        assertNull(SkyPlan.navigationTap(frame,"Previous month"))
+        assertNull(SkyPlan.navigationTap(frame.copy(controls=frame.controls+"\nbutton [35,1,80,30] Next month"),"Next month"))
+        assertNull(SkyPlan.navigationTap(frame.copy(controls=frame.controls.replace("Go to next month","Delete")),"Delete"))
+        assertNull(prefix(start+"""["tap","Next month"],["tap","Go to next month"],"""))
+    }
     @Test fun navigationCannotBeRepeatedByFallback(){
         val run=SkyProgress(task){0L}
         val before=SkyFrame("one","","Foreground package: demo.first\nbutton [2,2,45,32] Next\nTextView [2,42,150,62] A")

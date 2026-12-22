@@ -43,6 +43,80 @@ class SkyProgressTest {
         assertFalse(task.checking)
         pauses {task.verdict("""{"status":"blocked","reason":"等待人工处理"}""",frame(2))}
     }
+    @Test fun delayedEffectReplacesTicketAndStopsReadingOnChange()=kotlinx.coroutines.runBlocking {
+        var reads=0
+        val waits=mutableListOf<Long>()
+        val changed=observeSkyEffect(frame(0),{waits+=it}){
+            reads++
+            frame(if(reads>=3)1 else 0).copy(id="read$reads")
+        }
+        assertEquals("read3",changed.id)
+        assertEquals(listOf(120L,320L),waits)
+        val same=observeSkyEffect(frame(0),{}){frame(0).copy(id="read${++reads}")}
+        assertEquals("read7",same.id)
+        assertThrows(SkyPause::class.java){kotlinx.coroutines.runBlocking {
+            observeSkyEffect(frame(0),{throw SkyPause("权限已变更")}){frame(0)}
+        }}
+        Unit
+    }
+    @Test fun webNavigationIgnoresToolbarAndRemembersDetailBeforeReturning()=kotlinx.coroutines.runBlocking {
+        val detail=SkyFrame("detail","","Foreground package: demo\nbutton [1,2,4,5] Tab\nWeb content\nview [1,61,45,80] East 36\nlink [1,90,59,110] Index")
+        val loading=detail.copy(id="loading",controls=detail.controls.replace("Tab","Loading"))
+        val index=detail.copy(id="index",controls=detail.controls.replace("East 36","Today"))
+        val pages=listOf(loading,index).iterator()
+        val result=observeSkyEffect(detail,{}){pages.next()}
+        assertEquals(index,result)
+        val task=SkyProgress("点击「Index」"){now}
+        task.record(tap(0).copy(coordinates=mapOf("x" to 30,"y" to 100)),detail,index,"demo",true)
+        assertTrue(task.linksComplete)
+        val history=task.reviewHistory(index).toString()
+        assertTrue("East 36" in history)
+        assertTrue("linksAlreadyTappedInOrder" in history)
+        assertFalse("Loading" in history)
+    }
+    @Test fun labelInIndexIsNotProofOfFinalWebNavigation(){
+        val task="打开浏览器，在当前网页点击「First」，再点击「Last」"
+        val run=SkyProgress(task){now}
+        val frame=SkyFrame("one","","Foreground package: demo\nWeb content\nlink [3,55,57,89] First\nlink [3,100,57,150] Last")
+        val page=frame.copy(id="two",controls=frame.controls.replace("First","Details"))
+        val claim="""{"status":"done","frame":"two","result":"ok","evidence":"Last"}"""
+        assertEquals(2,SkyPlan.webSteps(frame,task)!!.size)
+        assertNull(SkyPlan.webSteps(frame,"如果有结果，"+task))
+        run.record(tap(0).copy(coordinates=mapOf("x" to 32,"y" to 70)),frame,page,"demo",true)
+        assertEquals("Last",run.nextLink)
+        repeat(2){assertNull(run.verdict(claim,page))}
+        assertFalse(run.linksComplete)
+        val end=page.copy(id="three",controls=page.controls.replace("Details","Done"))
+        run.record(tap(1).copy(coordinates=mapOf("x" to 35,"y" to 120)),page,end,"demo",true)
+        assertTrue(run.linksComplete)
+        assertNull(run.verdict(claim,page))
+        assertNotNull(run.verdict(claim.replace("two","three"),end))
+    }
+    @Test fun temporaryBlockReplansWithoutAcceptingOrReplayingAnAction(){
+        val task=SkyProgress("查看结果"){now}
+        val waiting="""{"status":"blocked","reason":"页面加载中，暂时未找到结果"}"""
+        assertNull(task.verdict(done(1),frame(1)))
+        for(wait in listOf(250L,500L,1000L)){
+            assertNull(task.verdict(waiting,frame(1)))
+            assertFalse(task.checking)
+            assertEquals(wait,task.recheckDelay)
+        }
+        pauses {task.verdict(waiting,frame(1))}
+        task.record(tap(1),frame(1),frame(2),"demo")
+        assertEquals(0L,task.recheckDelay)
+        assertNull(task.verdict(waiting,frame(2)))
+        assertNull(task.verdict(done(2),frame(2)))
+        assertNotNull(task.verdict(done(2),frame(2)))
+        for(reason in listOf("等待人工确认，页面加载中","未找到权限","验证码未显示","permission denied, not visible")){
+            pauses {task.verdict("""{"status":"blocked","reason":"$reason"}""",frame(2))}
+        }
+    }
+    @Test fun displaySpacesDoNotChangeEvidenceValues(){
+        val task=SkyProgress("查看结果"){now}
+        assertNull(task.verdict(done(1),frame(1)))
+        assertNull(task.verdict(done(1,"Count = 11"),frame(1)))
+        assertNotNull(task.verdict(done(1,"Count\u00a0=  1"),frame(1)))
+    }
     @Test fun segmentExtensionRetainsProgressAndHonorsTime(){
         val task=SkyProgress("逐项检查"){now}
         task.record(tap(0),frame(0),frame(1),"demo")
