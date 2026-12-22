@@ -88,6 +88,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     var showFullAfterClose by remember {mutableStateOf(false)}
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
     val context=LocalChatControls.current
+    val inputEvents=rememberChatInputEvents()
     val conversationState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val ime=with(density){WindowInsets.ime.getBottom(this).toDp()}
     val nav=with(density){WindowInsets.navigationBars.getBottom(this).toDp()}
@@ -154,7 +155,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     else if(transcript.isBlank())Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
                         WorkbenchButton({edit("查看工作区状态");send()},emphasis=WorkbenchEmphasis.Secondary){Text("查看工作区状态")}
                     }else conversationState.SaveableStateProvider(LocalTimeline.current?.data?.thread ?: "recent"){
-                        Conversation(transcript,showTools,recent=true,modifier=Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp))
+                        Conversation(transcript,showTools,recent=true,inputEvents=inputEvents,modifier=Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp))
                     }
                     if(context!=null && !compact && open && !busy)EffortPicker(context,true)
                     if(context!=null)ChatAttachments(context)
@@ -165,9 +166,9 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                         Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
                             horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
                             if(!busy && context!=null)ActionIcon("plus","添加上下文与操作"){finishInput();actionsOpen=true}
-                            val draft=rememberSpeechDraft(input,edit)
+                            val draft=rememberSpeechDraft(input,{if(it!=input)inputEvents.tryEmit(Unit);edit(it)})
                             ChatDraftField(draft,"询问当前工作区","询问当前工作区",if(compact)1 else 3,
-                                Modifier.weight(1f).onFocusChanged {typing=it.isFocused}.padding(vertical=14.dp))
+                                Modifier.weight(1f).onFocusChanged {typing=it.isFocused;if(typing)inputEvents.tryEmit(Unit)}.padding(vertical=14.dp))
                             if(open)SpeechButton(draft,project to LocalTimeline.current?.data?.thread)
                             ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息",send)
                         }
