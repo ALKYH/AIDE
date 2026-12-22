@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.util.Base64
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,14 +22,16 @@ internal fun skyServiceUrl(engine:ModelEngine,address:String)=when(engine){
     }
 }
 
-internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false):TurnEngine =
-    if(realtime)SkyRealtime(address,model,key) else
-    when(engine){
-        ModelEngine.Native->Agent(skyServiceUrl(engine,address),model,key,phoneLowEffort=lowEffort)
-        ModelEngine.Codex->CodexAgent(context,address,model,key).apply {
+internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false):TurnEngine {
+    if(realtime)return SkyRealtime(address,model,key)
+    val base=address.trim().trimEnd('/').removeSuffix("/realtime")
+    return when(engine){
+        ModelEngine.Native->Agent(skyServiceUrl(engine,base),model,key,phoneLowEffort=lowEffort)
+        ModelEngine.Codex->CodexAgent(context,base,model,key).apply {
             configure(skyCodexSession(lowEffort))
         }
     }
+}
 
 internal fun skyCodexSession(lowEffort:Boolean)=CodexSession(skydive=true,projectKey=chatDigest("skydive-device"),
     effort=if(lowEffort)"low" else null)
@@ -156,12 +159,9 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,l
 
 internal const val skyProbeTask="AIDE vision check. Call skydive_observe once with {}. Read the two large digits in the image and reply with only those digits. No other tools."
 
-// Synthetic challenge, no projection, app inventory or Shizuku required.
-internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false)
-    =withContext(Dispatchers.IO){
-    val digits=kotlin.random.Random.nextInt(10,100).toString()
+private fun probeImage(digits:String):String {
     val bitmap=createBitmap(480,800)
-    val image=try {
+    return try {
         val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color=Color.BLACK;textSize=192f;textAlign=Paint.Align.CENTER;isFakeBoldText=true
         }
@@ -170,18 +170,40 @@ internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:Stri
         check(bitmap.compress(Bitmap.CompressFormat.JPEG,90,bytes))
         Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP)
     }finally{bitmap.recycle()}
+}
+
+// Probe the same route the session will use. A failed image request
+// must not be reported as a successful vision check after a text fallback.
+internal suspend fun checkSkyApi(context:Context,engine:ModelEngine,address:String,model:String,key:String,
+    lowEffort:Boolean,liveModel:String?,controlsOnly:Boolean):String=withContext(Dispatchers.IO){
+    val route=SkyModelRoute(liveModel!=null,controlsOnly)
     val tools=setOf(SkyTool.Observe.wire)
-    val history=JSONArray().put(msg("user",skyProbeTask))
-    skyClient(context,engine,address,model,key,lowEffort,realtime).use {client->
-        val answer=client.next(history,tools)
-        val call=checkNotNull(skyCall(answer,tools)){"服务能回复，但模型没有调用观察工具"}
-        val frame=SkyFrame(UUID.randomUUID().toString(),image,"")
-        history.put(answer).put(SkyReceipt("probe",frame,null).toolResult(call.id))
-        val done=client.next(history,tools)
-        check(skyCall(done,tools)==null && done.optString("content").trim().replace(" ","")==digits){
-            "工具调用成功，图片读数未匹配。请检查视觉能力或重试"
+    suspend fun probe():String {
+        val digits=kotlin.random.Random.nextInt(10,100).toString()
+        val direct=route.controlsOnly
+        val task=if(direct)"Call skydive_observe once with {}. Return only the two digits in its control label." else skyProbeTask
+        val history=JSONArray().put(msg("user",task))
+        if(route.live && runCatching {skyRealtimeUrl(address,liveModel.orEmpty())}.isFailure)
+            throw SkyRealtimeUnavailable()
+        skyClient(context,engine,address,if(route.live)liveModel.orEmpty() else model,key,lowEffort,route.live).use {client->
+            val answer=client.next(history,tools)
+            val call=checkNotNull(skyCall(answer,tools)){"服务能回复，但模型没有调用观察工具"}
+            val frame=if(direct)SkyFrame(UUID.randomUUID().toString(),"","view [10,60,100,100] $digits",true)
+                else SkyFrame(UUID.randomUUID().toString(),probeImage(digits),"")
+            history.put(answer).put(SkyReceipt("probe",frame,null).toolResult(call.id))
+            val done=client.next(history,tools)
+            check(skyCall(done,tools)==null && done.optString("content").trim().replace(" ","")==digits){"模型未准确读出测试内容"}
+            return (if(route.live)"实时模型" else "对话模型")+(if(direct)" · 控件读取通过" else " · 读图通过")
         }
     }
+    repeat(3){
+        try {return@withContext probe()}
+        catch(e:Exception){
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if(!route.downgrade(e,!route.controlsOnly))throw e
+        }
+    }
+    error("请检查模型服务")
 }
 
 // Never surface provider response bodies, API keys, tool arguments or URLs in an overlay.

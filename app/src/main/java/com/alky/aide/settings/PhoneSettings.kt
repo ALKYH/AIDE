@@ -147,21 +147,20 @@ import rikka.shizuku.Shizuku
                 if(low && realtime!="on"){
                     SettingsSwitch("优先响应速度",speed=="on"){speed=if(it)"on" else "off"}
                 }
-                SettingsSwitch("实时视觉连接",realtime=="on",summary="需要支持 Realtime 的服务"){realtime=if(it)"on" else "off"}
+                SettingsSwitch("实时视觉连接",realtime=="on",summary="不可用时自动改用当前对话模型"){realtime=if(it)"on" else "off"}
                 if(realtime=="on")SettingsForm {Field(liveModel,{liveModel=it.take(128)},"实时模型 ID")}
-                key(provider,model,liveModel,realtime,speed){
+                key(provider,model,liveModel,realtime,speed,share){
                     val host=LocalActivity.current as ComponentActivity
                     val scope=rememberCoroutineScope()
                     var testing by remember {mutableStateOf(false)}
                     var result by remember {mutableStateOf("")}
-                    SettingsAction(if(testing)"正在验证…" else "测试模型连接",result.ifBlank {"只发送测试图，验证读图和工具调用"},!testing){
+                    SettingsAction(if(testing)"正在验证…" else "测试模型连接",result.ifBlank {if(share=="on")"使用测试图验证读图和工具调用" else "使用模拟控件验证工具调用，不发送截图"},!testing){
                         testing=true
                         scope.launch {
                             try {
                                 val token=ViewModelProvider(host)[ModelSession::class.java].key(context,address)
-                                checkSkyApi(context,ModelEngine.valueOf(engine),address,if(realtime=="on")liveModel.trim() else model,
-                                    token,low && speed=="on" && realtime!="on",realtime=="on")
-                                result="已通过"
+                                result=checkSkyApi(context,ModelEngine.valueOf(engine),address,model,token,
+                                    low && speed=="on",liveModel.trim().takeIf {realtime=="on"},share!="on")
                             }catch(e:TimeoutCancellationException){result="验证超时"}
                             catch(e:CancellationException){throw e}
                             catch(e:Exception){result=skyFailure(e,"连接失败")}

@@ -1058,7 +1058,7 @@ class Studio:ComponentActivity(){
                                     transfer.result.complete("当前手机操作尚未结束")
                                 }else {
                                     deviceTask=task
-                                    phase="等待系统共享授权"
+                                    phase=if(settings.controlsOnly())"正在连接手机" else "等待系统共享授权"
                                 }
                                 val progressJob=launch {
                                     transfer.progress.collect {if(it.isNotBlank())timeline.phoneProgress(card,it)}

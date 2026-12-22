@@ -7,6 +7,8 @@ import android.widget.*;
 
 // Deliberately no network, storage or other permissions. The bridge is only in debug builds.
 public class Demo extends Activity {
+    // The recovery test switches activities while a model response is in flight.
+    public static class Details extends Demo {}
     private TextView status;
     private int count;
 
@@ -19,7 +21,7 @@ public class Demo extends Activity {
         panel.setPadding(8, 8, 8, 8);
         status = new TextView(this);
         status.setTextSize(16);
-        status.setText("Sky Test · Ready");
+        status.setText(this instanceof Details ? "Details · Ready" : "Sky Test · Ready");
         panel.addView(status);
         Button counter = new Button(this);
         counter.setText("Count");

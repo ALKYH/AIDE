@@ -27,7 +27,7 @@ import javax.net.ssl.HttpsURLConnection
 class SkySessionTest {
     @Test fun countThreeTimes(){
         val mode=InstrumentationRegistry.getArguments().getString("skySession")
-        assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt","long","pause"))
+        assumeTrue(Build.VERSION.SDK_INT>=34 && mode in listOf("http","live","local","refresh","interrupt","long","pause","recovery","visualFallback","foreign"))
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val direct=InstrumentationRegistry.getArguments().getString("controlsOnly")=="1"
         val access=InstrumentationRegistry.getArguments().getString("skyAccess")=="1"
@@ -41,7 +41,8 @@ class SkySessionTest {
         }
         val target=checkNotNull(context.skyTarget("dev.aide.skytest"))
         val handoff=PhoneHandoff(target.pkg)
-        val goal=if(mode=="long")24 else 3
+        val goal=when(mode){"long"->24;"visualFallback"->1;else->3}
+        val rejectedImage=java.util.concurrent.atomic.AtomicBoolean()
         val calls=AtomicInteger()
         val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
         val host=HandshakeCertificates.Builder().heldCertificate(cert).build()
@@ -59,7 +60,7 @@ class SkySessionTest {
             for(i in 0 until items.length()){
                 val m=items.getJSONObject(i)
                 val parts=m.optJSONArray("content")
-                if(direct && !live && m.optString("role")=="user"){
+                if(!live && parts==null && m.optString("role")=="user"){
                     val info=m.optString("content").substringAfterLast('\n')
                     if(info.startsWith("{"))frame=JSONObject(info)
                 }
@@ -76,11 +77,30 @@ class SkySessionTest {
                 if(m.optString("role")=="tool" || m.optString("type")=="function_call_output")
                     frame=JSONObject(m.getString(if(live)"output" else "content"))
             }
-            require(images==if(direct)0 else 1)
+            require(images==if(direct || mode=="visualFallback")0 else 1)
             val current=checkNotNull(frame)
             val controls=current.getString("controls")
             val n=Regex("Count = (\\d+)").find(controls)?.groupValues?.get(1)?.toInt() ?: 0
-            Log.i("SkyQA","fixture $mode request=$step count=$n")
+            Log.i("SkyQA","fixture $mode request=$step count=$n live=$live")
+            if(mode=="foreign"){
+                require(step==1)
+                context.startActivity(checkNotNull(context.packageManager.getLaunchIntentForPackage("com.google.android.deskclock"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Thread.sleep(1300)
+            }
+            if(mode=="recovery"){
+                if(step==1){
+                    context.startActivity(Intent().setClassName(target.pkg,target.pkg+".Demo\$Details")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    Thread.sleep(1300)
+                }
+                if(step==2)require(live && "Details · Ready" in controls)
+                if(step==3){
+                    require(live && n==1)
+                    return JSONObject().put("type","error").put("error",JSONObject().put("code","model_not_found")).toString()
+                }
+                if(step>=4)require(!live && n==minOf(step-3,3))
+            }
             Thread.sleep(if(step==1 && mode in listOf("refresh","interrupt"))4000 else 120)
             val done=n==goal || (mode=="long" && step in 2..3) || mode=="pause"
             val verdict=JSONObject().put("status","done").put("frame",current.getString("frame"))
@@ -103,6 +123,15 @@ class SkySessionTest {
         }
         server.dispatcher=object:okhttp3.mockwebserver.Dispatcher(){
             override fun dispatch(request:RecordedRequest):MockResponse {
+                if(mode=="visualFallback"){
+                    if(request.method!="POST")return MockResponse().setResponseCode(404)
+                    if(!rejectedImage.get()){
+                        require(request.body.readUtf8().contains("image_url"))
+                        rejectedImage.set(true)
+                        Log.i("SkyQA","fixture rejected image")
+                        return MockResponse().setResponseCode(415)
+                    }
+                }
                 if(mode=="long" && calls.get()==9){
                     calls.incrementAndGet()
                     return MockResponse().setResponseCode(503)
@@ -147,8 +176,8 @@ class SkySessionTest {
                         }
                     }
                 }
-            },clientFactory={
-                if(live)SkyRealtime(base,"fixture","",client) else Agent(base,"fixture",""){url->
+            },clientFactory={useLive->
+                if(useLive)SkyRealtime(base,"fixture","",client) else Agent(base,"fixture",""){url->
                     (url.openConnection() as HttpsURLConnection).apply {sslSocketFactory=tls.sslSocketFactory()}
                 }
             })
@@ -181,7 +210,10 @@ class SkySessionTest {
                     }
                     val answer=withTimeout(100000){handoff.result.await()}
                     Log.i("SkyQA","e2e $mode ms="+(SystemClock.elapsedRealtime()-begin)+" calls="+calls+" answer="+answer)
-                    if(mode=="interrupt"){
+                    if(mode=="foreign"){
+                        assertTrue(answer,answer.contains("前台已切换"))
+                        assertEquals(1,calls.get())
+                    }else if(mode=="interrupt"){
                         assertTrue(answer,answer.contains("已切换"))
                         assertEquals(1,calls.get())
                         delay(4700) // allow the late fixture action to arrive after interruption
@@ -192,6 +224,15 @@ class SkySessionTest {
                     }else {
                         assertTrue(answer,answer.contains("verified"))
                         when(mode){
+                            "visualFallback"->{
+                                assertTrue(rejectedImage.get())
+                                assertTrue(answer,answer.contains("Count = 1") && answer.contains("已改用控件文字"))
+                                assertEquals(3,calls.get())
+                            }
+                            "recovery"->{
+                                assertTrue(answer,answer.contains("Count = 3") && answer.contains("已执行 3 步"))
+                                assertEquals(7,calls.get())
+                            }
                             "refresh"->assertTrue(calls.get() in 6..10)
                             "long"->{
                                 assertTrue(answer,answer.contains("Count = 24") && answer.contains("已执行 24 步"))
