@@ -27,8 +27,7 @@ internal object SkyVisualStability {
         if(!comparable(first,next))return false
         if(first.jpeg==next.jpeg)return true
         if(first.windowKey.isBlank())return false
-        val before=fingerprint(first.jpeg) ?: return false
-        return before.sameScene(fingerprint(next.jpeg) ?: return false)
+        return compare(first.jpeg,next.jpeg)
     }
 
     fun sameTarget(first:SkyFrame,next:SkyFrame,x:Int,y:Int):Boolean =
@@ -40,11 +39,52 @@ internal object SkyVisualStability {
     fun sameTarget(first:String,next:String,x:Int,y:Int):Boolean {
         if(x !in 0 until width || y !in 0 until height || first.isBlank() || next.isBlank())return false
         if(first==next)return true
-        val before=fingerprint(first) ?: return false
-        return before.sameTarget(fingerprint(next) ?: return false,x,y)
+        return compare(first,next,x,y)
     }
 
-    fun fingerprint(jpeg:String):Grid? {
+    // A live pair is available together. Compare opaque sRGB pixels directly
+    // in 16-row strips instead of copying whole frames and hashing 3,000 tiles.
+    // Only independent model readings need a persistent grid of digests.
+    private fun compare(first:String,next:String,x:Int=-1,y:Int=-1):Boolean =
+        decoded(first){a->decoded(next){b->comparePixels(a,b,x,y)}}==true
+
+    private fun comparePixels(a:Bitmap,b:Bitmap,x:Int,y:Int):Boolean {
+        val left=IntArray(width*tile)
+        val right=IntArray(width*tile)
+        var changed=0
+        for(top in 0 until height step tile){
+            a.getPixels(left,0,width,0,top,width,tile)
+            b.getPixels(right,0,width,0,top,width,tile)
+            if(left.contentEquals(right))continue
+            for(start in 0 until width step tile){
+                if(tileDiffers(left,right,start) && !withinChangeLimit(++changed,start,top,x,y))return false
+            }
+        }
+        return true
+    }
+
+    private fun tileDiffers(left:IntArray,right:IntArray,start:Int):Boolean {
+        for(row in 0 until tile){
+            val offset=row*width+start
+            for(i in offset until offset+tile)if(left[i]!=right[i])return true
+        }
+        return false
+    }
+
+    // At most 2% of blocks for a reading or 4% for a tap. A single pixel
+    // change in a block touching the protected area cancels the tap.
+    private fun withinChangeLimit(changed:Int,left:Int,top:Int,x:Int,y:Int):Boolean {
+        if(x<0)return changed<=30
+        return changed<=60 && (left>x+radius || left+tile<=x-radius || top>y+radius || top+tile<=y-radius)
+    }
+
+    fun fingerprint(jpeg:String):Grid?=decoded(jpeg){image->
+        val buffer=ByteBuffer.allocate(width*height*4)
+        image.copyPixelsToBuffer(buffer)
+        grid(buffer.array())
+    }
+
+    private inline fun <T> decoded(jpeg:String,use:(Bitmap)->T):T? {
         if(!jpeg.startsWith("/9j/") || jpeg.length>310023)return null
         return try {
             val data=Base64.decode(jpeg,Base64.NO_WRAP)
@@ -55,10 +95,9 @@ internal object SkyVisualStability {
             options.inPreferredConfig=Bitmap.Config.ARGB_8888
             val image=BitmapFactory.decodeByteArray(data,0,data.size,options) ?: return null
             try {
-                if(image.rowBytes!=width*4 || image.height!=height || image.config!=Bitmap.Config.ARGB_8888)return null
-                val buffer=ByteBuffer.allocate(width*height*4)
-                image.copyPixelsToBuffer(buffer)
-                grid(buffer.array())
+                if(image.width!=width || image.rowBytes!=width*4 || image.height!=height ||
+                    image.config!=Bitmap.Config.ARGB_8888 || image.hasAlpha() || image.colorSpace?.isSrgb!=true)return null
+                use(image)
             } finally {image.recycle()}
         } catch(_:RuntimeException){null}
     }
@@ -83,24 +122,17 @@ internal object SkyVisualStability {
     }
 
     internal class Grid(private val hashes:ByteArray) {
-        fun sameScene(other:Grid)=matches(other,limit=30)
+        fun sameScene(other:Grid)=matches(other)
         fun sameTarget(other:Grid,x:Int,y:Int)=
-            x in 0 until width && y in 0 until height && matches(other,limit=60,x=x,y=y)
+            x in 0 until width && y in 0 until height && matches(other,x,y)
 
-        // Limit change to 2% of blocks for a reading, 4% for a tap with
-        // an entirely unchanged neighbourhood. Never average away tiny labels.
-        private fun matches(other:Grid,limit:Int,x:Int=-1,y:Int=-1):Boolean {
+        private fun matches(other:Grid,x:Int=-1,y:Int=-1):Boolean {
             var changed=0
             for(block in 0 until rows*columns){
                 val start=block*digestBytes
                 for(index in start until start+digestBytes){
                     if(hashes[index]==other.hashes[index])continue
-                    if(++changed>limit)return false
-                    if(x>=0){
-                        val left=block%columns*tile
-                        val top=block/columns*tile
-                        if(left<=x+radius && left+tile>x-radius && top<=y+radius && top+tile>y-radius)return false
-                    }
+                    if(!withinChangeLimit(++changed,block%columns*tile,block/columns*tile,x,y))return false
                     break
                 }
             }
