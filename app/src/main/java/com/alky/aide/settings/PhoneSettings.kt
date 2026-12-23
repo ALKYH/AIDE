@@ -30,6 +30,7 @@ import rikka.shizuku.Shizuku
     val groups by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
     val denied by pref(settings,"agentDeniedTools","")
     val access=remember(mode,groups,denied){settings.phoneAccess()}
+    var windowVision by pref(settings,"phone.windowVision","off")
     var share by pref(settings,"phone.share","off")
     var channel by pref(settings,"phone.channel","自动")
     var voice by pref(settings,"phone.voice","off")
@@ -138,7 +139,12 @@ import rikka.shizuku.Shizuku
                 SettingsSwitch("说话打断",interrupt=="on",summary="执行时使用本机麦克风监听"){interrupt=if(it)"on" else "off"}
             else SettingsLink("mic","语音识别","使用本地 Vosk 可开启说话打断"){go("语音识别")}
         }
-        SettingsSwitch("共享屏幕画面",share=="on",summary=if(share=="on")"每次会话由系统确认，模型可接收截图" else "直接读取控件，无需共享。看图任务可开启"){on->
+        if(android.os.Build.VERSION.SDK_INT>=34 && (active=="无障碍" || channel=="无障碍") && share!="on"){
+            SettingsSwitch("窗口视觉兜底",windowVision=="on",summary="控件不足时，将当前应用的窗口截图发给模型。遮挡输入框和键盘，画布内容仍可见。无控件点击需逐次确认。"){
+                windowVision=if(it)"on" else "off"
+            }
+        }
+        SettingsSwitch("共享屏幕画面",share=="on",summary=if(share=="on")"每次会话由系统确认，模型可接收截图" else "默认读取控件。开启后使用系统屏幕共享"){on->
             share=if(on)"on" else "off"
         }
         SettingsAction(if(advanced)"收起执行偏好" else "执行偏好",if(configured)"多步规划、快捷点击和实时连接" else "多步规划与快捷点击"){advanced=!advanced}
@@ -159,18 +165,18 @@ import rikka.shizuku.Shizuku
                 }
                 SettingsSwitch("实时视觉连接",realtime=="on",summary="不可用时自动改用当前对话模型"){realtime=if(it)"on" else "off"}
                 if(realtime=="on")SettingsForm {Field(liveModel,{liveModel=it.take(128)},"实时模型 ID")}
-                key(provider,model,liveModel,realtime,speed,share){
+                key(provider,model,liveModel,realtime,speed,share,windowVision){
                     val host=LocalActivity.current as ComponentActivity
                     val scope=rememberCoroutineScope()
                     var testing by remember {mutableStateOf(false)}
                     var result by remember {mutableStateOf("")}
-                    SettingsAction(if(testing)"正在验证…" else "测试模型连接",result.ifBlank {if(share=="on")"使用测试图验证读图和工具调用" else "使用模拟控件验证工具调用，不发送截图"},!testing){
+                    SettingsAction(if(testing)"正在验证…" else "测试模型连接",result.ifBlank {if(share=="on" || windowVision=="on" && active=="无障碍")"使用测试图验证读图和工具调用" else "使用模拟控件验证工具调用，不发送截图"},!testing){
                         testing=true
                         scope.launch {
                             try {
                                 val token=ViewModelProvider(host)[ModelSession::class.java].key(context,address)
                                 result=checkSkyApi(context,ModelEngine.valueOf(engine),address,model,token,
-                                    low && speed=="on",liveModel.trim().takeIf {realtime=="on"},share!="on")
+                                    low && speed=="on",liveModel.trim().takeIf {realtime=="on"},share!="on" && (windowVision!="on" || active!="无障碍"))
                             }catch(e:TimeoutCancellationException){result="验证超时"}
                             catch(e:CancellationException){throw e}
                             catch(e:Exception){result=skyFailure(e,"连接失败")}

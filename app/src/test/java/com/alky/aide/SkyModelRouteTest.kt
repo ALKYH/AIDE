@@ -34,6 +34,34 @@ class SkyModelRouteTest {
         assertTrue(route.downgrade(skyRealtimeFailure(org.json.JSONObject().put("code","model_not_found")),false))
     }
 
+    @Test fun optionalWindowImageRejectionFallsBackOnlyOnce(){
+        for(code in listOf(400,413,415,422)){
+            val error=IllegalArgumentException("HTTP $code")
+            val route=SkyModelRoute(false,true)
+            assertFalse(route.downgrade(error,false))
+            assertFalse(route.windowImagesRejected)
+            assertTrue(route.downgrade(error,true))
+            assertTrue(route.controlsOnly)
+            assertTrue(route.windowImagesRejected)
+            assertFalse(route.downgrade(error,true))
+            assertTrue(route.notice.contains("控件"))
+        }
+    }
+
+    @Test fun preserveWindowImagesAcrossRealtimeTransportAndUnrelatedErrors(){
+        val route=SkyModelRoute(true,true)
+        val unsupported=IllegalStateException("HTTP 415")
+        assertTrue(route.downgrade(unsupported,true))
+        assertFalse(route.live)
+        for(error in listOf(IllegalStateException("HTTP 403"),IllegalStateException("HTTP 429"),
+            IOException(SSLException("certificate")),CancellationException())){
+            assertFalse(route.downgrade(error,true))
+        }
+        assertFalse(route.windowImagesRejected)
+        assertTrue(route.downgrade(unsupported,true))
+        assertTrue(route.windowImagesRejected)
+    }
+
     @Test fun preserveAuthenticationAndCancellationFailures(){
         for(error in listOf(CancellationException(),IOException(SSLException("cert")),
             IllegalStateException("HTTP 401"),IllegalStateException("HTTP 403"),

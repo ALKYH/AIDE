@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SkyScrollTest {
+    @Test fun scrollWaitIsBoundedAndObservesLateMovement(){
+        assertEquals(205L,SkyScroll.waitMillis(150,null))
+        assertEquals(0L,SkyScroll.waitMillis(360,null))
+        assertEquals(205L,SkyScroll.waitMillis(150,105))
+        assertEquals(55L,SkyScroll.waitMillis(310,20))
+        assertEquals(0L,SkyScroll.waitMillis(380,80))
+        assertEquals(0L,SkyScroll.waitMillis(650,0))
+    }
+    @Test fun onlySmallVerticalRowDriftInsideTheSameListCanSettle(){
+        val first="Scrollable [8,99,470,622]#list#down\nview [41,160,440,200] Row 3"
+        fun accepts(next:String)=SkyScroll.settling(first,next,120,200)
+        assertTrue(accepts(first.replace("160,440,200","162,440,202")))
+        assertFalse(accepts(first.replace("160,440,200","175,440,215")))
+        assertFalse(accepts(first.replace("Row 3","Row 4")))
+        assertFalse(accepts(first.replace("down","up")))
+        assertFalse(accepts(first.replace("view","button")))
+    }
     private val generic=setOf(Forward,Backward)
 
     @Test fun standardListsSupportBothGenericDirections(){

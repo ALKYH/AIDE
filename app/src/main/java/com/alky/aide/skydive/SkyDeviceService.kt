@@ -19,6 +19,9 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
+// Only thrown when no platform action was invoked. Unknown outcomes and
+// explicit refusals never enter the replan path.
+internal class SkyUnsent:IllegalStateException("当前控件无法接收该操作")
 private class SkyChanged:IllegalStateException("画面持续变化，请在稳定后重试")
 private class SkyEmptyWindow:IllegalStateException()
 private val transientWindowErrors=setOf(skyStaleFrame,"窗口在观察时发生变化","无法确认键盘位置，请先关闭键盘",
@@ -39,6 +42,29 @@ private class DevicePort(
         check(review.deviceAllowed(tool.wire,JSONObject())){"当前安全规则不允许此手机操作"}
     }
     val route=SkyModelRoute(config.realtime,config.controlsOnly)
+    private val visual=if(config.windowFallback && config.accessibility && config.controlsOnly &&
+        api is AccessibilityInput && Build.VERSION.SDK_INT>=34)SkyAccessibility.connected?.let {service->
+        SkyVisual(service,screen,overlay::mask){
+            val settings=context.getSharedPreferences("studio",0)
+            api.ready && !route.windowImagesRejected && settings.getString("phone.windowVision","off")=="on" &&
+                settings.phoneAccess()!=phoneOff && config.validFor(settings)
+        }
+    } else null
+    private var visualWindow:String?=null
+    private var approvedPoint:Pair<SkyAction,SkyFrame>?=null
+    fun requestVisual():Boolean {
+        if(visual==null || route.windowImagesRejected || window==visualWindow)return false
+        visualWindow=window
+        return true
+    }
+    fun confirmPoint(prompt:SkyPrompt){
+        val action=prompt.action
+        if(action.op!=SkyTool.Tap || !prompt.frame.windowImage)return
+        val x=action.coordinates.getValue("x")
+        val y=action.coordinates.getValue("y")
+        if(SkyDeviceRules.buttonAt(prompt.frame.controls,x,y)==null)
+            approvedPoint=action to prompt.frame
+    }
     val changed get()=!route.controlsOnly && capture?.changed==true
     fun pause(){capture?.pause()}
     suspend fun awaitChange(ms:Long){if(!route.controlsOnly && capture!=null)capture.awaitChange(ms) else delay(ms)}
@@ -56,7 +82,16 @@ private class DevicePort(
     }
     override fun authorized(tool:SkyTool)=(!config.readOnly || tool==SkyTool.Observe) &&
         Settings.canDrawOverlays(context) && api.ready
-    fun reset(){app=null;window="";expected=null;afterInput=false}
+    fun reset(){
+        if(api is AccessibilityInput)api.skyInterrupt()
+        app=null;window="";expected=null;afterInput=false;visualWindow=null;approvedPoint=null
+    }
+    fun releaseTurn(){
+        approvedPoint=null
+        // A reconnect does not end this request. Keep read-back state only
+        // until the request completes, is replaced, or switches applications.
+        if(api is AccessibilityInput)api.expireTicket() else api.skyInterrupt()
+    }
     fun appHints(task:String)=apps.requestedApps(task)
     fun rememberTarget(){appBeforeReturn=app}
     suspend fun prepare(request:SkyRequest):SkyTarget? {
@@ -206,7 +241,7 @@ private class DevicePort(
                 if(e !is SkyChanged && e !is SkyEmptyWindow && e.message !in transientWindowErrors)throw e
                 if(attempt==6 || SystemClock.elapsedRealtime()-start>=3000L){
                     if(e is SkyEmptyWindow)throw SkyPause(if(config.controlsOnly)
-                        "此页没有可读取的控件，请手动切换页面或在 phone-use 设置中开启屏幕共享"
+                        "此页没有可读取的控件，请切换页面或在 phone-use 设置中检查窗口视觉兜底与屏幕共享"
                         else "当前模型无法读取图片，此页没有可读控件，请切换页面")
                     throw e
                 }
@@ -224,14 +259,25 @@ private class DevicePort(
         check(frame.getInt("w")==screen.x && frame.getInt("h")==screen.y){"当前窗口与主屏尺寸不一致，请退出分屏或小窗"}
         timing(if(frame.optBoolean("live"))"tree-live" else "tree-dump",start)
         val captureStart=SystemClock.elapsedRealtime()
-        val image=if(route.controlsOnly)"" else checkNotNull(capture).jpeg(overlay,frame.getInt("appTop"),frame.getInt("keyboardTop"))
+        val raw=frame.getString("controls")
+        val top=frame.getInt("appTop")
+        val bottom=frame.getInt("keyboardTop")
+        val fallback=route.controlsOnly && visual!=null && !route.windowImagesRejected &&
+            handoff==null && "Input [" !in raw && "Focused editable field" !in raw && !frame.optBoolean("editor") &&
+            ("Web content" !in raw && (window==visualWindow || SkyVisual.sparse(raw)))
+        val image=when {
+            !route.controlsOnly->checkNotNull(capture).jpeg(overlay,top,bottom)
+            fallback->visual.jpeg(selected.pkg,selected.uid,window,raw,top,bottom).orEmpty().also {
+                timing(if(it.isBlank())"window-unavailable" else "window-image",captureStart)
+            }
+            else->""
+        }
         guard()
         timing("capture-and-guard",captureStart)
         val controls="Foreground package: "+selected.pkg+"\n"+
             (if(frame.optBoolean("editor"))"Focused editable field\n" else "")+frame.getString("controls")
-        if(route.controlsOnly && frame.getString("controls").lineSequence().none {"] " in it})
-            throw SkyEmptyWindow()
-        return SkyFrame(frame.getString("frame"),image,controls,route.controlsOnly)
+        if(image.isEmpty() && raw.lineSequence().none {"] " in it})throw SkyEmptyWindow()
+        return SkyFrame(frame.getString("frame"),image,controls,image.isEmpty(),fallback && image.isNotEmpty())
     }
     override suspend fun apply(action:SkyAction) {
         if(action.op==SkyTool.OpenApp){
@@ -257,7 +303,12 @@ private class DevicePort(
         val start=SystemClock.elapsedRealtime()
         if(trace)Log.d("SkyTiming","dispatch-$op")
         try {
-            api.skyAct(action.frame,op,points["x"] ?: 0,points["y"] ?: 0,
+            val approved=approvedPoint
+            approvedPoint=null
+            if(approved!=null && approved.first==action && approved.second.id==action.frame &&
+                api is AccessibilityInput && visual!=null && op==1){
+                api.visualTap(action.frame,points.getValue("x"),points.getValue("y"),approved.second.jpeg,visual)
+            }else api.skyAct(action.frame,op,points["x"] ?: 0,points["y"] ?: 0,
                 points["endX"] ?: 0,points["endY"] ?: 0,action.text)
         }catch(e:IllegalStateException){
             // Only the pre-dispatch digest mismatch guarantees that no input was sent.
@@ -267,8 +318,7 @@ private class DevicePort(
             }
             throw e
         }
-        if(op==3)delay(210)
-        if(op==2 && config.accessibility)delay(120)
+        if(op==3 && !config.accessibility)delay(210)
         afterInput=true
         timing("act-and-settle",start)
         // The bridge waits for a target UI event or its bounded settling interval.
@@ -289,7 +339,11 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         else "Stay in this foreground window."
     val planApps=if(!watch)port.appHints(task) else emptyList()
     val hints=planApps.joinToString {it.pkg}
-    fun missingApps()=if(planApps.size>1 && SkyBrowse.canNavigate(task))run.remaining(planApps,port.target) else emptyList()
+    val direct=config.plans && !watch && config.accessibility && config.controlsOnly && port.handoff==null
+    val requestedFields=SkyForm.required(task)
+    fun formTarget()=direct && requestedFields.isNotEmpty() && port.target==planApps.lastOrNull()?.pkg &&
+        run.remaining(planApps,port.target).isEmpty()
+    fun missingApps()=if(planApps.size>1 && (SkyBrowse.canNavigate(task) || requestedFields.isNotEmpty()))run.remaining(planApps,port.target) else emptyList()
     val links=if(config.accessibility && config.controlsOnly && port.handoff==null)SkyPlan.namedLinks(task) else emptyList()
     fun planning()=(planApps.size>1 || SkyPlan.isSearch(task) || links.isNotEmpty() ||
         config.accessibility && SkyBrowse.browsing(task)) && config.plans && !watch && !run.planned && !run.checking && run.steps==0
@@ -302,6 +356,10 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
     var proposedResult=false
     fun startHistory(frame:SkyFrame):JSONArray {
         run.checkSection(port.target,frame)
+        if(formTarget() && SkyForm.matches(task,frame) && SkyDraft.requested(task) &&
+            config.engine==ModelEngine.Native && !route.live)return run.reviewHistory(frame)
+        if(direct && frame.windowImage && config.engine==ModelEngine.Native && !route.live &&
+            missingApps().isNotEmpty() && run.reading.pending(port.target))return run.reading.request(task,frame)
         if(!watch && config.plans && config.accessibility && config.controlsOnly && !route.live &&
             config.engine==ModelEngine.Native && port.handoff==null && SkyBrowse.canNavigate(task) &&
             port.target !in run.routedApps && !run.inspectedTab && planApps.any {it.pkg==port.target} &&
@@ -310,7 +368,8 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         }
         // Ask for a tool-free assessment after the requested route. An
         // incomplete assessment can still be followed by further safe work.
-        val assess=run.inspectedTab || run.planned && (SkyBrowse.untilEnd(task) && SkyBrowse.atEnd(frame) ||
+        val assess=run.inspectedTab || formTarget() && SkyForm.matches(task,frame) ||
+            (frame.windowImage || run.listResolved) && missingApps().isEmpty() || run.planned && (SkyBrowse.untilEnd(task) && SkyBrowse.atEnd(frame) ||
             run.covered(planApps,port.target) && SkyBrowse.canNavigate(task))
         if((run.linksComplete || assess) &&
             !proposedResult && config.engine==ModelEngine.Native && !route.live){
@@ -320,9 +379,10 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         val instructions=if(frame.controlsOnly)
             "Only Android control labels and bounds are available. Use visible controls only. Never guess coordinates or visual details. $skyFrameInstructions"
             else "Use the supplied Android screenshot and frame ID directly. $skyFrameInstructions"
-        val planOnly=planning() && config.engine==ModelEngine.Native && !route.live
+        val planOnly=planning() && !frame.windowImage && !formTarget() && config.engine==ModelEngine.Native && !route.live
         if(planOnly)return skyPlanRequest(task,frame,planApps)
-        val system=msg("system","$instructions $policy $boundary"+
+        val system=msg("system","$instructions $policy $boundary"+SkyForm.hint+
+            " If the goal requires several apps, finish reading the needed values in this one before opening the next one. Earlier observations are usable as data. Never reopen a completed source just to check it again. "+
             " Type ordinary Chinese or ASCII directly via skydive_type, including Chinese searches. Never type secrets. Never interact with account, payment, security or system settings."+
             " Do not send messages, post, delete data, submit forms or change permissions."+
             " Native tab labels refer to navigation controls. Use them to inspect the requested section. An inactive tab label is never proof of its contents. When reporting values, quote an actual result value as evidence. Prefer a direct tool call without narration. "+(if(hints.isEmpty())"" else "Launcher package IDs for this task: $hints. ")+keypadHint(frame)+
@@ -352,6 +412,9 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         if(config.controlsOnly && port.handoff==null){
             if(verifiedLocal)return true
             val action=prompt.action
+            if(formTarget() && SkyForm.allows(task,prompt.frame,action))return true
+            if(requestedFields.isNotEmpty() && action.op==SkyTool.Type && "Input [" in prompt.frame.controls)
+                throw SkyPause("未能确认目标字段或内容，已保留现有输入")
             if(config.plans && action.op==SkyTool.Swipe && SkyBrowse.browsing(task) &&
                 SkyBrowse.verticalSwipe(prompt.frame,action.coordinates))return true
             if(action.op==SkyTool.OpenApp && planApps.resolveApp(action.text)!=null)return true
@@ -373,7 +436,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         // Opening the approval sheet changes the projection. Revalidate the window
         // and semantic controls after confirmation instead of sampling the sheet.
         port.pause()
-        return port.overlay.approve(prompt)
+        return port.overlay.approve(prompt).also {if(it)port.confirmPoint(prompt)}
     }
     suspend fun observe()=turn.execute("local-${++serial}",SkyTool.Observe.wire,JSONObject()){error("观察不应执行输入")}.frame
     try {
@@ -494,11 +557,14 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                             val points=SkyBrowse.scroll(frame,step.value) ?: return false
                             return localAction(SkyTool.Swipe,points)
                         }
+                        // Only an unsent ticket can be re-resolved. Inspect
+                        // departed rows before moving past a refreshed page.
                         val moved=try {move()}catch(_:SkyChanged){
-                            // Only a pre-dispatch mismatch reaches here. The list
-                            // may still be coasting from the previous scroll.
-                            delay(125)
+                            val prior=frame
+                            delay(90)
                             frame=observe()
+                            if(port.target!=expected)throw SkySwitch()
+                            if(!SkyBrowse.sameListContent(prior,frame))return@step false
                             ready() && move()
                         }
                         if(!moved)return@step false
@@ -539,16 +605,13 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
             }
             port.timing("local-plan",start)
         }
-        // Explicit requests to read through a list can run locally while the
-        // same viewport remains unique. Never infer completion from dispatch.
-        if(planning() && config.accessibility && port.handoff==null && planApps.size==1 &&
-            SkyBrowse.untilEnd(task) && !SkyPlan.isSearch(task) && SkyBrowse.scroll(frame,"down")!=null){
-            executePlan {dispatch->
-                val pages=mutableSetOf<String>()
-                while(pages.size<8 && pages.add(frame.controls) && SkyBrowse.scroll(frame,"down")!=null){
-                    if(!dispatch(SkyStep("scroll","down")))break
+        if(direct && planning() && planApps.firstOrNull()?.pkg==port.target){
+            SkyListScan.forTask(task,frame)?.let {scan->
+                executePlan {dispatch->
+                    scan.run(current={frame},forward={dispatch(SkyStep("scroll","down"))},
+                        refresh={ms->port.awaitChange(ms);frame=observe()},
+                        remember={run.rememberListMatch(port.target,it)}).also {run.listResolved=it}
                 }
-                SkyBrowse.atEnd(frame)
             }
         }
         // An unambiguous user-specified path needs no speculative model
@@ -561,6 +624,49 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         var history=startHistory(frame)
         var observedAt=SystemClock.elapsedRealtime()
         while(true){
+            // The last explicitly named app is the only possible destination
+            // for literal assignments. Resolve every field after layout/IME shifts.
+            if(formTarget() && !run.checking && !SkyForm.matches(task,frame)){
+                val entry=SkyDraft.open(task,frame)
+                val field=entry ?: SkyForm.next(task,frame)
+                if(field!=null && (entry==null || run.draftEntries.add(field.coordinates))){
+                    val args=JSONObject(field.coordinates).put("frame",frame.id)
+                    if(field.op==SkyTool.Type)args.put("text",field.text)
+                    port.progress(run,if(entry==null)"核对表单" else "打开草稿")
+                    val sent=try {localAction(field.op,args)}catch(e:SkyChanged){
+                        if(entry!=null)run.draftEntries.remove(field.coordinates)
+                        delay(run.retryDelay(false))
+                        frame=observe()
+                        history=startHistory(frame)
+                        continue
+                    }
+                    if(!sent || "(unconfirmed)" in frame.controls){
+                        port.awaitChange(250)
+                        frame=observe()
+                        if("(unconfirmed)" in frame.controls)throw SkyPause("输入已发出，尚未核对字段内容，请查看表单")
+                    }
+                    if(SkyForm.matches(task,frame))proposedResult=false
+                    history=startHistory(frame)
+                    observedAt=SystemClock.elapsedRealtime()
+                    continue
+                }
+            }
+            if(formTarget() && SkyForm.matches(task,frame)){
+                run.leaveDraft=true
+                val target=planApps.singleOrNull()
+                if(target!=null && run.draftEntries.isNotEmpty() && SkyForm.justDraft(task,target.aliases+listOf(target.label,target.pkg))){
+                    val confirmed=observe()
+                    if(confirmed.controls==frame.controls && SkyForm.matches(task,confirmed)){
+                        port.timing("verified",taskStart)
+                        return "已核验 · 已在 ${target.label} 填好草稿，保留在编辑页，未提交。\n已回读 · "+
+                            SkyForm.verified(confirmed).joinToString("、")+"\n"+run.label
+                    }
+                    delay(run.retryDelay(false))
+                    frame=confirmed
+                    history=startHistory(frame)
+                    continue
+                }
+            }
             run.request()
             turn.checkLive()
             port.progress(run,if(run.checking)"核验完成条件" else "执行中")
@@ -599,6 +705,20 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 throw e
             }
             port.timing("model-and-guards",requestStart)
+            if(history.getJSONObject(0).optBoolean("aideReading")){
+                val reply=if(answer.optString("role")=="assistant" && (answer.optJSONArray("tool_calls")?.length() ?: 0)==0)
+                    answer.optString("content") else ""
+                val pkg=port.target
+                val value=run.reading.read(pkg,reply,frame)
+                if(value!=null)run.remember(pkg,value)
+                if(run.reading.needsNumber && !run.reading.pending(pkg) && !run.reading.hasNumber && value==null)
+                    throw SkyPause("画面读数不一致，已保留此前结果，请核对当前窗口")
+                frame=observe()
+                if(pkg!=port.target)throw SkySwitch()
+                history=startHistory(frame)
+                observedAt=SystemClock.elapsedRealtime()
+                continue
+            }
             if(routing){
                 val sections=checkNotNull(SkyBrowse.sections(frame))
                 val section=if(answer.optString("role")=="assistant" && answer.isNull("tool_calls"))
@@ -645,6 +765,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 if(e !is IllegalArgumentException && e !is org.json.JSONException && e !is SkyPause)throw e
                 if(run.inspectedTab || run.covered(planApps,port.target))proposedResult=false
                 val wait=run.correctProposal()
+                if(frame.controlsOnly)port.requestVisual()
                 port.progress(run,"重新规划下一步")
                 if(client is CodexAgent){client.close();client=null}
                 delay(wait)
@@ -669,18 +790,20 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                     continue
                 }
                 run.checkSection(port.target,frame)
-                val result=run.verdict(reply,frame,missingApps())
+                val result=run.verdict(reply,frame,missingApps(),!direct || requestedFields.isEmpty() ||
+                    port.target==planApps.lastOrNull()?.pkg && SkyForm.matches(task,frame))
                 if(result!=null){
                     // Re-read immediately before reporting success. A stale proposal
                     // must never complete the handoff on behalf of another screen.
                     val final=observe()
-                    if(final.controls==frame.controls && !port.changed){
+                    if(final.controls==frame.controls && !port.changed && (!frame.windowImage || final.jpeg==frame.jpeg)){
                         port.timing("verified",taskStart)
                         return result
                     }
                     throw SkyChanged()
                 }
                 port.progress(run,"重新读屏核验")
+                if(frame.controlsOnly && run.recheckDelay>0)port.requestVisual()
                 delay(run.recheckDelay)
                 // Codex cannot accept a tool result once the ephemeral turn has ended.
                 if(client is CodexAgent){client.close();client=null}
@@ -691,6 +814,8 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
                 if(call.name!=SkyTool.Observe.wire && SystemClock.elapsedRealtime()-observedAt>55_000L)throw SkyChanged()
                 val original=port.target
                 val action=SkyTool.entries.single {it.wire==call.name}.parse(call.args)
+                if(run.leaveDraft && SkyDraft.requested(task) && action.op!=SkyTool.Observe)
+                    throw SkyPause("已填好草稿，未提交，请核对其余结果")
                 val hadKeypad=keypad(frame)
                 val receipt=turn.execute(call.id,call.name,call.args){approve(it)}
                 run.record(action,frame,receipt.frame,original)
@@ -711,7 +836,7 @@ private suspend fun deviceConversation(port:DevicePort,run:SkyProgress):String {
         port.pause()
         client?.close()
         turn.stop()
-        runCatching {port.api.skyInterrupt()}
+        runCatching {port.releaseTurn()}
     }
 }
 
@@ -837,6 +962,13 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox,initial:Sky
                                 run.routeNotice=e.reason
                                 port.progress(run,"重新核验当前页面")
                             }
+                            catch(e:SkyUnsent){
+                                port.checkDevice()
+                                if(local)throw e
+                                port.requestVisual()
+                                port.progress(run,"控件未接收操作，重新定位")
+                                delay(run.correctProposal())
+                            }
                             catch(e:SkyRetry){
                                 port.checkDevice()
                                 val wait=run.retryDelay(true)
@@ -877,11 +1009,12 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox,initial:Sky
                             panel.pauseTask(answer+"\n请核对当前页面，4 分钟内可以继续。")
                         }else {
                             saved=null
+                            if(port.api is AccessibilityInput)port.api.skyInterrupt()
                             request.handoff?.result?.complete(answer)
                             if(request.handoff==null)port.config.binding?.record(port.context,task,answer)
                             if(answer.startsWith("助手 · "))port.rememberTarget()
                             panel.idle(answer)
-                            if(request.fromChat && port.config.binding!=null && answer.startsWith("助手 · ")){
+                            if(!run.leaveDraft && request.fromChat && port.config.binding!=null && answer.startsWith("助手 · ")){
                                 port.checkDevice()
                                 withContext(Dispatchers.Main.immediate){panel.returnToChat()}
                             }
