@@ -18,7 +18,6 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.abs
 
 class SkyAccessibility:AccessibilityService(){
     companion object {
@@ -102,7 +101,19 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         // stable, while the full geometry remains part of each input ticket.
         return "$pkg:$uid:${win.id}"
     }
-    private fun inspect(pkg:String,uid:Int,key:String,collect:(Node,Rect)->Unit={_,_->}):Screen {
+    private val scrollIds=mapOf(
+        SkyScroll.Move.Down to Node.AccessibilityAction.ACTION_SCROLL_DOWN.id,
+        SkyScroll.Move.Up to Node.AccessibilityAction.ACTION_SCROLL_UP.id,
+        SkyScroll.Move.Left to Node.AccessibilityAction.ACTION_SCROLL_LEFT.id,
+        SkyScroll.Move.Right to Node.AccessibilityAction.ACTION_SCROLL_RIGHT.id,
+        SkyScroll.Move.Forward to Node.AccessibilityAction.ACTION_SCROLL_FORWARD.id,
+        SkyScroll.Move.Backward to Node.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
+    )
+    private class ScrollHits(val x:Int,val y:Int){
+        val nodes=mutableListOf<Node>()
+        val targets=mutableListOf<SkyScroll.Target>()
+    }
+    private fun inspect(pkg:String,uid:Int,key:String,scroll:ScrollHits?=null,collect:(Node,Rect)->Unit={_,_->}):Screen {
         val win=active()
         val root=checkNotNull(win.root){skyStaleFrame}
         check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg){skyStaleFrame}
@@ -114,40 +125,75 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val lines=StringBuilder()
         var count=0
         var editor=false
-        fun visit(node:Node,depth:Int){
+        fun visit(node:Node,depth:Int,parentScroll:Int=-1,navDepth:Int=0){
+            var nestedParent=parentScroll
+            var childrenNav=(navDepth-1).coerceAtLeast(0)
             if(android.os.Build.VERSION.SDK_INT<33)check(node.refresh()){skyStaleFrame}
             check(++count<=1800 && depth<=60){"页面过于复杂"}
             check(!node.isPassword){"密码页面已停止操作"}
             if(node.isVisibleToUser){
                 if(android.os.Build.VERSION.SDK_INT>=34)check(!node.isAccessibilityDataSensitive){"敏感控件已停止操作"}
                 val webRole=node.extras.getString("AccessibilityNodeInfo.chromeRole")
+                if(webRole==null && node.childCount>0 && SkyBrowse.navGroup(node.viewIdResourceName,node.className.toString()))childrenNav=3
                 if(webRole=="rootWebArea")lines.append("Web content\n")
-                val search=webRole=="searchBox" && node.isEditable && node.isEnabled
+                val search=node.isEditable && node.isEnabled && (webRole=="searchBox" || webRole==null && node.isNativeSearch())
+                val empty=search && (node.isShowingHintText || node.text.isNullOrBlank())
                 if(node.isEditable && node.isFocused && node.isEnabled && node.packageName?.toString()==pkg){
                     editor=true
-                    if(search || listOfNotNull(node.viewIdResourceName,node.hintText,node.contentDescription).any {
-                        it.contains("search",true) || it.contains("搜索") || it.contains("查找")
-                    })lines.append("Focused search field\n")
+                    if(search){
+                        lines.append("Focused search field\n")
+                        if(!empty)lines.append("Occupied search field\n")
+                    }
                 }
                 // Use a fixed role label. Never expose a query, address or placeholder.
                 val raw=if(search)"Search" else if(node.isEditable)"[input]" else node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}
                 check(!sensitiveLabel.containsMatchIn(raw)){"敏感页面已停止操作"}
                 val r=Rect().also {node.getBoundsInScreen(it)}
                 val box=Rect(r.left*480/w,r.top*800/h,r.right*480/w,r.bottom*800/h)
-                if(node.isEnabled && node.packageName?.toString()==pkg && !box.isEmpty)collect(node,box)
+                if(node.isEnabled && node.packageName?.toString()==pkg && !box.isEmpty){
+                    collect(node,box)
+                    if(node.isScrollable && !node.isEditable && !node.isCheckable && node.rangeInfo==null){
+                        val area=Rect(box)
+                        if(area.intersect(5,maxOf(41,top),475,minOf(753,bottom))){
+                            val collection=node.collectionInfo
+                            val actions=node.actionList
+                            val moves=SkyScroll.moves(node.className.toString(),collection?.rowCount,collection?.columnCount,
+                                r.width(),r.height(),scrollIds.filterValues {id->actions.any {it.id==id}}.keys)
+                            if(SkyScroll.vertical(moves)){
+                                val down=SkyScroll.Move.Down in moves || SkyScroll.Move.Forward in moves
+                                val up=SkyScroll.Move.Up in moves || SkyScroll.Move.Backward in moves
+                                val list=collection!=null || node.className?.toString()?.substringAfterLast('.') in setOf("GridView","ListView","RecyclerView")
+                                lines.append("Scrollable [${area.left},${area.top},${area.right},${area.bottom}]")
+                                    .append(if(list)"#list" else "#panel").append(if(down)"#down" else "").append(if(up)"#up" else "").append('\n')
+                            }
+                            if(scroll!=null && moves.isNotEmpty() && area.contains(scroll.x,scroll.y)){
+                                nestedParent=scroll.targets.size
+                                scroll.nodes.add(node)
+                                scroll.targets.add(SkyScroll.Target(parentScroll,moves))
+                            }
+                        }
+                    }
+                }
                 if((raw.isNotBlank() || node.isClickable) && !box.isEmpty && box.left>=0 && box.right<=480 &&
                     box.top>=top && box.bottom<=bottom){
+                    val tab=webRole==null && node.isEnabled && !node.isCheckable && !node.isEditable &&
+                        (node.isSelected || node.isClickable) && node.packageName?.toString()==pkg &&
+                        SkyBrowse.nativeTab(node.viewIdResourceName,node.className.toString(),navDepth>0 ||
+                            node.collectionItemInfo!=null && node.extras.getCharSequence("AccessibilityNodeInfo.roleDescription")?.toString()?.lowercase() in setOf("tab","标签","标签页","选项卡"),raw)
                     val role=when {
+                        tab->if(node.isSelected)"activeTab" else "tab"
                         !node.isClickable || !node.isEnabled || webRole=="heading"->"view"
                         webRole=="link"->"link"
                         else->"button"
                     }
-                    if(search && node.text.isNullOrEmpty())lines.append("Empty web search\n")
+                    if(empty && webRole=="searchBox")lines.append("Empty web search\n")
                     lines.append("$role [${box.left},${box.top},${box.right},${box.bottom}] ")
-                        .append(raw.take(90).replace('\n',' ').replace('\r',' ')).append('\n')
+                        .append(raw.take(90).replace('\n',' ').replace('\r',' '))
+                    if(node.isCheckable && !node.isEditable)lines.append(if(node.isChecked)" (checked)" else " (unchecked)")
+                    lines.append('\n')
                 }
             }
-            for(i in 0 until node.childCount)node.getChild(i)?.let {visit(it,depth+1)}
+            for(i in 0 until node.childCount)node.getChild(i)?.let {visit(it,depth+1,nestedParent,childrenNav)}
         }
         visit(root,0)
         check(runCatching {skyWindow(pkg,uid)}.getOrNull()==key){skyStaleFrame}
@@ -185,11 +231,11 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         if(op==1 || op==2)check(y>=f.top && (op!=2 || endY>=f.top))
         if(op==1)check(!SkyDeviceRules.restrictedTap(f.controls,x,y)){"请手动操作该按钮"}
         val targets=mutableListOf<Node>()
-        val fresh=inspect(f.pkg,f.uid,f.key){node,box->
+        val scroll=if(op==2)ScrollHits(x,y) else null
+        val fresh=inspect(f.pkg,f.uid,f.key,scroll){node,box->
             if(when(op){
                 1->box.contains(x,y) && node.isClickable && box.top>=f.top && box.bottom<=f.bottom &&
                     node.extras.getString("AccessibilityNodeInfo.chromeRole")!="heading"
-                2->box.contains(x,y) && node.isScrollable
                 3->node.isEditable && node.isFocused
                 else->false
             })targets.add(node)
@@ -223,12 +269,10 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                 else->node.performAction(Node.ACTION_CLICK)
             }
             2->{
-                val direction=when {
-                    abs(endY-y)>abs(endX-x)->if(endY<y)Node.AccessibilityAction.ACTION_SCROLL_DOWN else Node.AccessibilityAction.ACTION_SCROLL_UP
-                    endX<x->Node.AccessibilityAction.ACTION_SCROLL_RIGHT
-                    else->Node.AccessibilityAction.ACTION_SCROLL_LEFT
-                }
-                node?.performAction(direction.id)
+                val hits=checkNotNull(scroll)
+                val choice=SkyScroll.choose(hits.targets,endX-x,endY-y)
+                // Dispatch at most one advertised action, never retry a sent swipe.
+                choice!=null && hits.nodes[choice.index].performAction(scrollIds.getValue(choice.move))
             }
             3->{
                 targets.singleOrNull()?.insertSkyText(text)
@@ -239,6 +283,8 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         delay(180)
     }
 }
+
+private fun Node.isNativeSearch()=SkyBrowse.nativeSearch(viewIdResourceName,hintText?.toString(),contentDescription?.toString())
 
 internal fun Node.insertSkyText(value:String):Boolean {
     SkyDeviceRules.validateText(value)

@@ -145,7 +145,7 @@ import rikka.shizuku.Shizuku
         PanelExpansion(advanced){Column {
             var plans by pref(settings,"phone.plan","on")
             var quick by pref(settings,"phone.quick","on")
-            SettingsSwitch("多步规划",plans=="on",summary="支持的模型可边规划边执行"){plans=if(it)"on" else "off"}
+            SettingsSwitch("多步规划",plans=="on",summary="边规划边执行，自动核验搜索、列表滚动和标签切换"){plans=if(it)"on" else "off"}
             SettingsSwitch("本地快捷点击",quick=="on"){quick=if(it)"on" else "off"}
             if(configured){
                 val capabilities by pref(settings,"modelCapabilities."+chatDigest(address),"{}")

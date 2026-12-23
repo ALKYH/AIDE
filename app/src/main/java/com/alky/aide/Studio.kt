@@ -650,12 +650,15 @@ class Studio:ComponentActivity(){
         }
         var phoneSetup by rememberSaveable {mutableStateOf(false)}
         var phoneSubpage by rememberSaveable {mutableStateOf(false)}
+        val launcherApps by produceState<List<SkyTarget>>(emptyList(),phoneTool in allowed){
+            if(phoneTool in allowed)value=withContext(Dispatchers.IO){runCatching {skyTargets()}.getOrDefault(emptyList())}
+        }
         DeviceSkyLauncher(deviceTask,phoneHandoff,settings,engine,chosenModel,endpoint,effortLevels,
             {modelSession.key(this@Studio,endpoint)}, {
                 deviceTask=null
                 phoneHandoff?.takeUnless {it.started}?.result?.complete("用户已拒绝")
             },
-            {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status=if(ResearchGoal.onDevice(deviceTask.orEmpty()))"正在操作手机浏览器" else if(ResearchGoal.matches(deviceTask.orEmpty()))"已打开资料浏览器" else "手机操作已启动，可在悬浮窗中停止"},
+            {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status=if(launcherApps.externalNoteTask(deviceTask.orEmpty()))"正在操作手机浏览器" else if(launcherApps.internalResearchTask(deviceTask.orEmpty()))"已打开资料浏览器" else "手机操作已启动，可在悬浮窗中停止"},
             {page->
                 phoneHandoff?.result?.complete("请在设置中完成手机操作授权，再发送任务")
                 deviceTask=null
@@ -665,9 +668,6 @@ class Studio:ComponentActivity(){
                 tab=3
                 status="完成设置后返回对话即可继续"
             })
-        val launcherApps by produceState<List<SkyTarget>>(emptyList(),phoneTool in allowed){
-            if(phoneTool in allowed)value=withContext(Dispatchers.IO){runCatching {skyTargets()}.getOrDefault(emptyList())}
-        }
         fun openDevice(draft:String,keepDraft:Boolean=false){
             if(draft.isBlank() && SkyDeviceService.reveal(this)){status="已展开当前手机操作";return}
             if(busy || preparingFiles){status="请等待当前任务结束";return}

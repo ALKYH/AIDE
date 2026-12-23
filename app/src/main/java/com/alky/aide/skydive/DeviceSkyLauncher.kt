@@ -50,8 +50,9 @@ internal class PhoneHandoff(val firstApp:String){
 internal fun List<SkyTarget>.resolveApp(query:String):SkyTarget? {
     val name=query.trim()
     if(name.isBlank())return null
-    return singleOrNull {it.pkg==name} ?: singleOrNull {it.label.equals(name,true)}
-        ?: singleOrNull {it.aliases.any {alias->alias.equals(name,true)}}
+    return singleOrNull {it.pkg==name} ?: singleOrNull {app->
+        app.label.equals(name,true) || app.aliases.any {it.equals(name,true)}
+    }
 }
 
 internal fun skyLaunchName(task:String):String? {
@@ -71,32 +72,66 @@ private fun Context.localizedLabels(info:ApplicationInfo):List<String> {
         }.getOrNull()?.takeIf {it.isNotBlank()}
     }.distinct()
 }
-private val appVerb=Regex("""(?:打开|进入|启动|切换到|切到|回到|转到|使用|在|用|去|\bopen\b|\blaunch\b|\bswitch to\b|\bin\b)\s*[「“"]?""",RegexOption.IGNORE_CASE)
-private val directIntent=Regex("""^(?:(?:请你|请|帮我|替我|麻烦你|麻烦|直接|先|再|接着|然后|在手机上|用手机|please\s+)\s*)*(?:打开|进入|启动|切换到|切到|回到|转到|使用|在|用|去|open\s+|launch\s+|switch to\s+)""",RegexOption.IGNORE_CASE)
-private val advice=Regex("""如何|教程|怎么|能否|可不可以|不要打开|别打开|(?:吗|么)[。？！?!]?$|[?？]|代码|实现|源码|报错|闪退|为何|为什么|写一个|开发|项目|工程|示例|[$`/\\\n]""")
-private fun List<SkyTarget>.atApp(text:String):SkyTarget? {
+private val politeStart=Regex("""^(?:(?:请你|请|帮我|替我|麻烦你|麻烦|直接|先|再|接着|然后|在手机上|用手机|please\s+)\s*)+""",RegexOption.IGNORE_CASE)
+private val appVerb=Regex("""打开|进入|启动|切换到|切到|回到|转到|(?:然后|再|接着|随后)(?:到|查看|浏览|读取)|前往|使用|在|用|去|从|\b(?:open|launch|switch to|go to|use|using|in|on|from|then (?:check|show|read|browse))\b""",RegexOption.IGNORE_CASE)
+private val readIntent=Regex("""查看|看看|查一下|查询|浏览|读取|对比|比较|\b(?:check|show|browse|read|compare|search(?=\s+.+\s+for\b))\b""",RegexOption.IGNORE_CASE)
+private val beforeApp=Regex("""^(?:搜索|查找|查询|查看|浏览|对比|比较|\b(?:search|find|look up|read|check|compare|show|browse)\b)""",RegexOption.IGNORE_CASE)
+private val coordinated=Regex("""对比|比较|\bcompare\b""",RegexOption.IGNORE_CASE)
+private val joinApp=Regex("""和|与|跟|、|\b(?:and|with|versus|vs)\b""",RegexOption.IGNORE_CASE)
+private val advice=Regex("""如何|教程|怎么|能否|可不可以|不要打开|别打开|(?:吗|么)[。？！?!]?$|[?？]|代码|实现|源码|报错|闪退|为何|为什么|写一个|开发|项目|工程|示例|区别|优缺点|哪个更好|[$`/\\\n]|\b(?:how|why|tutorial|code|implement|debug|project|crash|example|difference|better)\b""",RegexOption.IGNORE_CASE)
+private val unsafeIntent=Regex("""密码|验证码|密钥|付款|支付|转账|下单|购买|授权|删除|卸载|发给|发送|提交|登录|发布|清空|格式化|不要操作|禁止操作|\b(?:password|passcode|buy|pay|transfer|delete|uninstall|send|post|submit|sign in|log in|approve|grant|do not|don't)\b""",RegexOption.IGNORE_CASE)
+private val quoted=Regex("""(?:「[^」\n]*」|“[^”\n]*”|"[^"\n]*")""")
+// Keep offsets so the application immediately after a verb can itself be quoted.
+// Text in a search string must never expand the plan's set of launcher targets.
+private fun maskLiterals(text:String)=quoted.replace(text){"·".repeat(it.value.length)}
+private val appSuffix=Regex("""^(?:里|内|中|的|上|再|然后|并|和|与|跟|到|搜索|搜一下|查|看|点击|点按|浏览|对比|比较|读取|输入|切换|计算|算出|打开|应用|软件|APP)""",RegexOption.IGNORE_CASE)
+private fun List<SkyTarget>.atApp(text:String):String? {
+    val exact=quoted.matchAt(text,0)?.value?.drop(1)?.dropLast(1)
     fun Char.wordChar()=this in 'A'..'Z' || this in 'a'..'z' || this.isDigit() || this=='_'
     val name=asSequence().flatMap {sequenceOf(it.label,it.pkg)+it.aliases.asSequence()}
-        .filter {it.length>=2 && text.startsWith(it,true) && !(it.last().wordChar() && text.getOrNull(it.length)?.wordChar()==true)}
+        .filter {it.length>=2 && (if(exact!=null)exact.equals(it,true) else text.startsWith(it,true))}
         .maxByOrNull {it.length} ?: return null
-    return resolveApp(name)
+    if(exact!=null)return name
+    val next=text.getOrNull(name.length)
+    if(next=='.' && text.getOrNull(name.length+1)?.wordChar()==true)return null
+    if(next!=null && (next.isLetterOrDigit() || next=='_') &&
+        (name.last().wordChar() && next.wordChar() || !appSuffix.containsMatchIn(text.drop(name.length))))return null
+    return name
 }
-internal fun List<SkyTarget>.requestedApps(task:String)=appVerb.findAll(task).mapNotNull {
-    atApp(task.substring(it.range.last+1))
-}.distinctBy {it.pkg}.toList()
-internal fun List<SkyTarget>.firstRequestedApp(task:String)=requestedApps(task).firstOrNull()
-private val inAppAction=Regex("查看|搜索|查找|切换|点击|计算|算出|找出|打开|读取|看看|查一下|输入")
+// A duplicate title must not be treated as absence of an installed app. In
+// particular, never turn an ambiguous local query into an online search.
+private data class AppMention(val offset:Int,val target:SkyTarget?)
+private fun List<SkyTarget>.appMentions(task:String):List<AppMention> {
+    if(isEmpty())return emptyList()
+    val masked=maskLiterals(task)
+    val verbs=appVerb.findAll(masked).toMutableList()
+    val start=politeStart.find(masked)?.range?.last?.plus(1) ?: 0
+    readIntent.matchAt(masked,start)?.let {verbs+=it}
+    if(coordinated.containsMatchIn(masked))verbs+=joinApp.findAll(masked)
+    if(masked.startsWith("从",start))verbs+=Regex("到").findAll(masked)
+    return verbs.sortedBy {it.range.first}.mapNotNull {verb->
+        atApp(task.substring(verb.range.last+1).trimStart())?.let {AppMention(verb.range.first,resolveApp(it))}
+    }
+}
+internal fun List<SkyTarget>.requestedApps(task:String)=appMentions(task).mapNotNull {it.target}.distinctBy {it.pkg}
+internal fun List<SkyTarget>.firstRequestedApp(task:String)=appMentions(task).firstOrNull()?.target
+private val inAppAction=Regex("""查看|搜索|搜一下|查找|查询|浏览|切换|点击|点按|计算|算出|找出|打开|启动|进入|读取|看看|查一下|输入|对比|比较|翻页|滑动|滚动|\b(?:search|find|read|look up|compare|browse|check|show|scroll|tap|open|launch|switch|go to)\b""",RegexOption.IGNORE_CASE)
+private val noteDelivery=Regex("""保存到|粘贴到|存到|写入|存入|记录到|整理到|写到|保存在|(?:整理|制作|生成|写|创建|做|准备|新建).{0,100}(?:一篇|一份|一则|图文|带图|配图|新笔记)""")
+internal fun List<SkyTarget>.externalNoteTask(text:String):Boolean =
+    ResearchGoal.onDevice(text) && (noteDelivery.containsMatchIn(maskLiterals(text)) || appMentions(text).isEmpty())
+internal fun List<SkyTarget>.internalResearchTask(text:String):Boolean =
+    ResearchGoal.matches(text) && !ResearchGoal.onDevice(text) && appMentions(text).isEmpty()
 private val nextStep=Regex("""^(?:然后|接着|再|继续|下一步)[，, ]*(?:点击|点按|向上滑|向下滑|切换到|返回上一页|查看当前页面|读取当前画面)""")
 internal fun List<SkyTarget>.naturalPhoneTask(text:String,active:Boolean=false):String? {
-    if(ResearchGoal.onDevice(text) || ResearchGoal.matches(text))return text
-    if(text.length !in 2..1200 || advice.containsMatchIn(text))return null
+    if(text.length !in 2..1200 || unsafeIntent.containsMatchIn(text))return null
+    if(externalNoteTask(text) || internalResearchTask(text))return text
+    val masked=maskLiterals(text)
+    if(advice.containsMatchIn(masked))return null
     if(active && nextStep.containsMatchIn(text))return text
-    val prefix=directIntent.find(text) ?: return null
-    val rest=text.drop(prefix.value.length).trimStart().trimStart('「','“','"')
-    if(atApp(rest)==null)return null
-    if(prefix.value.endsWith("在") || prefix.value.endsWith("用") || prefix.value.endsWith("去")){
-        if(!inAppAction.containsMatchIn(rest))return null
-    }
+    val command=text.replaceFirst(politeStart,"")
+    val first=appMentions(command).firstOrNull() ?: return null
+    if(first.target==null || first.offset!=0 && !beforeApp.containsMatchIn(command))return null
+    if(!inAppAction.containsMatchIn(masked) && skyLaunchName(text)==null)return null
     return text
 }
 
@@ -231,8 +266,10 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
         try {
             val access=settings.phoneAccess()
             val channel=settings.activePhoneChannel()
-            val external=ResearchGoal.onDevice(request.task)
-            val research=!external && ResearchGoal.matches(request)
+            val apps=if(ResearchGoal.onDevice(request.task) || ResearchGoal.matches(request))
+                withContext(Dispatchers.IO){context.skyTargets()} else emptyList()
+            val external=apps.externalNoteTask(request.task)
+            val research=!external && request.handoff?.firstApp.isNullOrBlank() && apps.internalResearchTask(request.task)
             if(external && (access!=phoneControl || SkyAccessibility.connected==null || !Settings.canDrawOverlays(context))){
                 android.widget.Toast.makeText(context,"操作浏览器和笔记需要允许操作、无障碍及悬浮窗",android.widget.Toast.LENGTH_LONG).show()
                 configure(phonePage)

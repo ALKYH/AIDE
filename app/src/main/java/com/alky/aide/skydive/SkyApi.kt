@@ -149,7 +149,7 @@ internal fun skyChatRequest(model:String,history:JSONArray,allowed:Set<String>,l
     }
     require(pending==null)
     val textOnlyReply=history.length()==2 && history.getJSONObject(0).let {
-        it.optBoolean("aidePlanOnly") || it.optBoolean("aideReviewOnly")
+        it.optBoolean("aidePlanOnly") || it.optBoolean("aideReviewOnly") || it.optBoolean("aideSectionOnly")
     }
     return JSONObject().put("model",model).put("messages",messages).apply {
         if(!textOnlyReply)put("tools",tools).put("parallel_tool_calls",false)
