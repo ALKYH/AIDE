@@ -75,4 +75,24 @@ class SkyVisualStabilityTest {
         assertFalse(proof.accept(first.copy(windowKey=""),"41"))
         assertFalse(proof.accept(changed.copy(windowKey=""),"41"))
     }
+
+    @Test fun blockCountAndTapProtectionBoundariesStayStrict(){
+        val pixels=targetPixels()
+        val before=SkyVisualStability.grid(pixels)
+        // Change exactly one channel of one pixel per 16 × 16 block.
+        for(i in 0..60){
+            pixels[4*((i/30)*16*480+(i%30)*16)]=1
+            if(i+1 !in listOf(30,31,60,61))continue
+            val changed=SkyVisualStability.grid(pixels)
+            assertEquals(i+1<=30,before.sameScene(changed))
+            assertEquals(i+1<=60,before.sameTarget(changed,240,400))
+        }
+        val single=targetPixels()
+        single[4*(144*480+112)]=1
+        val changed=SkyVisualStability.grid(single)
+        assertFalse(before.sameTarget(changed,175,150))
+        assertTrue(before.sameTarget(changed,176,150))
+        assertFalse(before.sameTarget(changed,64,150))
+        assertTrue(before.sameTarget(changed,63,150))
+    }
 }
