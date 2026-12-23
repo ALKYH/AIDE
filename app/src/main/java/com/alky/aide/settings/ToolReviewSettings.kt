@@ -43,6 +43,8 @@ internal const val reviewLogPage="审查记录"
     }else{
         SettingsSection("执行权限"){
             ExecutionAccessPicker(settingsPage=true)
+            var packages by pref(settings,"execution.packages","off")
+            SettingsSwitch("管理外部 Termux 工具",packages=="on",summary="允许检查版本、安装缺少的开发工具。需要外部 Termux 和运行命令权限，安装会联网并可能更新依赖。"){packages=if(it)"on" else "off"}
             var terminal by pref(settings,"execution.terminal","off")
             SettingsSwitch("允许助手调用内置 Bash",terminal=="on",summary="默认关闭。命令可访问应用数据、读写文件和联网，输出会返回给模型。"){terminal=if(it)"on" else "off"}
         }

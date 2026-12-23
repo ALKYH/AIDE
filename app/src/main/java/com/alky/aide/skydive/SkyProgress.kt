@@ -153,6 +153,19 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     private var lastControls:String?=null
     private var lastScreen:Int?=null
     val reading=SkyVisualReading(task)
+    val picker=SkyDateTime.forTask(task)
+    val choice=SkyChoice(task)
+    val needsControls=picker!=null || choice.required
+    val checkedValues get()=listOfNotNull(picker?.summary,choice.summary.takeIf {it.isNotBlank()}).joinToString("、")
+    val numbers=linkedMapOf<String,String>()
+    var canvasSent=false
+    var mark:String?=null
+    var chosenWindow:String?=null
+    fun controlsMatch(frame:SkyFrame)=picker?.matches(frame)!=false && (choice.matches(frame) ||
+        chosenWindow!=null && chosenWindow==frame.windowKey && !choice.pending &&
+        !choice.visible(frame) && SkyForm.verified(frame).isNotEmpty())
+    fun formReady(frame:SkyFrame)=controlsMatch(frame) && (SkyForm.matches(task,frame) ||
+        needsControls && SkyForm.required(task).isEmpty())
     var leaveDraft=false
     var listResolved=false
     val draftEntries=mutableSetOf<Map<String,Int>>()
@@ -217,10 +230,10 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     val recheckDelay get()=if(!checking && corrections>0)250L shl (corrections-1) else 0L
     fun reviewHistory(frame:SkyFrame):org.json.JSONArray {
         val bottom=SkyBrowse.untilEnd(task) && SkyBrowse.atEnd(frame)
-        val form=SkyForm.matches(task,frame)
+        val form=formReady(frame)
         check(checking || inspectedTab || listResolved || frame.windowImage || form || planned && (bottom || visitedApps.isNotEmpty()) || linksComplete)
         val source=when{
-            form->"Input rows marked verified have been filled and read back verbatim on device. For a draft this is complete. Never claim it was saved. Use one verified field name alone for evidence."
+            form && SkyForm.verified(frame).isNotEmpty()->"The requested picker and dropdown values have been checked locally. Input rows marked verified have been filled and read back verbatim on device. For a draft this is complete. Never claim it was saved. Use one verified field name alone for evidence."
             frame.windowImage->"Inspect the masked screenshot directly. For visual observations use only the exact visible value, e.g. digits alone for handwritten numbers, as evidence. Ignore unrelated toolbar labels. Never guess hidden content."
             else->"Use the entire exact visible outcome label from one current control for evidence."
         }
@@ -234,7 +247,8 @@ ${reading.instructions()}
 If complete, return only {"status":"done","frame":"current frame ID","evidence":"one current observation","result":"concise Chinese result covering all requested parts"}.
 Otherwise return {"status":"incomplete"}. Dispatches: ${recent.joinToString()}"""
         return org.json.JSONArray().put(msg("system",rules).put("aideReviewOnly",true))
-            .put(skyInitialRequest(task+previousScreens(),frame))
+            .put(skyInitialRequest(task+previousScreens()+
+                (if(form && needsControls)"\nDevice verified by exact readback before scrolling: "+JSONObject.quote(checkedValues) else ""),frame))
     }
     private fun signature(action:SkyAction)=action.op.wire+action.coordinates.toSortedMap().toString()
     fun before(action:SkyAction,frame:SkyFrame){
@@ -328,7 +342,8 @@ Otherwise return {"status":"incomplete"}. Dispatches: ${recent.joinToString()}""
             val fields=SkyForm.verified(frame)
             val matches=when {
                 frame.windowImage->visual
-                fields.isNotEmpty()->fields.any {it.equals(evidence.substringBefore(" (verified)"),true)}
+                fields.isNotEmpty()->fields.any {it.equals(evidence.substringBefore(" (verified)"),true)} ||
+                    needsControls && formReady(frame) && frame.controls.lineSequence().any {it.startsWith("button ") && it.substringAfter("] ")==evidence}
                 else->frame.controls.lineSequence().any {line->
                     val label=line.substringAfter("] ","")
                     !line.startsWith("tab ") && !line.startsWith("activeTab ") && !line.startsWith("Input ") &&
@@ -347,7 +362,7 @@ Otherwise return {"status":"incomplete"}. Dispatches: ${recent.joinToString()}""
             if(matches){
                 val basis=when {
                     visual->"两次画面识别一致 · "+evidence
-                    fields.isNotEmpty()->"已回读 · "+fields.joinToString("、")+"（未提交）"
+                    fields.isNotEmpty()->"已回读 · "+(fields+listOfNotNull("日期时间".takeIf {picker!=null},"选项".takeIf {choice.required})).joinToString("、")+"（未提交）"
                     else->"画面依据 · "+evidence
                 }
                 val summary=result.take(1200)

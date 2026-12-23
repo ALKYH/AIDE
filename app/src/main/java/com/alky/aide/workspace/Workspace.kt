@@ -98,7 +98,9 @@ class Workspace(val context: Context, val projectId:String = "default") {
             }
         }
         val output=File(projectDir,"pending.apk")
-        sign(raw,output,29)
+        // Rewriting ZIP entries drops their original alignment padding. Android
+        // 11+ rejects an unaligned resources.arsc even with a valid signature.
+        sign(raw,output,29,align=true)
         android.system.Os.rename(output.path,artifact.path)
         currentBuild.createNewFile()
         return artifact

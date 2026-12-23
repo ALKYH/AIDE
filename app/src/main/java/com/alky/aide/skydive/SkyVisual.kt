@@ -208,14 +208,20 @@ internal class SkyVisual(
     }
 
     // Called only after consuming a single-use action ticket and receiving
-    // explicit approval for this location on this exact, masked observation.
+    // approval for this location on this masked observation.
     suspend fun tap(pkg:String,uid:Int,key:String,controls:String,appTop:Int,keyboardTop:Int,
                     x:Int,y:Int,approvedJpeg:String,userApproved:Boolean):Boolean {
         if(Build.VERSION.SDK_INT<34 || approvedJpeg.isBlank() || !enabled() ||
             !canTap(controls,x,y,appTop,keyboardTop,userApproved))return false
         val position=Point(x*(size.x-1)/479,y*(size.y-1)/799)
-        val image=capture(Scope(pkg,uid,key,appTop,keyboardTop),position) ?: return false
-        check(image==approvedJpeg){skyStaleFrame}
+        val scope=Scope(pkg,uid,key,appTop,keyboardTop)
+        val image=capture(scope,position) ?: return false
+        if(image!=approvedJpeg){
+            check(SkyVisualStability.sameTarget(approvedJpeg,image,x,y)){skyStaleFrame}
+            // Decoding both images takes time. Recheck ownership, masks and
+            // overlying windows once more before delivering the gesture.
+            layout(scope,mask(),position)
+        }
         val result=CompletableDeferred<Boolean>()
         val path=Path().apply {moveTo(position.x.toFloat(),position.y.toFloat())}
         val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,55)).build()

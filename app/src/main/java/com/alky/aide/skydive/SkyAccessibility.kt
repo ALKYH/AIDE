@@ -112,7 +112,18 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     @Volatile private var observedWindow:String?=null
     private var editorFocused=false
     fun expireTicket(){pending.set(null);observedWindow=null}
-    override fun skyInterrupt(){expireTicket();assignments.clear()}
+    private var host:Pair<String,Int>?=null
+    // Android flattens non-actionable layout containers by default. Only a
+    // modal picker needs those parent IDs to distinguish the two numeric fields.
+    private var timeWindow:String?=null
+    private fun includeLayouts(enabled:Boolean){
+        val info=service.serviceInfo ?: return
+        val flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        if((info.flags and flag!=0)==enabled)return
+        info.flags=if(enabled)info.flags or flag else info.flags and flag.inv()
+        service.serviceInfo=info
+    }
+    override fun skyInterrupt(){expireTicket();assignments.clear();host=null;timeWindow=null;runCatching {includeLayouts(false)}}
     override fun skyCancel(){stopped=true;skyInterrupt()}
     private fun active():Window {
         check(ready && !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
@@ -121,11 +132,36 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     }
     override fun skyForeground()=checkNotNull(active().root?.packageName).toString()
     private fun bounds(window:Window)=Rect().also {window.getBoundsInScreen(it)}
+    private fun full(rect:Rect)=rect.left==0 && rect.right==size.x && rect.top in 0..size.y/8 && rect.bottom>=size.y*7/8
+    private val pickerParts=setOf("start_date","end_date","start_time","end_time","due_date","due_time",
+        "hours","hour","minutes","minute","date_picker_header_date","date_picker_header_year",
+        "material_hour_tv","material_minute_tv","material_timepicker_ok_button","material_timepicker_cancel_button",
+        "material_timepicker_mode_button","mtrl_picker_header_selection_text","timepicker_hour","timepicker_minute")
+    private val number=Regex("[0-9]{1,2}")
+    private val year=Regex("""\b[12][0-9]{3}\b""")
+    private fun Node.adapterCell():Boolean {
+        if(isClickable || isEditable || className?.toString() !in setOf("android.widget.TextView","android.widget.CheckedTextView"))return false
+        if(!isCheckable && text?.toString()?.matches(number)!=true)return false
+        val group=parent ?: return false
+        return group.packageName==packageName && (group.viewIdResourceName?.endsWith("/month_grid")==true ||
+            isCheckable && group.className?.toString()=="android.widget.ListView")
+    }
     override fun skyWindow(pkg:String,uid:Int):String {
         val win=active()
         val rect=bounds(win)
         check(win.root?.packageName?.toString()==pkg && service.skyTarget(pkg)?.uid==uid)
-        check(rect.left==0 && rect.right==size.x && rect.top in 0..size.y/8 && rect.bottom>=size.y*7/8)
+        // API 29 exposes only the default display via service.windows.
+        check((android.os.Build.VERSION.SDK_INT<30 || win.displayId==android.view.Display.DEFAULT_DISPLAY) &&
+            !win.isInPictureInPictureMode)
+        // Permit a dialog only above a full-screen window of the same app.
+        if(full(rect)){
+            host=pkg to uid
+        }else{
+            // Modal windows may suppress access to their parent in Android's
+            // window list. Require the same already verified application.
+            check(host==pkg to uid && rect.width()>0 && rect.height()>0 && rect.left>=0 && rect.right<=size.x &&
+                rect.top>=0 && rect.bottom<=size.y && win.root?.windowId==win.id){skyStaleFrame}
+        }
         // Launch animations temporarily resize the same window. Its ID is
         // stable, while the full geometry remains part of each input ticket.
         return "$pkg:$uid:${win.id}"
@@ -167,6 +203,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     }
     private fun inspectTree(pkg:String,uid:Int,key:String,scroll:ScrollHits?,collect:(Node,Rect)->Unit,prefetch:Boolean):Screen {
         val win=active()
+        includeLayouts(key==timeWindow && !full(bounds(win)))
         val flags=Node.FLAG_PREFETCH_DESCENDANTS_HYBRID or Node.FLAG_PREFETCH_UNINTERRUPTIBLE
         val root=checkNotNull(if(prefetch && android.os.Build.VERSION.SDK_INT>=33)win.getRoot(flags) else win.root){skyStaleFrame}
         check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg){skyStaleFrame}
@@ -176,9 +213,17 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val bottom=service.windows.filter {it.type==Window.TYPE_INPUT_METHOD}
             .map {bounds(it).top}.plus(bounds(win).bottom).min()*800/h
         val lines=StringBuilder()
+        val popup=!full(bounds(win))
+        if(popup)lines.append("Popup\n")
         var count=0
         var editor=false
-        fun visit(node:Node,depth:Int,parentScroll:Int=-1,navDepth:Int=0){
+        fun visit(node:Node,depth:Int,parentScroll:Int=-1,navDepth:Int=0,timeParent:String?=null){
+            val resource=node.viewIdResourceName?.substringAfterLast('/')
+            val timePart=when(resource){
+                "material_hour_text_input"->"hour_input"
+                "material_minute_text_input"->"minute_input"
+                else->timeParent
+            }
             var nestedParent=parentScroll
             var childrenNav=(navDepth-1).coerceAtLeast(0)
             if(android.os.Build.VERSION.SDK_INT<33)check(node.refresh()){skyStaleFrame}
@@ -199,7 +244,17 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                     }
                 }
                 // Use a fixed role label. Never expose a query, address or placeholder.
-                val raw=if(search)"Search" else if(node.isEditable)"[input]" else node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}
+                val cell=webRole==null && node.isEnabled && node.packageName?.toString()==pkg && node.adapterCell()
+                val clockPart=if(popup && timePart!=null && node.isEnabled && node.isClickable && webRole==null &&
+                    (node.isEditable || node.className?.toString()=="android.view.View"))timePart else null
+                val raw=when {
+                    search->"Search"
+                    node.isEditable->if(clockPart!=null && node.inputType and android.text.InputType.TYPE_MASK_CLASS==android.text.InputType.TYPE_CLASS_NUMBER)
+                        node.text?.toString()?.takeIf {it.matches(number)} ?: "[input]" else "[input]"
+                    else->node.text?.toString().orEmpty().ifBlank {node.contentDescription?.toString().orEmpty()}.let {value->
+                        if(value.matches(number) && !cell && node.contentDescription?.contains(year)==true)node.contentDescription.toString() else value
+                    }
+                }
                 check(!sensitiveLabel.containsMatchIn(raw)){"敏感页面已停止操作"}
                 val r=Rect().also {node.getBoundsInScreen(it)}
                 val box=Rect(r.left*480/w,r.top*800/h,r.right*480/w,r.bottom*800/h)
@@ -245,9 +300,22 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                             node.collectionItemInfo!=null && node.extras.getCharSequence("AccessibilityNodeInfo.roleDescription")?.toString()?.lowercase() in setOf("tab","标签","标签页","选项卡"),raw)
                     val role=when {
                         tab->if(node.isSelected)"activeTab" else "tab"
-                        !node.isClickable || !node.isEnabled || webRole=="heading"->"view"
+                        (!node.isClickable && !cell) || !node.isEnabled || webRole=="heading"->"view"
                         webRole=="link"->"link"
                         else->"button"
+                    }
+                    if(webRole==null && node.packageName?.toString()==pkg && node.isEnabled){
+                        val area="[${box.left},${box.top},${box.right},${box.bottom}]"
+                        val kind=node.className?.toString()?.substringAfterLast('.')
+                        if(kind=="Spinner" || kind=="Dropdown"){
+                            val field=SkyChoice.field(resource,node.hintText?.toString(),node.contentDescription?.toString())
+                            lines.append("Spinner $area"+(field?.let {" $it"} ?: "")+"\n")
+                        }
+                        if(kind=="RadioButton")lines.append("Radio $area\n")
+                        val part=clockPart ?: resource?.takeIf {it in pickerParts && !node.isEditable}
+                        if(part!=null)lines.append("PickerPart $area $part\n")
+                        if(!tab && (node.isSelected || clockPart!=null && node.isEditable && node.isFocused))
+                            lines.append("Selected $area\n")
                     }
                     if(empty && webRole=="searchBox")lines.append("Empty web search\n")
                     lines.append("$role [${box.left},${box.top},${box.right},${box.bottom}] ")
@@ -264,7 +332,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             }
             for(i in 0 until node.childCount){
                 val child=if(prefetch && android.os.Build.VERSION.SDK_INT>=33)node.getChild(i,flags) else node.getChild(i)
-                child?.let {visit(it,depth+1,nestedParent,childrenNav)}
+                child?.let {visit(it,depth+1,nestedParent,childrenNav,timePart)}
             }
         }
         visit(root,0)
@@ -273,6 +341,11 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     }
     override suspend fun skyObserve(pkg:String,uid:Int,key:String):String {
         var frame=inspect(pkg,uid,key)
+        if(timeWindow!=key && frame.controls.startsWith("Popup\n") &&
+            " material_timepicker_mode_button" in frame.controls && " material_timepicker_ok_button" in frame.controls){
+            timeWindow=key
+            frame=inspect(pkg,uid,key)
+        }
         // WindowManager can still animate the launch after the app takes focus.
         // Settle the first observation locally before spending a model round.
         // The editor may gain focus one layout before the IME changes the
@@ -295,6 +368,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val id=UUID.randomUUID().toString()
         pending.set(Pending(id,frame))
         return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
+            .put("ime",service.windows.any {it.type==Window.TYPE_INPUT_METHOD && bounds(it).height()>size.y/8})
             .put("editor",frame.editor).put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
     }
     suspend fun visualTap(ticket:String,x:Int,y:Int,image:String,visual:SkyVisual){
@@ -319,7 +393,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val fresh=inspect(f.pkg,f.uid,f.key,scroll){node,box->
             if(op==1 && box.contains(x,y) && node.formLabel()!=null)fields.add(node)
             if(when(op){
-                1->box.contains(x,y) && node.isClickable && box.top>=f.top && box.bottom<=f.bottom &&
+                1->box.contains(x,y) && (node.isClickable || node.adapterCell()) && box.top>=f.top && box.bottom<=f.bottom &&
                     node.extras.getString("AccessibilityNodeInfo.chromeRole")!="heading"
                 3->node.isEditable && node.isFocused
                 else->false
@@ -342,7 +416,8 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                     }
                 }
                 node==null->throw SkyUnsent()
-                node.extras.getString("AccessibilityNodeInfo.chromeRole") in setOf("link","searchBox")->{
+                node.adapterCell() && node.actionList.none {it.id==Node.ACTION_CLICK} ||
+                    node.extras.getString("AccessibilityNodeInfo.chromeRole") in setOf("link","searchBox")->{
                     // Some virtual web nodes acknowledge ACTION_CLICK without
                     // activation. Select one dispatch method, never replay it.
                     check(targets.size==1 && node.isVisibleToUser && node.isEnabled)
@@ -376,7 +451,12 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             3->{
                 val field=targets.singleOrNull()
                 val label=field?.formLabel()
-                if(field==null || label==null)field?.insertSkyText(text)
+                if(field!=null && text.matches(number) && f.controls.startsWith("Popup\n") &&
+                    " material_timepicker_ok_button" in f.controls && " material_timepicker_cancel_button" in f.controls &&
+                    field.inputType and android.text.InputType.TYPE_MASK_CLASS==android.text.InputType.TYPE_CLASS_NUMBER &&
+                    generateSequence(field.parent){it.parent}.take(4).any {it.viewIdResourceName?.substringAfterLast('/') in setOf("material_hour_text_input","material_minute_text_input")}){
+                    field.performAction(Node.ACTION_SET_TEXT,Bundle().apply {putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)})
+                }else if(field==null || label==null)field?.insertSkyText(text)
                 else {
                     // Never overwrite an existing value. An uncertain dispatch is
                     // reconciled only by observing, never by resending the text.

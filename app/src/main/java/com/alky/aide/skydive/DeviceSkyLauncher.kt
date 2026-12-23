@@ -36,7 +36,7 @@ internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
     val chatModel:String=model,val channel:String="自动",val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
     val accessibility:Boolean=false,val binding:SkyBinding?=null,val plans:Boolean=false,val streamPlans:Boolean=true,
-    val controlsOnly:Boolean=true,val windowFallback:Boolean=false,val clientFactory:((Boolean)->TurnEngine)?=null,
+    val controlsOnly:Boolean=true,val windowFallback:Boolean=false,val canvasClick:Boolean=false,val clientFactory:((Boolean)->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
     })
@@ -115,7 +115,7 @@ private fun List<SkyTarget>.appMentions(task:String):List<AppMention> {
 }
 internal fun List<SkyTarget>.requestedApps(task:String)=appMentions(task).mapNotNull {it.target}.distinctBy {it.pkg}
 internal fun List<SkyTarget>.firstRequestedApp(task:String)=appMentions(task).firstOrNull()?.target
-private val inAppAction=Regex("""查看|提取|找到|识别|列出|填写|填入|新建|创建|记录|添加|搜索|搜一下|查找|查询|浏览|切换|点击|点按|计算|算出|找出|打开|启动|进入|读取|看看|查一下|输入|对比|比较|翻页|滑动|滚动|\b(?:search|find|read|look up|compare|browse|check|show|scroll|tap|open|launch|switch|go to|fill|create|draft)\b""",RegexOption.IGNORE_CASE)
+private val inAppAction=Regex("""画一个点|画个点|点一下|标一个点|查看|提取|找到|识别|列出|填写|填入|新建|创建|记录|添加|搜索|搜一下|查找|查询|浏览|切换|点击|点按|计算|算出|找出|打开|启动|进入|读取|看看|查一下|输入|对比|比较|翻页|滑动|滚动|\b(?:search|find|read|look up|compare|browse|check|show|scroll|tap|open|launch|switch|go to|fill|create|draft)\b""",RegexOption.IGNORE_CASE)
 private val noteDelivery=Regex("""保存到|粘贴到|存到|写入|存入|记录到|整理到|写到|保存在|(?:整理|制作|生成|写|创建|做|准备|新建).{0,100}(?:一篇|一份|一则|图文|带图|配图|新笔记)""")
 internal fun List<SkyTarget>.externalNoteTask(text:String):Boolean =
     ResearchGoal.onDevice(text) && (noteDelivery.containsMatchIn(maskLiterals(text)) || appMentions(text).isEmpty())
@@ -212,6 +212,7 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
     return prefs.phoneAccess()==(if(readOnly)phoneWatch else phoneControl) &&
         prefs.getString("phone.channel","自动")==channel && prefs.controlsOnly()==controlsOnly &&
         (!accessibility || !controlsOnly || (prefs.getString("phone.windowVision","off")=="on")==windowFallback) &&
+        (!windowFallback || (prefs.getString("phone.canvasClick","off")=="on")==canvasClick) &&
         prefs.getString("url","")==endpoint && prefs.getString("modelEngine",ModelEngine.Native.name)==engine.name &&
         prefs.getString("chatModel",prefs.getString("model","").orEmpty().ifBlank {offlineModel})==chatModel &&
         (!voice || prefs.getString("phone.voice","off")=="on") &&
@@ -315,6 +316,7 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
                 lowEffort="low" in effortLevels && settings.getString("phone.low."+chatDigest("$engine:$endpoint:$model"),"off")=="on",
                 realtime=live,quickTap=quick,bargeIn=voice && SpeechOptions(context).preferred==SpeechEngine.Vosk && settings.getString("phone.barge","off")=="on",
                 controlsOnly=settings.controlsOnly(),accessibility=channel=="无障碍",binding=binding,
+                canvasClick=settings.getString("phone.canvasClick","off")=="on",
                 windowFallback=channel=="无障碍" && settings.controlsOnly() && settings.getString("phone.windowVision","off")=="on",streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
                 plans=settings.getString("phone.plan","on")=="on" && configured && (channel!="无障碍" || settings.controlsOnly()) && !readOnly)
             if(research){

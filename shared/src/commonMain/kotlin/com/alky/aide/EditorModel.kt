@@ -30,7 +30,14 @@ fun replaceAt(source:String,line:Int,column:Int,before:String,after:String,ignor
     val end=source.indexOf('\n',start).let {if(it<0)source.length else it}
     require(column-1<=end-start){"列号已失效，请重新查找"}
     val at=start+column-1
-    require(source.regionMatches(at,before,0,before.length,ignoreCase)){"源码已变化，请重新查找"}
+    require(source.regionMatches(at,before,0,before.length,ignoreCase)){
+        // Report a unique same-line match, but do not silently retarget an edit.
+        val row=source.substring(start,end)
+        val match=row.indexOf(before,ignoreCase=ignoreCase)
+        if(match>=0 && row.lastIndexOf(before,ignoreCase=ignoreCase)==match)
+            "位置不匹配，未修改。原文在第 $line 行第 ${match+1} 列唯一匹配，请核对后使用该位置。"
+        else "源码已变化，请重新查找"
+    }
     return source.replaceRange(at,at+before.length,after)
 }
 

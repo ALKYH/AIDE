@@ -14,7 +14,16 @@ internal fun phoneArguments(args:JSONObject):Pair<String,String>{
     return task to app.trim()
 }
 
-internal val inspectTools = setOf("list_files","read_file","read_lines","search_source","git_status","git_diff",
+// Short examples are conditional on the actual tool grants. They contain
+// no application names, project data, shell snippets or preapproved actions.
+internal fun toolExamples(tools:Set<String>)=buildList {
+    if("build_apk" in tools)add("Broken preview: reproduce with build_apk, read the compiler error and relevant code, fix the cause and rebuild. The lightweight Java compiler needs explicit final on local variables captured by anonymous listeners. Finish ALL file creation before the final build. Any later write makes the artifact stale. Verify assets with read-only inspection, never create temporary validation files. Distinguish successful compilation from installation and actual device testing.")
+    if(inspectApkTool in tools)add("Review an owned APK: inspect_apk on the requested file (empty path for the current artifact). Summarize evidence and any gaps in sampled DEX and resources. Do not run the APK for static analysis.")
+    if("inspect_asset" in tools && "transform_media" in tools)add("For a document or thumbnail: inspect existing input, create a new output, inspect the saved result and report actual properties. Metadata alone does not verify content.")
+    if(termuxPackagesTool in tools)add("For requested Termux dependencies, check first, install only missing packages and verify readiness. Termux and built-in Bash have separate environments.")
+}.joinToString("\n")
+
+internal val inspectTools = setOf("inspect_asset",inspectApkTool,"list_files","read_file","read_lines","search_source","git_status","git_diff",
     "list_artifacts","inspect_release","read_test_results")
 internal val kotlinRunTools = setOf("list_files","write_file","gradle_build","install_apk")
 internal fun modelTools(enabled:Set<String>,mode:AgentMode):Set<String> =
@@ -103,6 +112,13 @@ internal fun Workspace.inspectTool(name: String, args: JSONObject): String = whe
     }
     "list_artifacts" -> (if(preferences.getString("projectType","")=="apk")listOf(rebuiltApk)
         else if(isRepository)repoApks() else listOf(artifact,gradleRelease)).filter {it.isFile}
-        .joinToString("\n") {"${it.name} · ${it.length()} bytes"}.ifEmpty {"没有构建产物"}
+        .joinToString("\n") {file->
+            val hint=when{
+                file!=artifact->""
+                !readyToInstall->" · 旧产物，工作区已变化，请构建后再验收"
+                else->" · 轻量构建产物，分析时使用 inspect_apk(path=\"\")"
+            }
+            "${file.name} · ${file.length()} bytes$hint"
+        }.ifEmpty {"没有构建产物"}
     else -> error("未知检查工具")
 }
