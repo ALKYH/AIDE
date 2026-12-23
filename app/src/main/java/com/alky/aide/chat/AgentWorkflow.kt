@@ -17,9 +17,10 @@ internal fun phoneArguments(args:JSONObject):Pair<String,String>{
 // Short examples are conditional on the actual tool grants. They contain
 // no application names, project data, shell snippets or preapproved actions.
 internal fun toolExamples(tools:Set<String>)=buildList {
+    if("replace_at" in tools)add("For a known unique source snippet use replace_at with both coordinates 0, verbatim before and the replacement after. If ambiguous, extend the snippet with surrounding lines.")
     if("build_apk" in tools)add("Broken preview: reproduce with build_apk, read the compiler error and relevant code, fix the cause and rebuild. The lightweight Java compiler needs explicit final on local variables captured by anonymous listeners. Finish ALL file creation before the final build. Any later write makes the artifact stale. Verify assets with read-only inspection, never create temporary validation files. Distinguish successful compilation from installation and actual device testing.")
     if(inspectApkTool in tools)add("Review an owned APK: inspect_apk on the requested file (empty path for the current artifact). Summarize evidence and any gaps in sampled DEX and resources. Do not run the APK for static analysis.")
-    if("inspect_asset" in tools && "transform_media" in tools)add("For a document or thumbnail: inspect existing input, create a new output, inspect the saved result and report actual properties. Metadata alone does not verify content.")
+    if("inspect_asset" in tools && "transform_media" in tools)add("For a document or thumbnail: use inspect_asset for input, then create a new output. Use the verified receipt for properties, inspect_asset again only for content or missing information. Never use read_file on binary assets.")
     if(termuxPackagesTool in tools)add("For requested Termux dependencies, check first, install only missing packages and verify readiness. Termux and built-in Bash have separate environments.")
 }.joinToString("\n")
 

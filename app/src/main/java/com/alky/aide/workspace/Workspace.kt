@@ -10,6 +10,7 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.zip.*
+import kotlin.concurrent.write
 
 internal data class OpenProject(val workspace:Workspace,val path:String,val source:String)
 
@@ -37,6 +38,12 @@ class Workspace(val context: Context, val projectId:String = "default") {
     val artifact = File(File(context.filesDir,if(projectId=="default") "releases" else "releases/$projectId").apply { mkdirs() }, "作品.apk")
     private val currentBuild = File(projectDir,"current-build")
     val readyToInstall get() = artifact.isFile && currentBuild.isFile
+
+    // Older builds use an empty marker. Never infer verification for those.
+    internal fun previewReceipt():String {
+        if(!readyToInstall || currentBuild.length() !in 1..8192L)return ""
+        return try {currentBuild.readText()}catch(_:java.io.IOException){""}
+    }
     val hasPreviousBuild get() = artifact.isFile || (projectId=="default" && File(context.filesDir,"作品.apk").isFile)
     val isRepository get() = File(root,".git").isDirectory
     init {
@@ -71,15 +78,49 @@ class Workspace(val context: Context, val projectId:String = "default") {
         val s=f.startWrite()
         try { s.write(data.toByteArray()); f.finishWrite(s) } catch(e:Exception){ f.failWrite(s); throw e }
     }
-    fun requiresGradle() = names().any { it.endsWith(".kt") || it.endsWith(".java") && it != "Preview.java" }
+    fun requiresGradle() = requiresGradle(names())
+    private fun requiresGradle(files:List<String>) = files.any { it.endsWith(".kt") || it.endsWith(".java") && it != "Preview.java" }
     fun invalidateBuild() {
         if (currentBuild.exists()) check(currentBuild.delete()) { "无法更新构建状态" }
     }
 
-    @Synchronized fun build(): File {
-        check(!requiresGradle()) { "工程含 Kotlin 或多文件 Java 源码，请在产出页选择 Gradle 构建。" }
-        val native = file("Preview.java").takeIf { it.exists() }?.let { nativeDex(it,buildCache) }
+    fun build():File {
+        buildWithReceipt()
+        return artifact
+    }
+
+    internal fun buildWithReceipt():String=checkoutLock.write {
+        synchronized(this){buildPreview()}
+    }
+
+    private fun buildPreview():String {
+        check(WorkspaceStorage.prefs(context).getString("root.$projectId",null)==root.path){"工作区位置已改变，请重新打开"}
+        invalidateBuild()
+        val files=names()
+        check(!requiresGradle(files)) { "工程含 Kotlin 或多文件 Java 源码，请在产出页选择 Gradle 构建。" }
+        val native=if("Preview.java" in files)nativeDex(file("Preview.java"),buildCache) else null
         val raw=File(buildCache,"unsigned.apk")
+        val output=File(projectDir,"pending.apk")
+        val marker=File(projectDir,"pending-receipt")
+        try {
+            val assets=packPreview(raw,native,files)
+            // Rewriting ZIP entries drops their original alignment padding. Android
+            // 11+ rejects an unaligned resources.arsc even with a valid signature.
+            sign(raw,output,29,align=true)
+            val receipt=PreviewIntegrity.verify(output,assets,native!=null)
+            marker.writeText(receipt)
+            android.system.Os.rename(output.path,artifact.path)
+            android.system.Os.rename(marker.path,currentBuild.path)
+            return receipt
+        } finally {
+            marker.delete()
+            output.delete()
+            raw.delete()
+        }
+    }
+
+    private fun packPreview(raw:File,native:File?,files:List<String>):Map<String,PreviewIntegrity.Asset>{
+        val assets=mutableMapOf<String,PreviewIntegrity.Asset>()
         ZipOutputStream(raw.outputStream().buffered()).use { out ->
             ZipInputStream(context.assets.open("runtime.bin")).use { input ->
                 while(true) {
@@ -93,18 +134,21 @@ class Workspace(val context: Context, val projectId:String = "default") {
             if(native!=null) {
                 out.putNextEntry(ZipEntry("classes2.dex")); native.inputStream().use {it.copyTo(out)}; out.closeEntry()
             }
-            for (name in names().filterNot { it.endsWith(".java") }) {
-                out.putNextEntry(ZipEntry("assets/"+name)); file(name).inputStream().use {it.copyTo(out)}; out.closeEntry()
+            for(name in files){
+                if(name.endsWith(".java"))continue
+                val entry=ZipEntry("assets/$name")
+                out.putNextEntry(entry)
+                val input=file(name)
+                val length=input.length()
+                val copied=input.inputStream().use {it.copyTo(out)}
+                out.closeEntry()
+                check(copied==length && entry.size==length){"资源在打包期间发生变化，请重新构建"}
+                assets[name]=PreviewIntegrity.Asset(length,entry.crc)
             }
         }
-        val output=File(projectDir,"pending.apk")
-        // Rewriting ZIP entries drops their original alignment padding. Android
-        // 11+ rejects an unaligned resources.arsc even with a valid signature.
-        sign(raw,output,29,align=true)
-        android.system.Os.rename(output.path,artifact.path)
-        currentBuild.createNewFile()
-        return artifact
+        return assets
     }
+
     val gradleRelease get() = File(artifact.parentFile,"release.apk")
     fun chatRelease(id:String) = File(artifact.parentFile,"chat-${java.util.UUID.fromString(id)}.apk")
 
@@ -122,16 +166,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
                 input.outputStream().use { source.copyTo(it) }
             }
             if (digest != null) {
-                val sha = java.security.MessageDigest.getInstance("SHA-256")
-                input.inputStream().use { stream ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        sha.update(buffer,0,count)
-                    }
-                }
-                require(sha.digest().joinToString("") { "%02x".format(it) } == digest) { "APK 与本次 Gradle 回执的 SHA-256 不符" }
+                require(apkFileSha256(input) == digest) { "APK 与本次 Gradle 回执的 SHA-256 不符" }
             }
             val pkg = context.packageManager.getPackageArchiveInfo(input.path,0)
                 ?: error("无法读取 APK 清单")

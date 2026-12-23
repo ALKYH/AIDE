@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 internal enum class ExecutionAccess(val label:String,val summary:String){
     Restricted("限制访问","常规读取直接执行，修改、命令和构建等操作需要授权。"),
-    Auto("自动审批","本机逐条检查。明确安全的查询直接执行，无法判断时请求单次确认。"),
+    Auto("自动审批","本机逐条检查。可按文件授权修改、按对话授权轻量构建。其他不确定的命令逐次询问。"),
     Full("完全访问","当前会话内已启用的工具免审批。明确禁止的操作仍会被拦截。")
 }
 
@@ -132,8 +132,8 @@ internal data class ToolReviewPolicy(
         // Sensitive names and explicit Ask rules are never reusable.
         if(id=="create_document" && baseline.canRemember && rule(id)==ToolRule.Default)
             return ReviewResult(ReviewEffect.Allow,"只在工作区新建文档，禁止覆盖文件。")
-        if(id in setOf("inspect_asset","transform_media",inspectApkTool) && baseline.canRemember)
-            return baseline
+        if(baseline.canRemember && id in setOf("inspect_asset","transform_media",inspectApkTool,
+                "write_file","replace_at","build_apk"))return baseline
         if(rule(id)==ToolRule.Default && id in setOf("checkpoint_goal","sandbox_close"))
             return ReviewResult(ReviewEffect.Allow,"仅更新本地任务状态或结束调试。")
         return ask("自动审批无法确定本次操作的影响，请核对后决定。\n"+baseline.reason)

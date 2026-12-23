@@ -917,6 +917,7 @@ class Studio:ComponentActivity(){
                         }
                     }
                     turnEngine=agent
+                    var retryingBatch=false
                     while(true){
                         kotlinx.coroutines.yield()
                         sky?.checkLive()
@@ -938,6 +939,22 @@ class Studio:ComponentActivity(){
                             else -> localStep(history,attached){assets.open("starter/Preview.kt").bufferedReader().use{it.readText()}}
                         }}
                         if(agent is Agent)usage=agent.lastUsage
+                        val nativeArgs=if(agent is Agent && sky==null){
+                            try {
+                                withContext(Dispatchers.Default){nativeToolArguments(answer)}
+                            }catch(e:InvalidToolBatch){
+                                reveal=null
+                                if(retryingBatch)error("模型连续返回无效工具请求，本批未执行。"+e.message)
+                                retryingBatch=true
+                                phase="修正工具请求"
+                                // No call in this malformed batch has run. Keep the
+                                // broken envelope out of chat and out of the next API request.
+                                history.put(msg("system","上一批请求格式无效，整批均未执行。"+e.message+
+                                    "。请按工具规范重新提交该批，使用唯一的调用 ID，不要重复先前已完成的操作。"))
+                                continue
+                            }
+                        }else null
+                        retryingBatch=false
                         history.put(answer)
                         if(!answer.isNull("content") && answer.optString("content").isNotEmpty()){
                             reveal=if(chatVisible())marker else null
@@ -962,7 +979,7 @@ class Studio:ComponentActivity(){
                         for(i in 0 until calls.length()){
                             ensureActive()
                             val call=calls.getJSONObject(i);val fn=call.getJSONObject("function");val name=fn.getString("name")
-                            val args=JSONObject(fn.getString("arguments"))
+                            val args=nativeArgs?.get(i) ?: JSONObject(fn.getString("arguments"))
                             val card=timeline.startCall(name,if(sky==null)args else JSONObject(),turn)
                             if(chatVisible() && trace=="开"){
                                 toolCues.add(card)
@@ -1090,7 +1107,7 @@ class Studio:ComponentActivity(){
                                 append("助手 · "+result.removePrefix("助手 · "))
                                 return@launch
                             }
-                            val result=runCatching {
+                            val execution=runCatching {
                                 when(name){
                                     askUserTool -> {
                                         check(interaction)
@@ -1148,19 +1165,22 @@ class Studio:ComponentActivity(){
                                         "${it.path}:${it.line}:${it.column}  ${it.message}"
                                     }.ifEmpty {"没有匹配的源码"}
                                     "replace_at" -> {
+                                        validateEdit(name,args)
                                         val target=args.getString("path")
                                         flushEditor()
-                                        val before=ws.readSource(target)
-                                        val updated=replaceAt(before,args.getInt("line"),args.getInt("column"),args.getString("before"),args.getString("after"))
-                                        val proposal=reviewChange(target,before,updated)
+                                        val before=withContext(Dispatchers.IO){ws.readSource(target)}
+                                        val change=withContext(Dispatchers.Default){sourceReplacement(before,args)}
+                                        val updated=change.text
+                                        val proposal="实际位置 · 第 ${change.line} 行第 ${change.column} 列\n"+reviewChange(target,before,updated)
                                         val ok=reviewCall(name,args,proposal,projectTitle) && name in currentGrants()
                                         if(!ok)"用户已拒绝" else {
                                             check(exactProjectPath(target)){"文件路径已变化"}
                                             flushEditor()
                                             check(ws.readSource(target)==before){"文件在确认期间已变化，请重新查找"}
+                                            if(before==updated)return@runCatching "内容相同，文件未变化"
                                             withContext(Dispatchers.IO){snapshots.write(thread,turn,target,before,updated){ws.write(target,updated)}}
                                             if(path==target){edits.record(before,updated);source=updated;dirty=false}
-                                            revision++;"已修改 "+target+" · 第 "+args.getInt("line")+" 行"
+                                            revision++;"已修改 "+target+" · 第 "+change.line+" 行第 "+change.column+" 列"
                                         }
                                     }
                                     "read_test_results" -> prefs.getString("repoTestResult","该项目尚无测试结果").orEmpty()
@@ -1218,7 +1238,8 @@ class Studio:ComponentActivity(){
                                     }
                                     "write_file","build_apk","install_apk","gradle_build" -> {
                                         val edit=name=="write_file"
-                                        val target=args.optString("path");val data=args.optString("content")
+                                        if(edit)validateEdit(name,args)
+                                        val target=args.optString("path");val data=if(edit)args.getString("content") else ""
                                         if(edit)flushEditor()
                                         val previous=if(edit && ws.file(target).exists())ws.readSource(target) else null
                                         val proposal=when(name) {
@@ -1233,6 +1254,7 @@ class Studio:ComponentActivity(){
                                             flushEditor()
                                             val current=if(ws.file(target).exists())ws.readSource(target) else null
                                             check(current==previous){"文件在确认期间已变化，请重新读取"}
+                                            if(current==data)return@runCatching "内容相同，文件未变化"
                                             withContext(Dispatchers.IO){snapshots.write(thread,turn,target,previous,data){ws.write(target,data)}}
                                             if(path==target){edits.record(source,data);source=data;dirty=false}
                                             revision++;"已保存 "+target
@@ -1247,14 +1269,22 @@ class Studio:ComponentActivity(){
                                                 "任务已提交，可查看构建日志。"
                                                 }
                                             }
-                                            else -> {withContext(Dispatchers.IO){ws.build()}; revision++; "APK 构建完成"}
+                                            else -> {
+                                                try {withContext(Dispatchers.IO){ws.buildWithReceipt()}}
+                                                finally {revision++}
+                                            }
                                         }
                                     }
                                     else -> "未知工具"
                                 }
-                            }.getOrElse { if(it is CancellationException)throw it; "失败："+it.message }
+                            }
+                            val result=execution.getOrElse {
+                                if(it is CancellationException)throw it
+                                if(it is org.json.JSONException)"失败：工具参数与预期格式不符" else "失败："+it.message
+                            }
                             if(mode==AgentMode.GOAL && local)checkpoint=(name+" · "+result).take(420)
                             val outcome=when{
+                                execution.isSuccess && name in setOf("read_file","read_lines")->"ok"
                                 result.startsWith("失败：") || (name in setOf("gradle_build","run_project_tests","sandbox_build") && prefs.getString("repoState","")=="failed")->"failed"
                                 result=="用户已拒绝"->"stopped"
                                 else->"ok"
@@ -1433,7 +1463,7 @@ class Studio:ComponentActivity(){
             if(tab!=2)return
             if(ws.isRepository)scope.launch {try{repositoryJob(test)}catch(e:Exception){status=e.localizedMessage.orEmpty()}}
             else if(ws.requiresGradle() || packaging=="Gradle"){setup=false;confirmGradle=true}
-            else scope.launch {busy=true;try{withContext(Dispatchers.IO){ws.build()};revision++;status="构建成功"}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}}
+            else scope.launch {busy=true;try{try {withContext(Dispatchers.IO){ws.build()}}finally{revision++};status="构建成功"}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}}
         }
         DialogRequest(editorCommand.takeIf(String::isNotEmpty)){command->
             if(command=="搜索项目内容")SearchProjectDialog(ws,{editorCommand=""}){hit->
@@ -1837,7 +1867,14 @@ class Studio:ComponentActivity(){
                         val engine=if(gradleOnly)"Gradle" else packaging
                         val full=engine=="Gradle"
                         val gradleJob by pref(prefs,"chatBuildId","")
-                        val terminal=if(!full)TerminalSource("轻量构建") else TerminalSource("Gradle 构建",jobLog,gradleJob,chatBuildState=="building"){
+                        val terminal=if(!full){
+                            val verified by key(ws,revision){
+                                produceState(""){
+                                    value=withContext(Dispatchers.IO){ws.previewReceipt()}
+                                }
+                            }
+                            TerminalSource("轻量构建",verified)
+                        } else TerminalSource("Gradle 构建",jobLog,gradleJob,chatBuildState=="building"){
                             if(chatBuildState=="building" && gradleJob.isNotBlank())ws.context.externalMediaDirs.firstOrNull()?.let {
                                 java.io.File(it,"build-results/"+java.util.UUID.fromString(gradleJob)+".log")
                             } else null
@@ -1875,7 +1912,7 @@ class Studio:ComponentActivity(){
                                     WorkbenchButton({settingsPage="Termux";navigate(3)}){Text("Termux 环境")}
                                     if(jobLog.isNotBlank())Text(jobLog.lineSequence().first(),style=MaterialTheme.typography.bodySmall)
                                     if(chatBuildState=="failed" && !prefs.getBoolean("chatBuildInstall",true))Text(prefs.getString("chatBuildMessage","").orEmpty(),color=MaterialTheme.colorScheme.error)
-                                }else WorkbenchButton({busy=true;scope.launch {try{withContext(Dispatchers.IO){ws.build()};status="构建成功";revision++}catch(e:Exception){status="构建失败："+e.message}finally{busy=false}}},enabled=!busy,emphasis=WorkbenchEmphasis.Primary){Text("构建 APK")}
+                                }else WorkbenchButton({busy=true;scope.launch {try{try {withContext(Dispatchers.IO){ws.build()}}finally{revision++};status="构建成功"}catch(e:Exception){status="构建失败："+e.message}finally{busy=false}}},enabled=!busy,emphasis=WorkbenchEmphasis.Primary){Text("构建 APK")}
                             },sign={shown->
                                 val full=shown!=BuildTemplate.Light
                                 val release=shown==BuildTemplate.Release

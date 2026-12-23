@@ -15,7 +15,7 @@ class WorkspaceAssetsTest {
     @Test fun documentEscapesUserTextAndReadsParagraphs(){
         val file=temp.newFile("note.docx")
         val body="# 今日记录\r\n东站 & 西站 <12> 🙂\r\n保留文字"
-        OfficeAssets.create(file,"docx",WorkspaceAssets.documentText(body))
+        assertEquals("DOCX · 3 段",OfficeAssets.create(file,"docx",WorkspaceAssets.documentText(body)))
         assertEquals("今日记录\n东站 & 西站 <12> 🙂\n保留文字",OfficeAssets.inspect(file,"docx"))
         ZipFile(file).use {archive->
             assertNotNull(archive.getEntry("[Content_Types].xml"))
@@ -34,7 +34,7 @@ class WorkspaceAssetsTest {
     @Test fun worksheetHandlesLeadingZerosUnicodeAndFormulasAsText(){
         val file=temp.newFile("ledger.xlsx")
         val content="名称\t编号\t金额\t备注\n甲 & 乙\t007\t-5.5\t=SUM(A1:A3)"
-        OfficeAssets.create(file,"xlsx",content)
+        assertEquals("XLSX · 2 行",OfficeAssets.create(file,"xlsx",content))
         assertEquals("工作表 1\n"+content,OfficeAssets.inspect(file,"xlsx"))
         ZipFile(file).use {archive->
             val xml=archive.getInputStream(archive.getEntry("xl/worksheets/sheet1.xml")).bufferedReader().use {it.readText()}
@@ -92,5 +92,16 @@ class WorkspaceAssetsTest {
         assertEquals(1000 to 6200,WorkspaceAssets.clipRange("1000-6200"))
         for(input in listOf("-1-400","2-2","1","2000-1000","0-99999999999999"))
             assertTrue(runCatching {WorkspaceAssets.clipRange(input)}.isFailure)
+    }
+
+    @Test fun createdOfficeReceiptsCountBeyondPreviewLimitWithoutReturningContents(){
+        val root=temp.newFolder()
+        val content="私有字段".repeat(3400)+"\n\n末行\n"
+        for((type,summary) in listOf("xlsx" to "XLSX · 3 行","docx" to "DOCX · 4 段")){
+            val receipt=WorkspaceAssets.publish(root,"data.$type"){OfficeAssets.create(it,type,content)}
+            assertTrue(receipt.startsWith("已创建并核验 data.$type · $summary · "))
+            assertFalse("私有字段" in receipt || "末行" in receipt)
+            assertTrue("预览已截断" in OfficeAssets.inspect(File(root,"data.$type"),type))
+        }
     }
 }

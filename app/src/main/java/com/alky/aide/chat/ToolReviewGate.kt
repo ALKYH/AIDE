@@ -53,21 +53,49 @@ internal data class ReviewEntry(val timestamp:Long,val id:String,val outcome:Rev
 // A fresh object belongs to one open conversation and permission configuration.
 // No grants are serialized or shared with a manual terminal or device session.
 internal class ConversationGrants {
-    private val allowed=mutableStateMapOf<String,ToolReviewPolicy>()
+    private val allowed=mutableStateMapOf<GrantScope,ToolReviewPolicy>()
+    var revision=0
+        private set
     var active=true
         private set
-    val titles get()=allowed.keys.mapNotNull {reviewTool(it)?.title}
-    fun contains(name:String,policy:ToolReviewPolicy)=active && allowed[name]==policy
-    fun remember(name:String,policy:ToolReviewPolicy){if(active)allowed[name]=policy}
-    fun clear()=allowed.clear()
+    val scopes get()=allowed.keys.sortedWith(compareBy(GrantScope::tool,GrantScope::path))
+    fun revoke(scope:GrantScope){if(allowed.remove(scope)!=null)revision++}
+    fun contains(scope:GrantScope,policy:ToolReviewPolicy)=active && allowed[scope]==policy
+    fun remember(scope:GrantScope,policy:ToolReviewPolicy){if(active)allowed[scope]=policy}
+    fun clear(){revision++;allowed.clear()}
     fun close(){active=false;clear()}
 }
+// Permission decisions are still made per call. Reuse needs the same policy,
+// conversation, access mode, tool and (for automatic code edits) exact path.
+internal data class GrantScope(val tool:String,val access:ExecutionAccess,val path:String?=null){
+    val title get()=reviewTool(tool)?.title ?: tool
+    val summary get()=when{
+        path!=null->visibleArgument(path)
+        tool=="build_apk"->"仅限当前项目的轻量构建和签名"
+        else->"限本对话内此工具"
+    }
+    val explanation get()=when{
+        path!=null->"持续授权只对当前工具和文件「"+visibleArgument(path)+"」生效。"
+        tool=="build_apk"->"持续授权允许反复构建并签名当前项目，不含安装和 Gradle 脚本。"
+        else->"对话授权仅限此工具，后续参数可能不同。"
+    }
+    companion object {
+        fun forCall(name:String,args:JSONObject,access:ExecutionAccess):GrantScope? {
+            if(access!=ExecutionAccess.Auto || name !in setOf("write_file","replace_at"))return GrantScope(name,access)
+            val path=args.opt("path") as? String ?: return null
+            if(path.isBlank() || path.any {Character.getType(it)==Character.FORMAT.toInt()})return null
+            return GrantScope(name,access,path)
+        }
+    }
+}
+
 internal val LocalConversationGrants=staticCompositionLocalOf<ConversationGrants?> {null}
 
 internal enum class ReviewChoice { Reject, Once, Conversation }
 internal class ToolReviewPrompt(
-    val tool:ReviewTool,val project:String,val reason:String,val preview:String,val canRemember:Boolean
+    val tool:ReviewTool,val project:String,val reason:String,val preview:String,val scope:GrantScope?
 ){
+    val canRemember get()=scope!=null
     val answer=CompletableDeferred<ReviewChoice>()
 }
 
@@ -169,14 +197,15 @@ internal class ToolReviewGate(val settings:SharedPreferences){
                     }
                     ReviewEffect.Ask -> {
                         // Always evaluate the current arguments before reusing consent.
-                        val reusable=grants?.takeIf {result.canRemember}
-                        if(reusable?.contains(name,initial)==true){
+                        val scope=if(result.canRemember && grants!=null)GrantScope.forCall(name,args,access) else null
+                        val grantRevision=grants?.revision
+                        if(scope!=null && grants?.contains(scope,initial)==true){
                             log(name,ReviewOutcome.Conversation)
                             return@withLock true
                         }
                         val snapshot=args.toString()
                         val prompt=ToolReviewPrompt(checkNotNull(reviewTool(name)),visibleArgument(project),
-                            result.reason,reviewPreview(args,details),reusable!=null)
+                            result.reason,reviewPreview(args,details),scope)
                         pending=prompt
                         var outcome=ReviewOutcome.Cancelled
                         try {
@@ -187,9 +216,9 @@ internal class ToolReviewGate(val settings:SharedPreferences){
                                 accepted==ReviewChoice.Reject -> ReviewOutcome.Rejected
                                 revision!=version || args.toString()!=snapshot || policy()!=initial || grants?.active==false -> ReviewOutcome.Blocked
                                 accepted==ReviewChoice.Once -> ReviewOutcome.Approved
-                                reusable==null -> ReviewOutcome.Blocked
+                                scope==null || grants==null || grants.revision!=grantRevision -> ReviewOutcome.Blocked
                                 else -> {
-                                    reusable.remember(name,initial)
+                                    grants.remember(scope,initial)
                                     ReviewOutcome.Conversation
                                 }
                             }
@@ -226,12 +255,16 @@ internal class ToolReviewGate(val settings:SharedPreferences){
                     }
                     if(prompt.project.isNotBlank())Text("项目 · "+prompt.project,style=MaterialTheme.typography.bodyMedium)
                     Text(prompt.reason,style=MaterialTheme.typography.bodyMedium)
+                    prompt.scope?.let {scope->
+                        Text(scope.explanation+"切换对话或项目时失效，可在工具安全审查中撤销。",
+                            style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    }
                     if(prompt.preview.isNotBlank()){
                         Text(prompt.preview,Modifier.fillMaxWidth().background(colors.surfaceContainer,RoundedCornerShape(16.dp))
                             .padding(14.dp),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
                     }
-                    Text(if(prompt.canRemember)"对话授权仅限此工具，后续参数可能不同。切换对话或项目时失效，可在工具安全审查中撤销。"
-                        else "仅限本次操作。关闭弹窗即拒绝。",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    if(!prompt.canRemember)Text("仅限本次操作。关闭弹窗即拒绝。",
+                        style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 }
             },confirmButton={
                 Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){

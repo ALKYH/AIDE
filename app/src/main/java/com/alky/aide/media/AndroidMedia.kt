@@ -94,7 +94,12 @@ internal object AndroidMedia {
             }finally{page?.let {doc.finishPage(it)}}
             file.outputStream().buffered().use {doc.writeTo(it)}
         }finally{doc.close()}
-        return "PDF · $pages 页"
+        checkpoint()
+        return pdf(file){saved->
+            check(saved.pageCount==pages){"PDF 页数与写入结果不一致"}
+            saved.openPage(pages-1).use {check(it.width>0 && it.height>0){"PDF 末页无效"}}
+            "PDF · ${saved.pageCount} 页"
+        }
     }
 
     private inline fun <T> pdf(file:File,read:(PdfRenderer)->T):T=
@@ -138,12 +143,21 @@ internal object AndroidMedia {
             }
         }finally{metadata.release()}
     }
-    fun inspectVideo(file:File)=video(file){
+    fun inspectVideo(file:File,verifyFrame:Boolean=false)=video(file){
+        val mime=extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
         val w=extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) ?: error("没有视频轨道")
         val h=extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
         val duration=extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
         val rotation=extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: "0"
-        "${extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)} · $w × $h · $duration ms · 旋转 $rotation°"
+        if(verifyFrame){
+            checkpoint()
+            check(mime=="video/mp4" && (duration?.toLongOrNull() ?: 0L)>0){"MP4 格式或时长无效"}
+            val (width,height)=size(w.toInt(),h?.toIntOrNull() ?: 0,64)
+            val first=getScaledFrameAtTime(0L,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,width,height)
+                ?: error("MP4 首帧无法解码")
+            first.recycle()
+        }
+        "$mime · $w × $h · $duration ms · 旋转 $rotation°"+if(verifyFrame)" · 首帧可解码" else ""
     }
     private fun page(file:File,index:Int,edge:Int)=pdf(file){pdf->
         require(index in 1..pdf.pageCount){"页码应为 1 至 ${pdf.pageCount}"}
@@ -182,6 +196,8 @@ internal object AndroidMedia {
                 decoder.setTargetSize(w,h)
             }
         }
+        val width=bitmap.width
+        val height=bitmap.height
         try {
             checkpoint()
             val image=if(format==Bitmap.CompressFormat.JPEG && bitmap.hasAlpha()){
@@ -194,7 +210,17 @@ internal object AndroidMedia {
                 target.outputStream().buffered().use {check(image.compress(format,quality,it)){"图片编码失败"}}
             }finally{if(image!==bitmap)image.recycle()}
         }finally{bitmap.recycle()}
-        return inspectImage(target)
+        checkpoint()
+        // One small decode checks the encoded payload as well as its header.
+        // Keep ImageDecoder's default rejection of partial images.
+        val mime=if(type=="jpg")"image/jpeg" else "image/$type"
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(target)){decoder,info,_->
+            check(info.mimeType==mime && info.size.width==width && info.size.height==height){"图片格式或尺寸与编码结果不一致"}
+            val (w,h)=size(width,height,64)
+            decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSize(w,h)
+        }.recycle()
+        return "$mime · $width × $height"
     }
 
     /** No re-encoding. The first video sample must be a sync frame; report the actual start. */
@@ -259,7 +285,7 @@ internal object AndroidMedia {
                 require(frames>0){"区间内没有视频帧"}
                 muxer.stop()
             }finally{muxer.release()}
-            return "按关键帧截取 · 实际起点 ${actual/1000} ms，指定终点 $endMs ms\n"+inspectVideo(target)
+            return inspectVideo(target,verifyFrame=true)+" · 实际起点 ${actual/1000} ms"
         }finally{extractor.release()}
     }
 }
