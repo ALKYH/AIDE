@@ -19,7 +19,12 @@ internal class SkyModelRoute(private val preferLive:Boolean,private val direct:B
         private set
     var controlsOnly=direct
         private set
+    // A direct session normally sends controls, with a separately enabled
+    // per-window image on sparse pages. Disable that path independently.
+    var windowImagesRejected=false
+        private set
     val notice get()=when {
+        windowImagesRejected->"窗口截图未被接受，已改用控件文字"
         controlsOnly && !direct->"已改用控件文字"
         !live && preferLive->"已切换至对话模型"
         else->""
@@ -33,7 +38,11 @@ internal class SkyModelRoute(private val preferLive:Boolean,private val direct:B
         when {
             live && (error is SkyRealtimeUnavailable || error is IOException || error is TimeoutCancellationException ||
                 code in setOf(400,404,405,408,413,415,422,426,429,500,501,502,503,504))->live=false
-            !live && !controlsOnly && hasImage && code in setOf(400,413,415,422)->controlsOnly=true
+            !live && hasImage && code in setOf(400,413,415,422)->when {
+                !controlsOnly->controlsOnly=true
+                direct && !windowImagesRejected->windowImagesRejected=true
+                else->return false
+            }
             else->return false
         }
         return true

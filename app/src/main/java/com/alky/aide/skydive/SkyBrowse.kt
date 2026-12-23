@@ -8,10 +8,10 @@ internal object SkyBrowse {
     private val resource=Regex("""(?:^|[_.-])(?:search(?:_src)?|query|find)(?:_?(?:field|view|text|input|edit|box|query|bar))?$""",RegexOption.IGNORE_CASE)
     private val hint=Regex("""^(?:search|find|filter)(?:[ .…,:].*)?$|^(?:搜索|查找|筛选|搜尋|尋找)""",RegexOption.IGNORE_CASE)
     private val blocked=Regex("""password|passwd|token|api.?key|one.?time|message|comment|address|url_bar|omnibox|recipient|密码|验证码|密钥|收件人|消息|评论|地址栏""",RegexOption.IGNORE_CASE)
-    private val scopes=Regex("""浏览|查找|找出|找到|翻页|翻看|滑动|滚动|下滑|上滑|列表|逐项|列出|最后一|底部|顶部|\b(?:browse|find|scroll|list|bottom|top)\b""",RegexOption.IGNORE_CASE)
+    private val scopes=Regex("""浏览|查找|找出|找到|找一下|筛选|翻页|翻看|滑动|滚动|下滑|上滑|列表|逐项|列出|最后一|底部|顶部|末尾|\b(?:browse|find|locate|scroll|list|bottom|top)\b""",RegexOption.IGNORE_CASE)
     private val negated=Regex("""不要|不许|别再|禁止|不得|不必|不用|无需|别搜|别滑|如果|否则|\b(?:never|don't|not|unless|if)\b""",RegexOption.IGNORE_CASE)
     private val area=Regex("""Scrollable \[(\d+),(\d+),(\d+),(\d+)](#(?:list|panel)(?:#down)?(?:#up)?)?""")
-    private val navigate=Regex("""查看|查一下|看看|浏览|读取|查询|搜索|切换|对比|比较|打开|列出|\b(?:view|open|inspect|read|check|show|list|compare|switch|search|browse)\b""",RegexOption.IGNORE_CASE)
+    private val navigate=Regex("""查看|找到|找出|识别|汇总|提取|结合|查一下|看看|浏览|读取|查询|搜索|切换|对比|比较|打开|列出|\b(?:view|open|inspect|read|check|show|list|compare|switch|search|browse)\b""",RegexOption.IGNORE_CASE)
     private val riskyTab=Regex("""添加|新建|创建|修改|删除|移动|编辑|清除|清空|发送|发布|权限|支付|购买|转账|设置|登录|个人|账号|账户|密码|安全|分享|上传|下载|订阅|开始|停止|同意|拒绝|确认|退出|保存|提交|允许|\b(?:add|create|new|remove|edit|delete|clear|send|post|share|upload|download|start|stop|save|submit|reset|login|log in|pay|buy|shop|settings|profile|account|privacy|security|confirm|grant|allow|accept|reject|sign|exit|close)\b""",RegexOption.IGNORE_CASE)
     private val tabContainer=Regex("""(?:^|_)(?:tab_?(?:bar|layout|strip|host)|tabs|(?:bottom_?)?(?:navigation|nav)(?:_?(?:bar|view|menu))?)(?:$|_)""",RegexOption.IGNORE_CASE)
     private val tabId=Regex("""(?:^|_)(?:tab|nav|navigation)(?:_|$)""",RegexOption.IGNORE_CASE)
@@ -76,14 +76,14 @@ internal object SkyBrowse {
     fun browsing(task:String)=!negated.containsMatchIn(task) && scopes.containsMatchIn(task)
     fun readyForSearch(frame:SkyFrame)=frame.controls.lineSequence().any {it=="Focused search field"} &&
         frame.controls.lineSequence().none {it=="Occupied search field"}
-    private val toEnd=Regex("""(?:滑|滚|翻|浏览|查看).{0,8}(?:到底|至底|最后|末尾)|(?:scroll|browse).{0,20}(?:bottom|end)\b""",RegexOption.IGNORE_CASE)
+    private val toEnd=Regex("""(?:滑|滚|翻|浏览|查看|列表).{0,8}(?:到底|至底|最后|末尾|底部)|最后一(?:项|条|行|张|篇|首|页|份|段)|(?:scroll|browse|list).{0,20}\b(?:bottom|end|last)\b|\blast\b.{0,20}\blist\b""",RegexOption.IGNORE_CASE)
     fun untilEnd(task:String)=browsing(task) && toEnd.containsMatchIn(task)
-    private data class Region(val l:Int,val t:Int,val r:Int,val b:Int,val flags:String?){
+    internal data class Region(val l:Int,val t:Int,val r:Int,val b:Int,val flags:String?){
         val size get()=(r-l)*(b-t)
         val list get()=flags?.contains("#list")==true
         fun accepts(direction:String)=flags==null || "#$direction" in flags
     }
-    private fun region(frame:SkyFrame):Region? {
+    internal fun region(frame:SkyFrame):Region? {
         val regions=frame.controls.lineSequence().mapNotNull {line->
             val m=area.matchEntire(line) ?: return@mapNotNull null
             val (l,t,r,b)=m.groupValues.slice(1..4).map {it.toIntOrNull() ?: return@mapNotNull null}
@@ -97,7 +97,10 @@ internal object SkyBrowse {
         return main.takeIf {regions.all {it==main || it.size*2<main.size ||
             it.l<=main.l && it.t<=main.t && it.r>=main.r && it.b>=main.b}}
     }
-    fun atEnd(frame:SkyFrame)=region(frame)?.accepts("down")==false
+    private val rowBounds=Regex("""(?m)^((?:view|button) )\[\d+,\d+,\d+,\d+] """)
+    fun sameListContent(before:SkyFrame,now:SkyFrame)=region(before)!=null && region(before)==region(now) &&
+        rowBounds.replace(before.controls,"$1")==rowBounds.replace(now.controls,"$1")
+    fun atEnd(frame:SkyFrame)=region(frame)?.let {it.accepts("up") && !it.accepts("down")}==true
     fun scroll(frame:SkyFrame,direction:String):JSONObject? {
         if(direction!="down" && direction!="up")return null
         val (l,t,r,b)=region(frame)?.takeIf {it.accepts(direction)} ?: return null

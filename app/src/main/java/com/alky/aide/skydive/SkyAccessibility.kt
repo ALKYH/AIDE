@@ -29,7 +29,31 @@ class SkyAccessibility:AccessibilityService(){
         if(android.os.Build.VERSION.SDK_INT>=33)setCacheEnabled(false)
         connected=this
     }
-    override fun onAccessibilityEvent(event:AccessibilityEvent?){}
+    // One in-flight semantic scroll. Keep no event text or node, only the
+    // timestamp for this window while the requested operation is settling.
+    private class Pulse(val window:Int){@Volatile var last=0L}
+    @Volatile private var pulse:Pulse?=null
+    override fun onAccessibilityEvent(event:AccessibilityEvent?){
+        val active=pulse ?: return
+        if(event?.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && event.windowId==active.window)
+            active.last=SystemClock.uptimeMillis()
+    }
+    internal suspend fun scroll(window:Int,dispatch:()->Boolean):Boolean {
+        val active=Pulse(window)
+        pulse=active
+        try {
+            if(!dispatch())return false
+            val start=SystemClock.uptimeMillis()
+            delay(150)
+            while(true){
+                val now=SystemClock.uptimeMillis()
+                val wait=SkyScroll.waitMillis(now-start,active.last.takeIf {it!=0L}?.let {now-it})
+                if(wait<=0L)break
+                delay(wait)
+            }
+            return true
+        }finally {if(pulse===active)pulse=null}
+    }
     override fun onInterrupt(){}
     override fun onUnbind(intent:Intent?):Boolean {
         if(connected===this)connected=null
@@ -79,11 +103,16 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val top:Int,val bottom:Int,val editor:Boolean,val bounds:Rect)
     private data class Pending(val ticket:String,val screen:Screen,val time:Long=SystemClock.elapsedRealtime())
     private val pending=AtomicReference<Pending?>()
+    // Keep only user-supplied values during this operation for local read-back.
+    // Node equality uses source/window identity, independent of IME layout shifts.
+    private class Assignment(val window:String,val label:String,val value:String)
+    private val assignments=java.util.concurrent.ConcurrentHashMap<Node,Assignment>()
     @Volatile private var stopped=false
     override val ready get()=!stopped && SkyAccessibility.connected===service
     @Volatile private var observedWindow:String?=null
     private var editorFocused=false
-    override fun skyInterrupt(){pending.set(null);observedWindow=null}
+    fun expireTicket(){pending.set(null);observedWindow=null}
+    override fun skyInterrupt(){expireTicket();assignments.clear()}
     override fun skyCancel(){stopped=true;skyInterrupt()}
     private fun active():Window {
         check(ready && !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
@@ -113,9 +142,33 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val nodes=mutableListOf<Node>()
         val targets=mutableListOf<SkyScroll.Target>()
     }
+    private fun Node.formLabel():String? {
+        if(!isEditable || !isEnabled || isPassword || isCheckable || isNativeSearch() ||
+            extras.getString("AccessibilityNodeInfo.chromeRole")!=null ||
+            actionList.none {it.id==Node.ACTION_SET_TEXT})return null
+        return SkyForm.label(viewIdResourceName,hintText?.toString(),contentDescription?.toString(),inputType)
+    }
+    private fun Node.formState(key:String,label:String):String {
+        val attempted=assignments[this]?.takeIf {it.window==key && it.label==label}?.value
+        return SkyForm.state(isShowingHintText || text.isNullOrEmpty(),attempted,text)
+    }
+    private var listWindow:String?=null
+    // Prefetch a batch only for a known native list. A new observation and
+    // its action preflight must never share cached nodes.
     private fun inspect(pkg:String,uid:Int,key:String,scroll:ScrollHits?=null,collect:(Node,Rect)->Unit={_,_->}):Screen {
+        val batch=android.os.Build.VERSION.SDK_INT>=33 && key==listWindow && service.setCacheEnabled(true)
+        return try {
+            val prefetch=batch && android.os.Build.VERSION.SDK_INT>=33 && service.clearCache()
+            if(batch && !prefetch && android.os.Build.VERSION.SDK_INT>=33)service.setCacheEnabled(false)
+            inspectTree(pkg,uid,key,scroll,collect,prefetch)
+        }finally{
+            if(batch && android.os.Build.VERSION.SDK_INT>=33)service.setCacheEnabled(false)
+        }
+    }
+    private fun inspectTree(pkg:String,uid:Int,key:String,scroll:ScrollHits?,collect:(Node,Rect)->Unit,prefetch:Boolean):Screen {
         val win=active()
-        val root=checkNotNull(win.root){skyStaleFrame}
+        val flags=Node.FLAG_PREFETCH_DESCENDANTS_HYBRID or Node.FLAG_PREFETCH_UNINTERRUPTIBLE
+        val root=checkNotNull(if(prefetch && android.os.Build.VERSION.SDK_INT>=33)win.getRoot(flags) else win.root){skyStaleFrame}
         check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg){skyStaleFrame}
         val w=size.x
         val h=size.y
@@ -152,6 +205,16 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                 val box=Rect(r.left*480/w,r.top*800/h,r.right*480/w,r.bottom*800/h)
                 if(node.isEnabled && node.packageName?.toString()==pkg && !box.isEmpty){
                     collect(node,box)
+                    if(node.isEditable && !search && webRole==null){
+                        val field=node.formLabel()
+                        val visible=Rect(box)
+                        if(field!=null && visible.intersect(5,maxOf(41,top),475,minOf(753,bottom))){
+                            lines.append("Input [${visible.left},${visible.top},${visible.right},${visible.bottom}] ")
+                                .append(field).append(" (").append(node.formState(key,field)).append(")")
+                            if(node.isFocused)lines.append(" (focused)")
+                            lines.append('\n')
+                        }
+                    }
                     if(node.isScrollable && !node.isEditable && !node.isCheckable && node.rangeInfo==null){
                         val area=Rect(box)
                         if(area.intersect(5,maxOf(41,top),475,minOf(753,bottom))){
@@ -174,7 +237,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                         }
                     }
                 }
-                if((raw.isNotBlank() || node.isClickable) && !box.isEmpty && box.left>=0 && box.right<=480 &&
+                if((!node.isEditable || node.formLabel()==null) && (raw.isNotBlank() || node.isClickable) && !box.isEmpty && box.left>=0 && box.right<=480 &&
                     box.top>=top && box.bottom<=bottom){
                     val tab=webRole==null && node.isEnabled && !node.isCheckable && !node.isEditable &&
                         (node.isSelected || node.isClickable) && node.packageName?.toString()==pkg &&
@@ -189,11 +252,20 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                     if(empty && webRole=="searchBox")lines.append("Empty web search\n")
                     lines.append("$role [${box.left},${box.top},${box.right},${box.bottom}] ")
                         .append(raw.take(90).replace('\n',' ').replace('\r',' '))
-                    if(node.isCheckable && !node.isEditable)lines.append(if(node.isChecked)" (checked)" else " (unchecked)")
+                    if(node.isCheckable && !node.isEditable)lines.append(
+                        if(android.os.Build.VERSION.SDK_INT>=36)when(node.checked){
+                            Node.CHECKED_STATE_TRUE->" (checked)"
+                            Node.CHECKED_STATE_PARTIAL->" (partial)"
+                            else->" (unchecked)"
+                        }else @Suppress("DEPRECATION") (if(node.isChecked)" (checked)" else " (unchecked)")
+                    )
                     lines.append('\n')
                 }
             }
-            for(i in 0 until node.childCount)node.getChild(i)?.let {visit(it,depth+1,nestedParent,childrenNav)}
+            for(i in 0 until node.childCount){
+                val child=if(prefetch && android.os.Build.VERSION.SDK_INT>=33)node.getChild(i,flags) else node.getChild(i)
+                child?.let {visit(it,depth+1,nestedParent,childrenNav)}
+            }
         }
         visit(root,0)
         check(runCatching {skyWindow(pkg,uid)}.getOrNull()==key){skyStaleFrame}
@@ -217,11 +289,22 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             }
             observedWindow=key
         }
+        listWindow=key.takeIf {!frame.editor && "Web content" !in frame.controls &&
+            "Input [" !in frame.controls && "]#list" in frame.controls}
         editorFocused=frame.editor
         val id=UUID.randomUUID().toString()
         pending.set(Pending(id,frame))
         return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
             .put("editor",frame.editor).put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
+    }
+    suspend fun visualTap(ticket:String,x:Int,y:Int,image:String,visual:SkyVisual){
+        val prior=checkNotNull(pending.getAndSet(null)){skyStaleFrame}
+        val f=prior.screen
+        check(prior.ticket==ticket && SystemClock.elapsedRealtime()-prior.time<60000){skyStaleFrame}
+        SkyDeviceRules.input(1,x,y,0,0,"",size.x,size.y,f.bottom)
+        check(inspect(f.pkg,f.uid,f.key)==f && ready){skyStaleFrame}
+        check(visual.tap(f.pkg,f.uid,f.key,f.controls,f.top,f.bottom,x,y,image,userApproved=true)){"视觉点击未能确认，请检查画面"}
+        delay(180)
     }
     override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String){
         val prior=checkNotNull(pending.getAndSet(null)){skyStaleFrame}
@@ -231,8 +314,10 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         if(op==1 || op==2)check(y>=f.top && (op!=2 || endY>=f.top))
         if(op==1)check(!SkyDeviceRules.restrictedTap(f.controls,x,y)){"请手动操作该按钮"}
         val targets=mutableListOf<Node>()
+        val fields=mutableListOf<Node>()
         val scroll=if(op==2)ScrollHits(x,y) else null
         val fresh=inspect(f.pkg,f.uid,f.key,scroll){node,box->
+            if(op==1 && box.contains(x,y) && node.formLabel()!=null)fields.add(node)
             if(when(op){
                 1->box.contains(x,y) && node.isClickable && box.top>=f.top && box.bottom<=f.bottom &&
                     node.extras.getString("AccessibilityNodeInfo.chromeRole")!="heading"
@@ -240,11 +325,23 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                 else->false
             })targets.add(node)
         }
-        check(fresh==f && ready){skyStaleFrame}
+        check(ready && (fresh==f || op==2 && x==endX && fresh.copy(controls=f.controls)==f &&
+            SkyScroll.settling(f.controls,fresh.controls,x,y))){skyStaleFrame}
         val node=targets.lastOrNull()
         val ok=when(op){
             1->when {
-                node==null->false
+                fields.isNotEmpty()->{
+                    // Only focus the field itself. Do not activate an enclosing row.
+                    val field=fields.singleOrNull()
+                    when {
+                        field==null->false
+                        field.isFocused->true
+                        field.actionList.any {it.id==Node.ACTION_FOCUS}->field.performAction(Node.ACTION_FOCUS)
+                        field.isClickable->field.performAction(Node.ACTION_CLICK)
+                        else->false
+                    }
+                }
+                node==null->throw SkyUnsent()
                 node.extras.getString("AccessibilityNodeInfo.chromeRole") in setOf("link","searchBox")->{
                     // Some virtual web nodes acknowledge ACTION_CLICK without
                     // activation. Select one dispatch method, never replay it.
@@ -272,15 +369,26 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                 val hits=checkNotNull(scroll)
                 val choice=SkyScroll.choose(hits.targets,endX-x,endY-y)
                 // Dispatch at most one advertised action, never retry a sent swipe.
-                choice!=null && hits.nodes[choice.index].performAction(scrollIds.getValue(choice.move))
+                if(choice==null)throw SkyUnsent()
+                val list=hits.nodes[choice.index]
+                service.scroll(list.windowId){list.performAction(scrollIds.getValue(choice.move))}
             }
             3->{
-                targets.singleOrNull()?.insertSkyText(text)
+                val field=targets.singleOrNull()
+                val label=field?.formLabel()
+                if(field==null || label==null)field?.insertSkyText(text)
+                else {
+                    // Never overwrite an existing value. An uncertain dispatch is
+                    // reconciled only by observing, never by resending the text.
+                    check(field.formState(f.key,label)=="empty"){"该字段已有内容或输入尚未核验"}
+                    assignments[field]=Assignment(f.key,label,text)
+                    field.insertSkyText(text)
+                }
             }
             else->service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         }
         check(ok==true){"控件不支持此操作，请手动完成后继续"}
-        delay(180)
+        if(op!=2)delay(if(op==3 && assignments.isNotEmpty())90 else 180)
     }
 }
 

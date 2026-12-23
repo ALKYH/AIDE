@@ -36,7 +36,7 @@ internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
     val chatModel:String=model,val channel:String="自动",val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
     val accessibility:Boolean=false,val binding:SkyBinding?=null,val plans:Boolean=false,val streamPlans:Boolean=true,
-    val controlsOnly:Boolean=true,val clientFactory:((Boolean)->TurnEngine)?=null,
+    val controlsOnly:Boolean=true,val windowFallback:Boolean=false,val clientFactory:((Boolean)->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
     })
@@ -73,18 +73,18 @@ private fun Context.localizedLabels(info:ApplicationInfo):List<String> {
     }.distinct()
 }
 private val politeStart=Regex("""^(?:(?:请你|请|帮我|替我|麻烦你|麻烦|直接|先|再|接着|然后|在手机上|用手机|please\s+)\s*)+""",RegexOption.IGNORE_CASE)
-private val appVerb=Regex("""打开|进入|启动|切换到|切到|回到|转到|(?:然后|再|接着|随后)(?:到|查看|浏览|读取)|前往|使用|在|用|去|从|\b(?:open|launch|switch to|go to|use|using|in|on|from|then (?:check|show|read|browse))\b""",RegexOption.IGNORE_CASE)
+private val appVerb=Regex("""打开|进入|启动|切换到|切到|回到|转到|(?:然后|再|接着|随后)(?:到|查看|浏览|读取)|前往|使用|在|用|去|从|结合|参考|对照|再看|对比|以及|\b(?:open|launch|switch to|go to|use|using|in|on|from|then (?:check|show|read|browse))\b""",RegexOption.IGNORE_CASE)
 private val readIntent=Regex("""查看|看看|查一下|查询|浏览|读取|对比|比较|\b(?:check|show|browse|read|compare|search(?=\s+.+\s+for\b))\b""",RegexOption.IGNORE_CASE)
 private val beforeApp=Regex("""^(?:搜索|查找|查询|查看|浏览|对比|比较|\b(?:search|find|look up|read|check|compare|show|browse)\b)""",RegexOption.IGNORE_CASE)
-private val coordinated=Regex("""对比|比较|\bcompare\b""",RegexOption.IGNORE_CASE)
+private val coordinated=Regex("""对比|比较|结合|汇总|合计|综合|对照|\b(?:compare|combine|aggregate|summarize|total)\b""",RegexOption.IGNORE_CASE)
 private val joinApp=Regex("""和|与|跟|、|\b(?:and|with|versus|vs)\b""",RegexOption.IGNORE_CASE)
 private val advice=Regex("""如何|教程|怎么|能否|可不可以|不要打开|别打开|(?:吗|么)[。？！?!]?$|[?？]|代码|实现|源码|报错|闪退|为何|为什么|写一个|开发|项目|工程|示例|区别|优缺点|哪个更好|[$`/\\\n]|\b(?:how|why|tutorial|code|implement|debug|project|crash|example|difference|better)\b""",RegexOption.IGNORE_CASE)
 private val unsafeIntent=Regex("""密码|验证码|密钥|付款|支付|转账|下单|购买|授权|删除|卸载|发给|发送|提交|登录|发布|清空|格式化|不要操作|禁止操作|\b(?:password|passcode|buy|pay|transfer|delete|uninstall|send|post|submit|sign in|log in|approve|grant|do not|don't)\b""",RegexOption.IGNORE_CASE)
-private val quoted=Regex("""(?:「[^」\n]*」|“[^”\n]*”|"[^"\n]*")""")
+private val quoted=Regex("""(?:「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*")""")
 // Keep offsets so the application immediately after a verb can itself be quoted.
 // Text in a search string must never expand the plan's set of launcher targets.
 private fun maskLiterals(text:String)=quoted.replace(text){"·".repeat(it.value.length)}
-private val appSuffix=Regex("""^(?:里|内|中|的|上|再|然后|并|和|与|跟|到|搜索|搜一下|查|看|点击|点按|浏览|对比|比较|读取|输入|切换|计算|算出|打开|应用|软件|APP)""",RegexOption.IGNORE_CASE)
+private val appSuffix=Regex("""^(?:里|内|中|的|上|列表|找到|找出|列出|识别|填写|填入|新建|创建|记录|添加|再|然后|并|和|与|跟|到|搜索|搜一下|查|看|点击|点按|浏览|对比|比较|读取|输入|切换|计算|算出|打开|应用|软件|APP)""",RegexOption.IGNORE_CASE)
 private fun List<SkyTarget>.atApp(text:String):String? {
     val exact=quoted.matchAt(text,0)?.value?.drop(1)?.dropLast(1)
     fun Char.wordChar()=this in 'A'..'Z' || this in 'a'..'z' || this.isDigit() || this=='_'
@@ -115,7 +115,7 @@ private fun List<SkyTarget>.appMentions(task:String):List<AppMention> {
 }
 internal fun List<SkyTarget>.requestedApps(task:String)=appMentions(task).mapNotNull {it.target}.distinctBy {it.pkg}
 internal fun List<SkyTarget>.firstRequestedApp(task:String)=appMentions(task).firstOrNull()?.target
-private val inAppAction=Regex("""查看|搜索|搜一下|查找|查询|浏览|切换|点击|点按|计算|算出|找出|打开|启动|进入|读取|看看|查一下|输入|对比|比较|翻页|滑动|滚动|\b(?:search|find|read|look up|compare|browse|check|show|scroll|tap|open|launch|switch|go to)\b""",RegexOption.IGNORE_CASE)
+private val inAppAction=Regex("""查看|提取|找到|识别|列出|填写|填入|新建|创建|记录|添加|搜索|搜一下|查找|查询|浏览|切换|点击|点按|计算|算出|找出|打开|启动|进入|读取|看看|查一下|输入|对比|比较|翻页|滑动|滚动|\b(?:search|find|read|look up|compare|browse|check|show|scroll|tap|open|launch|switch|go to|fill|create|draft)\b""",RegexOption.IGNORE_CASE)
 private val noteDelivery=Regex("""保存到|粘贴到|存到|写入|存入|记录到|整理到|写到|保存在|(?:整理|制作|生成|写|创建|做|准备|新建).{0,100}(?:一篇|一份|一则|图文|带图|配图|新笔记)""")
 internal fun List<SkyTarget>.externalNoteTask(text:String):Boolean =
     ResearchGoal.onDevice(text) && (noteDelivery.containsMatchIn(maskLiterals(text)) || appMentions(text).isEmpty())
@@ -211,6 +211,7 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
     }
     return prefs.phoneAccess()==(if(readOnly)phoneWatch else phoneControl) &&
         prefs.getString("phone.channel","自动")==channel && prefs.controlsOnly()==controlsOnly &&
+        (!accessibility || !controlsOnly || (prefs.getString("phone.windowVision","off")=="on")==windowFallback) &&
         prefs.getString("url","")==endpoint && prefs.getString("modelEngine",ModelEngine.Native.name)==engine.name &&
         prefs.getString("chatModel",prefs.getString("model","").orEmpty().ifBlank {offlineModel})==chatModel &&
         (!voice || prefs.getString("phone.voice","off")=="on") &&
@@ -313,7 +314,8 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
                 chatModel=model,channel=settings.getString("phone.channel","自动").orEmpty(),
                 lowEffort="low" in effortLevels && settings.getString("phone.low."+chatDigest("$engine:$endpoint:$model"),"off")=="on",
                 realtime=live,quickTap=quick,bargeIn=voice && SpeechOptions(context).preferred==SpeechEngine.Vosk && settings.getString("phone.barge","off")=="on",
-                controlsOnly=settings.controlsOnly(),accessibility=channel=="无障碍",binding=binding,streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
+                controlsOnly=settings.controlsOnly(),accessibility=channel=="无障碍",binding=binding,
+                windowFallback=channel=="无障碍" && settings.controlsOnly() && settings.getString("phone.windowVision","off")=="on",streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
                 plans=settings.getString("phone.plan","on")=="on" && configured && (channel!="无障碍" || settings.controlsOnly()) && !readOnly)
             if(research){
                 check(binding==SkyBinding.current(context) && config.validFor(settings)){"当前对话或权限已更改"}

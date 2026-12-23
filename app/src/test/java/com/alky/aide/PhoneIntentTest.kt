@@ -26,9 +26,21 @@ class PhoneIntentTest {
         }
     }
 
+    @Test fun joinedSourcesInAggregationPreserveOrderAndIgnoreQuotedData(){
+        for(task in listOf(
+            "在日程中找出「会议与 Paper Pad」，结合时钟的闹钟与 Paper Pad 中的记录，汇总时长",
+            "Read Schedule and Desk Clock and Paper Pad to calculate the total"
+        )){
+            assertEquals(task,apps,apps.requestedApps(task))
+            assertEquals(task,task,apps.naturalPhoneTask(task))
+        }
+        assertEquals(listOf(schedule),apps.requestedApps("在日程查找「会议与时钟」，汇总时间"))
+    }
+
     @Test fun quotedSearchIsDataNotALaunchInstruction(){
         for(task in listOf(
             "请在日程里搜索「如何打开时钟？」",
+            "请在日程里搜索『如何打开时钟？』",
             "打开“日程”搜索“何时去 Paper Pad？”",
             "Search Schedule for “when to open Desk Clock?”",
             "Find \"how to open Desk Clock?\" in Schedule"

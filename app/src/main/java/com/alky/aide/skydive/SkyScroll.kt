@@ -5,6 +5,39 @@ import kotlin.math.abs
 // The platform's generic FORWARD/BACKWARD actions can also change a control's
 // value or page horizontally. Map them to a vertical scroll only for lists.
 internal object SkyScroll {
+    // A RecyclerView may settle by a few logical pixels between the last
+    // observation and a semantic scroll. Tolerate vertical drift only inside
+    // that exact list. All row text, roles, ordering and chrome must match.
+    private val listBounds=Regex("""Scrollable \[(\d+),(\d+),(\d+),(\d+)]#list(?:#down)?(?:#up)?""")
+    private val row=Regex("""(view|button) \[(\d+),(\d+),(\d+),(\d+)] (.*)""")
+    fun settling(before:String,now:String,x:Int,y:Int):Boolean {
+        val a=before.lines()
+        val b=now.lines()
+        if(a.size!=b.size)return false
+        val list=a.singleOrNull {it.startsWith("Scrollable ")} ?: return false
+        val (l,t,r,end)=listBounds.matchEntire(list)?.groupValues?.drop(1)?.map {it.toIntOrNull() ?: return false} ?: return false
+        if(x !in l until r || y !in t until end)return false
+        return a.indices.all {i->
+            if(a[i]==b[i])return@all true
+            val old=row.matchEntire(a[i])?.groupValues ?: return false
+            val new=row.matchEntire(b[i])?.groupValues ?: return false
+            if(old[1]!=new[1] || old[2]!=new[2] || old[4]!=new[4] || old[6]!=new[6])return false
+            for(index in listOf(3,5)){
+                val first=old[index].toIntOrNull() ?: return false
+                val last=new[index].toIntOrNull() ?: return false
+                if(first !in t..end || last !in t..end || abs(last-first)>5)return false
+            }
+            true
+        }
+    }
+    // Some custom lists never publish scrolled events. Use a bounded
+    // fallback, then rely on normal read-back and the next input guard.
+    fun waitMillis(elapsed:Long,quiet:Long?):Long {
+        // A first scroll event may arrive before the fling starts and some
+        // widgets coalesce intermediate events. Don't read mid-animation.
+        val remaining=maxOf(355L-elapsed,if(quiet==null)0L else 75L-quiet)
+        return minOf(remaining,650L-elapsed).coerceAtLeast(0)
+    }
     enum class Move { Up, Down, Left, Right, Forward, Backward }
     data class Target(val parent:Int,val moves:Set<Move>)
     data class Choice(val index:Int,val move:Move)
