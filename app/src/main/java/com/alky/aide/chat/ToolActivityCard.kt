@@ -66,6 +66,11 @@ private fun toolTitle(name:String)=when(name){
     "git_review" -> "审查差异"
     "sandbox_inspect" -> "界面控件"
     "list_root" -> "Root 目录"
+    inspectApkTool -> "分析 APK"
+    "inspect_asset" -> "检查文件"
+    "create_document" -> "创建文档"
+    "transform_media" -> "转换媒体"
+    termuxPackagesTool -> "Termux 工具"
     "terminal_command" -> "终端命令"
     else -> reviewTool(name)?.title ?: name.replace('_',' ')
 }

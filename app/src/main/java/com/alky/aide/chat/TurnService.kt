@@ -74,7 +74,9 @@ class TurnService:Service(){
         private var work:Job?=null
         private var instance:TurnService?=null
         internal fun begin(ctx:Context,id:String,job:Job):Boolean {
-            if(!job.isActive)return false
+            // Studio registers a LAZY job, installs its completion callback,
+            // then starts it. Such a job isn't active yet, but is still valid.
+            if(job.isCancelled || job.isCompleted)return false
             return runCatching {
                 ctx.startForegroundService(Intent(ctx,TurnService::class.java))
                 token=id

@@ -54,6 +54,7 @@ import java.util.UUID
 private const val consoleLimit=12_000
 
 internal fun finishTerminalCommand(prefs:SharedPreferences,id:String,result:Bundle?){
+    if(TermuxPackages.finish(id,result))return
     val output=listOf("stdout","stderr","errmsg").mapNotNull {result?.getString(it)?.trimEnd()?.takeIf(String::isNotEmpty)}
         .joinToString("\n").takeLast(consoleLimit)
     val exit=result?.takeIf {it.containsKey("exitCode")}?.getInt("exitCode")

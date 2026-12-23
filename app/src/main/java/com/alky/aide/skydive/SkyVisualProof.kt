@@ -4,29 +4,37 @@ import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Retain a fingerprint only. A second independent inspection must agree on
- * the exact masked image, foreground and text before using visual evidence. */
-internal class SkyVisualProof {
-    private class Sample(val ticket:String,val digest:ByteArray)
+/** Retain fingerprints only. Independent readings must agree on the value,
+ * window and controls. A small animation may change masked image bytes. */
+internal class SkyVisualProof(
+    private val fingerprint:(String)->SkyVisualStability.Grid?=SkyVisualStability::fingerprint
+) {
+    private class Sample(val ticket:String,val context:ByteArray,val image:ByteArray,val grid:SkyVisualStability.Grid?)
     private var previous:Sample?=null
     fun clear(){previous=null}
     fun accept(frame:SkyFrame,evidence:String):Boolean {
         val text=evidence.filterNot {it.isWhitespace()}.lowercase()
         if(frame.controlsOnly || frame.jpeg.isBlank() || frame.id.isBlank() || evidence.length>240 ||
-            text.isEmpty() || text=="[input]" || SkyVisual.blocked(evidence)){
+            text.isEmpty() || text=="[input]" || SkyVisual.blocked(evidence) || SkyVisual.blocked(frame.controls)){
             clear()
             return false
         }
         val hash=MessageDigest.getInstance("SHA-256")
-        for(value in listOf(frame.jpeg,frame.controls,text)){
+        for(value in listOf(frame.windowKey,frame.windowImage.toString(),frame.controls,text)){
             hash.update(value.length.toString().toByteArray())
             hash.update(':'.code.toByte())
             hash.update(value.toByteArray())
         }
-        val digest=hash.digest()
-        val last=previous
-        val match=last!=null && last.ticket!=frame.id && last.digest.contentEquals(digest)
-        previous=if(match)null else Sample(frame.id,digest)
+        val context=hash.digest()
+        val image=hash.digest(frame.jpeg.toByteArray())
+        val last=previous?.takeIf {it.ticket!=frame.id && it.context.contentEquals(context)}
+        if(last!=null && last.image.contentEquals(image)){
+            clear()
+            return true
+        }
+        val grid=if(frame.windowImage && frame.windowKey.isNotBlank())fingerprint(frame.jpeg) else null
+        val match=grid!=null && last?.grid?.sameScene(grid)==true
+        previous=if(match)null else Sample(frame.id,context,image,grid)
         return match
     }
 }

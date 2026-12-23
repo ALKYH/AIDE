@@ -14,7 +14,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
 val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","read_lines","search_source"),"文件修改" to setOf("write_file","replace_at"),
-    pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts"),
+    "文档与媒体" to WorkspaceAssets.tools,
+    pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts",inspectApkTool),
     "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
     "沙箱会话" to setOf("sandbox_open","sandbox_close","sandbox_build"),
     "构建" to setOf("build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))

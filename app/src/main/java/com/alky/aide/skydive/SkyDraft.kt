@@ -22,7 +22,7 @@ internal object SkyDraft {
     private val row=Regex("""(button|tab|link) \[(\d+),(\d+),(\d+),(\d+)](?: (.*))?""")
     fun requested(task:String)=asDraft.containsMatchIn(literal.replace(task," ").lowercase())
     private fun target(task:String):Kind? {
-        if(SkyForm.required(task).isEmpty())return null
+        if(SkyForm.required(task).isEmpty() && SkyDateTime.forTask(task)==null && !SkyChoice(task).required)return null
         val scope=literal.replace(task," ").lowercase()
         if(!asDraft.containsMatchIn(scope) || denied.containsMatchIn(asDraft.replace(scope," ")))return null
         val verb=create.find(scope) ?: return null

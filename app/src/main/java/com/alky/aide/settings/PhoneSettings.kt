@@ -30,6 +30,7 @@ import rikka.shizuku.Shizuku
     val groups by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
     val denied by pref(settings,"agentDeniedTools","")
     val access=remember(mode,groups,denied){settings.phoneAccess()}
+    var canvasClick by pref(settings,"phone.canvasClick","off")
     var windowVision by pref(settings,"phone.windowVision","off")
     var share by pref(settings,"phone.share","off")
     var channel by pref(settings,"phone.channel","自动")
@@ -140,8 +141,12 @@ import rikka.shizuku.Shizuku
             else SettingsLink("mic","语音识别","使用本地 Vosk 可开启说话打断"){go("语音识别")}
         }
         if(android.os.Build.VERSION.SDK_INT>=34 && (active=="无障碍" || channel=="无障碍") && share!="on"){
-            SettingsSwitch("窗口视觉兜底",windowVision=="on",summary="控件不足时，将当前应用的窗口截图发给模型。遮挡输入框和键盘，画布内容仍可见。无控件点击需逐次确认。"){
+            SettingsSwitch("窗口视觉兜底",windowVision=="on",summary="控件不足时，将当前应用的窗口截图发给模型。遮挡输入框和键盘，画布内容仍可见。无控件点击默认逐次确认。"){
                 windowVision=if(it)"on" else "off"
+                if(!it)canvasClick="off"
+            }
+            if(windowVision=="on")SettingsSwitch("自动标记画布",canvasClick=="on",summary="仅按明确指令在绘图工具中给唯一可识别的空心图形中心点一次。会修改画布，其他无控件点击仍需确认。"){
+                canvasClick=if(it)"on" else "off"
             }
         }
         SettingsSwitch("共享屏幕画面",share=="on",summary=if(share=="on")"每次会话由系统确认，模型可接收截图" else "默认读取控件。开启后使用系统屏幕共享"){on->

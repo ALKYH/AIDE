@@ -8,6 +8,16 @@ class ToolReviewPolicyTest {
     private fun args(path:String)=JSONObject().put("path",path)
     private val defaults=ToolReviewPolicy()
 
+    @Test fun automaticCreationHonorsPathAndLinkedRules(){
+        fun rule(path:String,policy:ToolReviewPolicy=defaults)=
+            policy.evaluate("create_document",args(path).put("content","report"),access=ExecutionAccess.Auto).effect
+        assertEquals(ReviewEffect.Allow,rule("docs/test.pdf"))
+        assertEquals(ReviewEffect.Ask,rule(".env/secret.pdf"))
+        assertEquals(ReviewEffect.Block,rule("../bad.pdf"))
+        assertEquals(ReviewEffect.Ask,rule("ok.pdf",defaults.copy(tools=mapOf("write_file" to ToolRule.Ask))))
+        assertEquals(ReviewEffect.Block,rule("ok.pdf",defaults.copy(mode=ReviewMode.ReadOnly)))
+    }
+
     @Test fun automaticApprovalChecksTheWholeCurrentCommand(){
         fun review(command:String)=defaults.evaluate("terminal_command",
             JSONObject().put("command",command),access=ExecutionAccess.Auto)
@@ -90,7 +100,11 @@ class ToolReviewPolicyTest {
         val strict=defaults.copy(mode=ReviewMode.Strict)
         val restricted=defaults.copy(mode=ReviewMode.ReadOnly)
         for(tool in reviewTools.values){
-            val args=args("main.kt").put("command","echo hi").put("code","print('hi')")
+            val args=when(tool.id){
+                termuxPackagesTool->JSONObject().put("operation","install").put("packages","jq")
+                "transform_media"->args("input.png").put("output","output.jpg")
+                else->args("main.kt").put("command","echo hi").put("code","print('hi')")
+            }
             assertNotEquals(tool.id,ReviewEffect.Allow,strict.evaluate(tool.id,args).effect)
             if(!tool.readOnly){
                 assertEquals(tool.id,ReviewEffect.Ask,defaults.evaluate(tool.id,args).effect)
@@ -101,6 +115,19 @@ class ToolReviewPolicyTest {
         assertEquals(ReviewEffect.Allow,restricted.evaluate("aide_update_plan",JSONObject()).effect)
     }
 
+    @Test fun assetsAndPackagesRespectAssociatedRules(){
+        val blocked=defaults.copy(blockedPaths=listOf("private"),blockedCommands=listOf("apt-get"))
+        val media=args("input.png").put("output","private/new.jpg")
+        assertEquals(ReviewEffect.Block,blocked.evaluate("transform_media",media).effect)
+        assertEquals(ReviewEffect.Block,blocked.evaluate("transform_media",args("private/in.jpg").put("output","ok.png")).effect)
+        assertEquals(ReviewEffect.Block,blocked.evaluate("inspect_apk",args("../foo.apk")).effect)
+        val install=JSONObject().put("operation","install").put("packages","jq")
+        assertFalse(defaults.evaluate(termuxPackagesTool,install).canRemember)
+        assertFalse(defaults.evaluate(termuxPackagesTool,JSONObject().put("operation","check").put("packages","tree")).canRemember)
+        assertEquals(ReviewEffect.Block,blocked.evaluate(termuxPackagesTool,install).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(tools=mapOf("terminal_command" to ToolRule.Block)).evaluate(termuxPackagesTool,install).effect)
+        assertEquals(ReviewEffect.Block,defaults.evaluate(termuxPackagesTool,install.put("packages","a; echo")).effect)
+    }
     @Test fun commandRulesApplyToTheTerminalAndPythonEvenInsideMultilineInput(){
         val policy=defaults.copy(blockedCommands=listOf("git push","upload("))
         for(alias in listOf("terminal_command","shell","exec_command","run_command")){

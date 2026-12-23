@@ -47,6 +47,11 @@ internal val reviewTools=listOf(
     ReviewTool("write_file","写入文件","文件修改","会创建或覆盖项目文件，请核对变更。"),
     ReviewTool("replace_at","替换源码","文件修改","会修改指定位置的代码，请核对变更。"),
     ReviewTool("run_python","运行 Python","脚本与终端","会在隔离解释器中执行代码，可更改项目的 Python 虚拟文件。"),
+    ReviewTool(inspectApkTool,"分析 APK","项目读取","APK 的清单、签名摘要、类名、资源信息将提供给助手。",true),
+    ReviewTool("inspect_asset","检查文档或媒体","项目读取","会把文件内容预览或媒体信息提供给助手。",true),
+    ReviewTool("create_document","创建文档","文件修改","会在项目内新建文档。"),
+    ReviewTool("transform_media","处理图片和视频","文件修改","读取指定项目文件并另存处理结果。"),
+    ReviewTool(termuxPackagesTool,"管理 Termux 工具","脚本与终端","会在外部 Termux 里检查或安装开发工具。"),
     ReviewTool("terminal_command","运行终端命令","脚本与终端","命令可能读写文件、访问网络或执行其他程序，请检查完整命令及运行环境。"),
     ReviewTool("build_apk","构建 APK","构建与安装","会构建并签名项目。"),
     ReviewTool("gradle_build","构建 Gradle 项目","构建与安装","会运行构建脚本，可能下载依赖并签名。"),
@@ -123,6 +128,12 @@ internal data class ToolReviewPolicy(
                 args.keys().asSequence().all {it in setOf("command","cmd","engine")})
                 return ReviewResult(ReviewEffect.Allow,"已核对完整命令，属于只读查询。")
         }
+        // Only new document creation has no local input or overwrite path.
+        // Sensitive names and explicit Ask rules are never reusable.
+        if(id=="create_document" && baseline.canRemember && rule(id)==ToolRule.Default)
+            return ReviewResult(ReviewEffect.Allow,"只在工作区新建文档，禁止覆盖文件。")
+        if(id in setOf("inspect_asset","transform_media",inspectApkTool) && baseline.canRemember)
+            return baseline
         if(rule(id)==ToolRule.Default && id in setOf("checkpoint_goal","sandbox_close"))
             return ReviewResult(ReviewEffect.Allow,"仅更新本地任务状态或结束调试。")
         return ask("自动审批无法确定本次操作的影响，请核对后决定。\n"+baseline.reason)
@@ -133,6 +144,11 @@ internal data class ToolReviewPolicy(
         val tool=reviewTool(name) ?: return block("未登记的工具。")
         val id=tool.id
         val linked=when(id){
+            inspectApkTool -> setOf("read_file","list_artifacts")
+            "inspect_asset" -> setOf("read_file")
+            "create_document" -> setOf("write_file")
+            "transform_media" -> setOf("read_file","write_file")
+            termuxPackagesTool -> setOf("terminal_command")
             "list_root" -> setOf("list_files")
             "git_review" -> setOf("git_diff","read_file")
             "create_run_kotlin" -> kotlinRunTools
@@ -152,21 +168,27 @@ internal data class ToolReviewPolicy(
                 return block("此操作要求逐次审批，无法在悬浮窗中自动执行。")
         }
         if(id=="operate_phone" && mode==ReviewMode.Strict)return block("逐次审批模式已停用自动手机操作。")
-        if(id in fileOps){
-            val path=args.opt("path") as? String ?: return block("缺少文件路径。")
-            if(path.length !in 1..512 || path.any {it.isISOControl() || it=='\\'} ||
-                path.split('/').any {it.isBlank() || it=="." || it==".." || it.equals(".git",true)})
-                return block("路径超出项目允许的范围。")
-            if(blockedPaths.any {path.contains(it,true)})return block("路径匹配禁止规则。")
-            if(protectedPath(path)){
-                if(blockCredentials)return block("已禁止访问敏感文件。")
-                return ask("目标可能包含密钥或本机配置，内容可能被更改或发往模型服务。")
+        if(id in fileOps || id in WorkspaceAssets.tools || id==inspectApkTool && args.opt("path")!=""){
+            val fields=if(id=="transform_media")listOf("path","output") else listOf("path")
+            var sensitive=false
+            for(field in fields){
+                val path=args.opt(field) as? String ?: return block("缺少文件路径。")
+                if(path.length !in 1..512 || path.any {it.isISOControl() || it=='\\'} ||
+                    path.split('/').any {it.isBlank() || it=="." || it==".." || it.equals(".git",true)})
+                    return block("路径超出项目允许的范围。")
+                if(blockedPaths.any {path.contains(it,true)})return block("路径匹配禁止规则。")
+                if(protectedPath(path)){
+                    if(blockCredentials)return block("已禁止访问敏感文件。")
+                    sensitive=true
+                }
             }
+            if(sensitive)return ask("目标可能包含密钥或本机配置，内容可能被更改或发往模型服务。")
         }
         if((blockedPaths.isNotEmpty() || blockCredentials) && id in setOf("search_source","create_run_kotlin","git_review"))
             return block("此操作涉及多个文件，无法排除受保护路径。")
-        if(id=="terminal_command" || id=="run_python"){
-            val command=if(id=="run_python")args.opt("code") else args.opt("command") ?: args.opt("cmd")
+        if(id=="terminal_command" || id=="run_python" || id==termuxPackagesTool){
+            val command=if(id==termuxPackagesTool)runCatching {TermuxPackages.parse(args).script}.getOrNull()
+            else if(id=="run_python")args.opt("code") else args.opt("command") ?: args.opt("cmd")
             if(command !is String || command.isBlank() || '\u0000' in command)return block("没有有效的命令或代码。")
             if(blockedCommands.isNotEmpty()){
                 val text=normalizeCommand(command)
@@ -175,7 +197,7 @@ internal data class ToolReviewPolicy(
         }
         if(tool.risk!=null){
             val reusable=mode!=ReviewMode.Strict && rule(id)!=ToolRule.Ask &&
-                linked.none {rule(it)==ToolRule.Ask} && id!="operate_phone" && !name.startsWith("skydive_")
+                linked.none {rule(it)==ToolRule.Ask} && id!=termuxPackagesTool && id!="operate_phone" && !name.startsWith("skydive_")
             return ReviewResult(ReviewEffect.Ask,tool.risk,reusable)
         }
         if(rule(id)==ToolRule.Ask)return ask("单项规则要求每次调用都审批。")
