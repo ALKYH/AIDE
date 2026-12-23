@@ -6,8 +6,8 @@
 
 在 Android 上从克隆仓库一路做到签名安装。在 iPhone 上编辑本机文件，或连接自己的开发主机运行项目。
 
-[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-2.3.0_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-v2.3.0-release.apk)
-[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-2.3.0_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-v2.3.0-ios-arm64-resign.ipa)
+[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-2.3.5_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-release.apk)
+[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-2.3.5_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-ios-arm64-resign.ipa)
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-6745B9?style=flat-square&logo=kotlin&logoColor=white)](https://github.com/ALKYH/AIDE/tree/port/ios-kmp/shared)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
@@ -37,9 +37,9 @@
 <a id="install"></a>
 ## 安装与升级
 
-- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-v2.3.0-release.apk)（构建号 11）。普通设备可用，安装自己构建的应用时按系统提示确认。
-- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-v2.3.0-ios-arm64-resign.ipa)（构建号 3）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
-- **校验下载**　[2.3.0 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v2.3.0) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v2.3.0/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
+- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-release.apk)（构建号 12）。普通设备可用，安装自己构建的应用时按系统提示确认。
+- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-ios-arm64-resign.ipa)（构建号 4）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
+- **校验下载**　[2.3.5 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v2.3.5) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
 
 > [!WARNING]
 > **旧版用户请先核对签名。** 已验证从公开的 2.2.2 APK 覆盖升级。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
@@ -50,7 +50,7 @@
 使用 Android SDK Build Tools 中的 `apksigner` 查看证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v2.3.0-release.apk
+apksigner verify --print-certs AIDE-v2.3.5-release.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。这个值用于比对签名身份。校验 APK 文件本身时，请对照发布页里的 `SHA256SUMS.txt`。
@@ -202,9 +202,6 @@ Codex 首次使用优先从 GitHub 下载，失败后尝试镜像。当前引擎
 
 </details>
 
-<details>
-<summary>普通话听写与离线语音模型</summary>
-
 ### 在手机上完成开发与资料处理
 
 Android 原生对话的执行模式可以根据编译报错修改源码、重新构建并检查自有 APK 的清单、签名和 DEX 类名。打开「文档与媒体」工具组后，可在工作区新建 DOCX、XLSX、PDF，处理图片、视频封面与 MP4 片段。外部 Termux 的包管理有独立开关，默认关闭。
@@ -212,6 +209,9 @@ Android 原生对话的执行模式可以根据编译报错修改源码、重新
 在自动审批下，文件修改可以按工具和文件路径授权，轻量构建可以在当前对话内重复授权。可从「工具安全审查」单独撤销。轻量产物完成签名后自动核验，进入「构建 → 签名与分发 → 构建校验」可复制 APK 文件的 SHA-256。
 
 [查看可直接使用的任务示例、权限边界和 Android 模拟器验收记录](docs/android-agent-acceptance.md)
+
+<details>
+<summary>普通话听写与离线语音模型</summary>
 
 在对话或工作区助手点麦克风，识别结果会插入光标位置或替换选区。核对后手动发送。phone-use 的语音任务在听写结束时直接发出。
 
@@ -251,7 +251,7 @@ Android 原生对话的执行模式可以根据编译报错修改源码、重新
 
 iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材质。在对话偏好中可开启本地通知。应用退到后台时会申请额外执行时间，长任务仍可能被系统暂停。
 
-[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/port/ios-kmp/iosApp) · [2.3.0 模拟器验收](https://github.com/ALKYH/AIDE/actions/runs/50970242690) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/runs/50970291642)
+[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v2.3.5/iosApp) · [模拟器验收](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml?query=branch%3Aios-v2.3.5)
 
 <a id="settings"></a>
 ## Android 设置与空间管理
@@ -269,8 +269,8 @@ iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v2.3.0](https://github.com/ALKYH/AIDE/tree/v2.3.0) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
-| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v2.3.0](https://github.com/ALKYH/AIDE/tree/ios-v2.3.0) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v2.3.5](https://github.com/ALKYH/AIDE/tree/v2.3.5) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v2.3.5](https://github.com/ALKYH/AIDE/tree/ios-v2.3.5) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 ### 编译 Android 客户端
 
