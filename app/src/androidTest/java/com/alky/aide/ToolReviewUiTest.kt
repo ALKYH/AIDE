@@ -28,6 +28,24 @@ class ToolReviewUiTest {
         checkNotNull(gate.pending)
     }
 
+    @Test fun receiptOpensOnlyForAnActualFileDigest(){
+        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
+            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+            val receipt=androidx.compose.runtime.mutableStateOf("")
+            scenario.onActivity {activity->
+                activity.setContent {AideTheme(settings,false){SettingsSection("签名与分发"){PreviewCheckRow(receipt.value)}}}
+            }
+            ui.onNodeWithText("构建校验").assertDoesNotExist()
+            ui.runOnUiThread {receipt.value="APK 文件 SHA-256 "+"ab".repeat(32)}
+            ui.onNodeWithText("构建校验").performClick()
+            ui.waitUntil(5000){ui.onAllNodesWithText("复制 SHA-256").fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("本次构建校验").assertExists()
+            ui.onNodeWithText("关闭").performClick()
+            ui.runOnUiThread {receipt.value=""}
+            ui.onNodeWithText("构建校验").assertDoesNotExist()
+        }
+    }
+
     @Test fun autoFallsBackToOneRequestAndFullIsNotRestored()=runBlocking {
         val args=JSONObject().put("command","pwd")
         gate.select(ExecutionAccess.Auto)
@@ -154,6 +172,39 @@ class ToolReviewUiTest {
                 assertFalse(write("five.kt"))
             }
         }
+    }
+
+    @Test fun automaticEditConsentIsBoundToThePathToolAndPolicy()=runBlocking {
+        gate.select(ExecutionAccess.Auto)
+        val grants=ConversationGrants()
+        fun args(path:String)=JSONObject().put("path",path).put("content","test")
+        suspend fun decide(tool:String,path:String,choice:ReviewChoice,eligible:Boolean=true){
+            val job=async(Dispatchers.Main){gate.allow(tool,args(path),grants=grants)}
+            val prompt=pending()
+            assertEquals(eligible,prompt.canRemember)
+            if(eligible && tool=="write_file")assertEquals(path,prompt.scope?.path)
+            prompt.answer.complete(choice)
+            assertEquals(choice!=ReviewChoice.Reject,withTimeout(3000){job.await()})
+        }
+        decide("write_file","a.kt",ReviewChoice.Conversation)
+        assertTrue(withTimeout(3000){gate.allow("write_file",args("a.kt").put("content","second"),grants=grants)})
+        decide("write_file","b.kt",ReviewChoice.Reject)
+        decide("replace_at","a.kt",ReviewChoice.Reject)
+        decide("write_file",".env",ReviewChoice.Reject,false)
+        decide("build_apk","",ReviewChoice.Conversation)
+        assertTrue(withTimeout(3000){gate.allow("build_apk",JSONObject(),grants=grants)})
+        decide("install_apk","",ReviewChoice.Reject,false)
+        decide("gradle_build","",ReviewChoice.Reject,false)
+        ui.runOnUiThread {grants.revoke(grants.scopes.single {it.path=="a.kt"})}
+        decide("write_file","a.kt",ReviewChoice.Reject)
+        assertTrue(withTimeout(3000){gate.allow("build_apk",JSONObject(),grants=grants)})
+        ui.runOnUiThread {grants.clear()}
+        val job=async(Dispatchers.Main){gate.allow("build_apk",JSONObject(),grants=grants)}
+        val prompt=pending()
+        ui.runOnUiThread {grants.clear()}
+        prompt.answer.complete(ReviewChoice.Conversation)
+        assertFalse(withTimeout(3000){job.await()})
+        assertTrue(grants.scopes.isEmpty())
     }
 
     @Test fun changingRulesOrArgumentsInvalidatesOpenPrompts(){

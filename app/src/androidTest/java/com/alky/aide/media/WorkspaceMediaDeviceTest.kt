@@ -37,9 +37,13 @@ class WorkspaceMediaDeviceTest {
         AndroidMedia.writePdf(file,"# 记录\n"+(1..80).joinToString("\n"){"$it  数据预览  sample"})
         assertTrue("PDF" in AndroidMedia.inspectPdf(file))
         val page=File(dir,"page.png")
-        AndroidMedia.render(file,page,"png",640,85,2,true,false)
+        val png=AndroidMedia.render(file,page,"png",640,85,2,true,false)
+        assertEquals(AndroidMedia.inspectImage(page),png)
+        assertTrue(png.startsWith("image/png"))
         val thumbnail=File(dir,"small.jpg")
-        AndroidMedia.render(page,thumbnail,"jpg",240,80,0,false,false)
+        val jpg=AndroidMedia.render(page,thumbnail,"jpg",240,80,0,false,false)
+        assertEquals(AndroidMedia.inspectImage(thumbnail),jpg)
+        assertTrue(jpg.startsWith("image/jpeg"))
         assertTrue("240" in AndroidMedia.inspectImage(thumbnail))
         val decoded=checkNotNull(BitmapFactory.decodeFile(thumbnail.path))
         try {
@@ -96,10 +100,11 @@ class WorkspaceMediaDeviceTest {
         }finally {codec.release();muxer.release()}
         val clip=File(dir,"clip.mp4")
         assertTrue("160" in AndroidMedia.inspectVideo(source))
-        AndroidMedia.clip(source,clip,"0-800")
-        assertTrue("160" in AndroidMedia.inspectVideo(clip))
+        val receipt=AndroidMedia.clip(source,clip,"0-800")
+        assertTrue(receipt,receipt.startsWith(AndroidMedia.inspectVideo(clip)))
+        assertTrue(receipt,"160 × 120" in receipt && "800 ms" in receipt && "首帧可解码" in receipt)
         val thumbnail=File(dir,"cover.webp")
-        AndroidMedia.render(clip,thumbnail,"webp",80,88,200,false,true)
-        assertTrue("80" in AndroidMedia.inspectImage(thumbnail))
+        val cover=AndroidMedia.render(clip,thumbnail,"webp",80,88,200,false,true)
+        assertEquals("image/webp · 80 × 60",cover)
     }
 }

@@ -52,7 +52,7 @@ internal object WorkspaceAssets {
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             verify()
             Files.move(temp,file.toPath())
-            return "已创建 $path · $bytes 字节\n$detail"
+            return "已创建并核验 $path · $detail · $bytes 字节\n工作区已变化，交付 APK 请在所有文件写入后构建。"
         }finally{Files.deleteIfExists(temp)}
     }
 
@@ -105,11 +105,7 @@ internal object WorkspaceAssets {
                 val layout=args.optString("layout").trim()
                 require(layout.isEmpty() || layout=="single" && type=="pdf"){"仅单页 PDF 使用 layout=single，其他文档请留空"}
                 if(type=="pdf")AndroidMedia.writePdf(temp,text,layout=="single")
-                else {
-                    OfficeAssets.create(temp,type,text)
-                    OfficeAssets.inspect(temp,type)
-                    if(type=="xlsx")"工作表 · ${text.trimEnd('\n').lines().size} 行" else "文档 · ${text.lines().size} 段"
-                }
+                else OfficeAssets.create(temp,type,text)
             }else if(type=="mp4"){
                 require(ext in videos){"仅支持从视频提取 MP4 片段"}
                 AndroidMedia.clip(source,temp,args.required("position"))
@@ -121,7 +117,7 @@ internal object WorkspaceAssets {
                 AndroidMedia.render(source,temp,type,edge,quality,position,ext=="pdf",ext in videos)
             }
             synchronized(ws){ws.invalidateBuild()}
-            detail+"\n工作区已变化，如需交付 APK，请在所有文件写入后构建。"
+            detail
         }
     }
 }

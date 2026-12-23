@@ -48,12 +48,18 @@ internal const val reviewLogPage="审查记录"
             var terminal by pref(settings,"execution.terminal","off")
             SettingsSwitch("允许助手调用内置 Bash",terminal=="on",summary="默认关闭。命令可访问应用数据、读写文件和联网，输出会返回给模型。"){terminal=if(it)"on" else "off"}
         }
+        LocalConversationGrants.current?.let {grants->
+            val scopes=grants.scopes
+            if(scopes.isNotEmpty())SettingsSection("本对话授权"){
+                for(scope in scopes)key(scope){
+                    SettingsAction("撤销 · "+scope.title,scope.summary){grants.revoke(scope)}
+                }
+                if(scopes.size>1)SettingsAction("撤销全部授权","仅对之后的请求生效"){grants.clear()}
+            }
+        }
         SettingsSection("工具调用"){
             SettingsChoice("规则集",ReviewMode.entries.map {it.label},policy.mode.label,policy.mode.help){choice->
                 save(policy.copy(mode=ReviewMode.entries.first {it.label==choice}))
-            }
-            LocalConversationGrants.current?.let {grants->
-                if(grants.titles.isNotEmpty())SettingsAction("撤销本对话授权",grants.titles.joinToString("、")){grants.clear()}
             }
             SettingsLink("settings",reviewOverridesPage,if(policy.tools.isEmpty())"全部跟随规则集" else
                 "禁止 "+policy.tools.count {it.value==ToolRule.Block}+" 项 · 每次询问 "+

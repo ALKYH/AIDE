@@ -74,7 +74,7 @@ internal object OfficeAssets {
         append("""<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>""")
     }
 
-    fun create(file:File,ext:String,content:String) {
+    fun create(file:File,ext:String,content:String):String {
         require(ext=="xlsx" || ext=="docx")
         val workbook=ext=="xlsx"
         val main=if(workbook)"xl/workbook.xml" else "word/document.xml"
@@ -94,11 +94,16 @@ internal object OfficeAssets {
                 part("xl/worksheets/sheet1.xml",table(content))
             }else part(main,word(content))
         }
+        // Read the saved structure once, without building or sharing a text preview.
+        val expected=(if(workbook)content.trimEnd('\n') else content).count {it=='\n'}+1
+        return read(file,ext,expected)
     }
 
     private const val xmlLimit=2*1024*1024
     private const val previewLimit=12000
-    private class Reader(val shared:MutableList<String>,val output:StringBuilder):DefaultHandler() {
+    private class Reader(val shared:MutableList<String>,val output:StringBuilder?,val countTag:String?):DefaultHandler() {
+        var count=0
+            private set
         private var depth=0
         private var nodes=0
         private var tag=""
@@ -109,11 +114,17 @@ internal object OfficeAssets {
         private var inShared=false
         override fun resolveEntity(publicId:String?,systemId:String?):InputSource=error("不支持外部 XML 引用")
         private fun write(text:String){
+            if(output==null)return
             if(output.length<=previewLimit)output.append(text.take(previewLimit+1-output.length))
         }
         override fun startElement(uri:String?,localName:String?,qName:String?,attributes:Attributes){
             require(++nodes<=80000 && ++depth<=64){"文档 XML 过于复杂"}
-            when(val name=localName.orEmpty().ifEmpty {qName.orEmpty().substringAfter(':')}){
+            val name=localName.orEmpty().ifEmpty {qName.orEmpty().substringAfter(':')}
+            if(countTag!=null){
+                if(name==countTag)count++
+                return
+            }
+            when(name){
                 "si"->{require(!inCell && !inShared);value.clear();inShared=true}
                 "row"->column=0
                 "c"->{
@@ -133,12 +144,15 @@ internal object OfficeAssets {
             }
         }
         override fun characters(ch:CharArray,start:Int,length:Int){
+            if(countTag!=null)return
             if(tag=="t" || tag=="v"){
                 if(inCell || inShared)value.append(ch,start,length)
                 else if(tag=="t")write(String(ch,start,length))
             }
         }
         override fun endElement(uri:String?,localName:String?,qName:String?){
+            depth--
+            if(countTag!=null)return
             when(localName.orEmpty().ifEmpty {qName.orEmpty().substringAfter(':')}){
                 "t","v"->tag=""
                 "si"->{
@@ -153,17 +167,18 @@ internal object OfficeAssets {
                 }
                 "p","row"->write("\n")
             }
-            depth--
         }
     }
 
-    fun inspect(file:File,ext:String):String=ZipFile(file).use {archive->
+    fun inspect(file:File,ext:String)=read(file,ext,null)
+
+    private fun read(file:File,ext:String,expected:Int?):String=ZipFile(file).use {archive->
         require(archive.size()<=2048){"文档包含过多条目"}
         val shared=mutableListOf<String>()
         val result=StringBuilder()
         var remaining=6*1024*1024
         val factory=SAXParserFactory.newInstance().apply {isNamespaceAware=true}
-        fun parse(name:String){
+        fun parse(name:String,countTag:String?=null):Int{
             val entry=archive.getEntry(name) ?: error("缺少文档部件 $name")
             require(entry.size in 1L..minOf(xmlLimit,remaining).toLong()){"文档内容超过读取限制"}
             val bytes=ByteArray(entry.size.toInt())
@@ -174,7 +189,18 @@ internal object OfficeAssets {
             }
             val text=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
             require("<!DOCTYPE" !in text && "<!ENTITY" !in text && '\u0000' !in text){"不支持文档类型和实体声明"}
-            factory.newSAXParser().parse(InputSource(StringReader(text)),Reader(shared,result))
+            val reader=Reader(shared,if(countTag==null)result else null,countTag)
+            factory.newSAXParser().parse(InputSource(StringReader(text)),reader)
+            return reader.count
+        }
+        if(expected!=null){
+            val sheet=ext=="xlsx"
+            val parts=listOf("[Content_Types].xml","_rels/.rels")+
+                if(sheet)listOf("xl/workbook.xml","xl/_rels/workbook.xml.rels") else emptyList()
+            check(parts.all { (archive.getEntry(it)?.size ?: 0L)>0 }){"文档包不完整"}
+            val count=if(sheet)parse("xl/worksheets/sheet1.xml","row") else parse("word/document.xml","p")
+            check(count==expected){"文档结构与写入内容不一致"}
+            return@use if(sheet)"XLSX · $count 行" else "DOCX · $count 段"
         }
         if(ext=="docx")parse("word/document.xml")
         else {

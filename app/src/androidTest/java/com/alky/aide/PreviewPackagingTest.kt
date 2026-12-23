@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,7 +21,19 @@ class PreviewPackagingTest {
         try {
             assertEquals(root.canonicalFile,ws.root.canonicalFile)
             ws.write("Preview.java",nativeStarter)
-            val apk=ws.build()
+            ws.write("docs/notes.txt","资料 A")
+            ws.write("assets/docs/notes.txt","同名资料")
+            val receipt=ws.buildWithReceipt()
+            val apk=ws.artifact
+            assertTrue(ws.readyToInstall)
+            assertTrue("assets/assets/" in receipt && "1 项与上层同名" in receipt)
+            assertFalse("notes.txt" in receipt || "同名资料" in receipt)
+            assertTrue("尚未安装" in receipt)
+            val first=apkFileSha256(apk)
+            assertEquals(receipt,ws.previewReceipt())
+            assertEquals(first,previewFileDigest(ws.previewReceipt()))
+            assertTrue(first in receipt)
+            assertTrue(first in ws.inspectApk(JSONObject().put("path","")))
             assertTrue("classes2.dex · dev.local.preview.Screen" in ApkInspection.inventory(apk))
             // The install check uses the local record, not central directory extras.
             val buffer=ByteBuffer.wrap(apk.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
@@ -32,6 +45,17 @@ class PreviewPackagingTest {
             assertEquals(0,buffer.getShort(start+8).toInt())
             val extra=buffer.getShort(start+28).toInt() and 0xffff
             assertEquals(0,(start+30+name.size+extra)%4)
+            ws.write("docs/notes.txt","资料 B")
+            assertFalse(ws.readyToInstall)
+            assertEquals("",ws.previewReceipt())
+            assertNotEquals(first,apkFileSha256(ws.build()))
+            assertTrue(ws.readyToInstall)
+            val lastGood=apkFileSha256(apk)
+            ws.file("Preview.java").writeText("broken preview")
+            assertTrue(runCatching {ws.build()}.isFailure)
+            assertFalse(ws.readyToInstall)
+            assertEquals("",ws.previewReceipt())
+            assertEquals(lastGood,apkFileSha256(apk))
         } finally {
             privateProjectDir(context,id).deleteRecursively()
             File(context.filesDir,"releases/$id").deleteRecursively()
