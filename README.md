@@ -42,7 +42,7 @@
 - **校验下载**　[2.3.5 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v2.3.5) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
 
 > [!WARNING]
-> **旧版用户请先核对签名。** 已验证从公开的 2.2.2 APK 覆盖升级。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
+> **旧版用户请先核对签名。** 已在 Android 17 模拟器上验证从公开的 2.3.0 覆盖升级到 2.3.5，原有项目可继续编辑和打包。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
 
 <details>
 <summary>核验 AIDE 自身的 Android 发布证书</summary>
@@ -251,7 +251,7 @@ Android 原生对话的执行模式可以根据编译报错修改源码、重新
 
 iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材质。在对话偏好中可开启本地通知。应用退到后台时会申请额外执行时间，长任务仍可能被系统暂停。
 
-[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v2.3.5/iosApp) · [模拟器验收](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml?query=branch%3Aios-v2.3.5)
+[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v2.3.5/iosApp) · [2.3.5 模拟器验收](https://github.com/ALKYH/AIDE/actions/runs/51264409317) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/runs/51264407232)
 
 <a id="settings"></a>
 ## Android 设置与空间管理
