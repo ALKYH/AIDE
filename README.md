@@ -6,8 +6,8 @@
 
 在 Android 上从克隆仓库一路做到签名安装。在 iPhone 上编辑本机文件，或连接自己的开发主机运行项目。
 
-[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-2.3.5_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-release.apk)
-[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-2.3.5_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-ios-arm64-resign.ipa)
+[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-2.3.6_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.6/AIDE-v2.3.6-release.apk)
+[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-2.3.6_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v2.3.6/AIDE-v2.3.6-ios-arm64-resign.ipa)
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-6745B9?style=flat-square&logo=kotlin&logoColor=white)](https://github.com/ALKYH/AIDE/tree/port/ios-kmp/shared)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
@@ -37,12 +37,12 @@
 <a id="install"></a>
 ## 安装与升级
 
-- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-release.apk)（构建号 12）。普通设备可用，安装自己构建的应用时按系统提示确认。
-- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-v2.3.5-ios-arm64-resign.ipa)（构建号 4）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
-- **校验下载**　[2.3.5 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v2.3.5) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v2.3.5/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
+- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v2.3.6/AIDE-v2.3.6-release.apk)（构建号 13）。普通设备可用，安装自己构建的应用时按系统提示确认。
+- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v2.3.6/AIDE-v2.3.6-ios-arm64-resign.ipa)（构建号 5）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
+- **校验下载**　[2.3.6 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v2.3.6) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v2.3.6/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v2.3.6/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
 
 > [!WARNING]
-> **旧版用户请先核对签名。** 已在 Android 17 模拟器上验证从公开的 2.3.0 覆盖升级到 2.3.5，原有项目可继续编辑和打包。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
+> **旧版用户请先核对签名。** 已在 Android 17 模拟器上验证从公开的 2.3.5 覆盖升级到 2.3.6，原有项目可继续编辑和打包。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
 
 <details>
 <summary>核验 AIDE 自身的 Android 发布证书</summary>
@@ -50,7 +50,7 @@
 使用 Android SDK Build Tools 中的 `apksigner` 查看证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v2.3.5-release.apk
+apksigner verify --print-certs AIDE-v2.3.6-release.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。这个值用于比对签名身份。校验 APK 文件本身时，请对照发布页里的 `SHA256SUMS.txt`。
@@ -119,7 +119,7 @@ XML 支持常见原生控件、ConstraintLayout、include、样式继承、部�
 | Node.js | 外部 Termux | 需要 Node.js、npm、unzip、锁文件和 build 脚本，依次运行 `npm ci` 和 `npm run build` |
 | Rust / Cargo | 外部 Termux | 需要 Rust、Cargo 和 unzip，依次运行 `cargo test` 和 `cargo build --release` |
 
-**自定义工具链**　选择「AI 生成方案」时可一起描述页面和命令。例如“测试 Go 项目，把调试和精简构建做成分段选择器，允许关闭预检，并排放仅测试与构建，输出 `out/cli`，日志默认折叠”。预览中可以试切选项、查看将执行的命令。保存后，工作区的运行按钮也会跟随当前选项。
+**自定义工具链**　选择「AI 生成方案」进入对话，点「开始引导」或直接描述页面和命令。例如“测试 Go 项目，把调试和精简构建做成分段选择器，允许关闭预检，并排放仅测试与构建，输出 `out/cli`，日志默认折叠”。按对话中的问题补充要求，确认方案的命令和产物。发布后会在当前项目选用方案，点运行按钮才会执行。
 
 **调整已有面板**　在非 Android 工具链右侧点「⋯ → AI 设计面板」，只调整原生 Miuix 控件和布局。命令和输出路径沿用原方案，内置方案会另存副本。可导出 `.aide-toolchain.json` 分享给其他项目。[面板与执行规则](docs/toolchain-scheme.md) · [可导入的 Go 示例](docs/go-mobile.aide-toolchain.json) · [JSON Schema](app/src/main/assets/toolchains/v1.schema.json)
 
@@ -167,7 +167,7 @@ Codex 首次使用优先从 GitHub 下载，失败后尝试镜像。当前引擎
 
 | 想做什么 | 操作 |
 | --- | --- |
-| 从选区提问 | 选中代码点「问助手」，检查带文件名和行号的引用标签，移除不想发送的附件。 |
+| 从选区提问 | 选中代码可直接解释、修改或重构，在编辑器里按段接受或拒绝红绿差异。点「问助手」可把带文件名和行号的选区发到浮窗。 |
 | 先澄清需求 | 输入 `/clarify` 并描述需求，支持提问工具的模型可以给出选项，也可自行填写答案。 |
 | 运行测试 | `/test` 运行仓库配置的 Gradle 单元测试，`/test-results` 查看上次保存的结果。 |
 | 核对构建 | `/release-check` 查看发布配置和最近结果，`/kotlin-run` 运行 Kotlin 应用流程。 |
@@ -256,7 +256,7 @@ Android 原生对话的执行模式可以根据编译报错修改源码、重新
 
 iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材质。在对话偏好中可开启本地通知。应用退到后台时会申请额外执行时间，长任务仍可能被系统暂停。
 
-[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v2.3.5/iosApp) · [2.3.5 模拟器验收](https://github.com/ALKYH/AIDE/actions/runs/51264409317) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/runs/51264407232)
+[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v2.3.6/iosApp) · [2.3.6 模拟器验收](https://github.com/ALKYH/AIDE/actions/runs/51600100167) · [真机 IPA 构建](https://github.com/ALKYH/AIDE/actions/runs/51600100282)
 
 <a id="settings"></a>
 ## Android 设置与空间管理
@@ -274,8 +274,8 @@ iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v2.3.5](https://github.com/ALKYH/AIDE/tree/v2.3.5) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
-| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v2.3.5](https://github.com/ALKYH/AIDE/tree/ios-v2.3.5) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v2.3.6](https://github.com/ALKYH/AIDE/tree/v2.3.6) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v2.3.6](https://github.com/ALKYH/AIDE/tree/ios-v2.3.6) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 ### 编译 Android 客户端
 
