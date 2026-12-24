@@ -4,7 +4,9 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.layout.offset
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -13,7 +15,10 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.*
@@ -23,52 +28,116 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
     val stretchY get()=1f-abs(bend.value)*.13f-held.value*.035f
     fun left(width:Float,cell:Float)=if(rtl)width-cell*(1f+position.value) else cell*position.value
     fun layer(modifier:Modifier,cell:androidx.compose.ui.unit.Dp)=modifier
-        .offset {androidx.compose.ui.unit.IntOffset((cell.toPx()*position.value).roundToInt(),0)}
-        .graphicsLayer {scaleX=stretchX;scaleY=stretchY}
+        .graphicsLayer {
+            translationX=cell.toPx()*position.value*(if(rtl)-1f else 1f)
+            scaleX=stretchX
+            scaleY=stretchY
+        }
 }
 
-@Composable internal fun rememberDockMotion(selected:Int,count:Int,pick:(Int)->Unit):Pair<DockMotion,Modifier>{
-    var drag by remember(count){mutableStateOf<Float?>(null)}
-    var pressedLens by remember {mutableStateOf(false)}
+@Composable internal fun rememberDockMotion(selected:Int,count:Int,inset:Dp=0.dp,pick:(Int)->Unit):Pair<DockMotion,Modifier>{
+    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+    val position=remember(count,rtl){mutableFloatStateOf(selected.toFloat())}
     val contact=remember {mutableFloatStateOf(0f)}
     var impulse by remember {mutableFloatStateOf(0f)}
-    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
-    val position=animateFloatAsState(drag ?: selected.toFloat(),if(drag!=null)snap() else panelSpring(),label="透镜位置")
-    val target by remember(selected,position,rtl){derivedStateOf {
-        ((if(drag!=null)impulse else (selected-position.value).coerceIn(-1f,1f))*if(rtl)-1f else 1f)
-    }}
-    val bend=animateFloatAsState(target,spring(dampingRatio=.82f,stiffness=500f),label="玻璃形变")
-    val held=animateFloatAsState(if(pressedLens || drag!=null)1f else 0f,panelSpring(),label="透镜按压")
+    var dragging by remember(position){mutableStateOf(false)}
+    var release by remember(position){mutableIntStateOf(0)}
+    val destination by rememberUpdatedState(selected)
+    // The bar hosts the whole page. Keep press, release and spring updates
+    // out of that composition. Re-grabbing cancels settling immediately.
+    val pressure=remember(position){Animatable(0f)}
+    LaunchedEffect(position){
+        snapshotFlow {dragging}.collect {pressed->
+            val target=if(pressed)1f else 0f
+            if(pressure.targetValue!=target)launch(start=CoroutineStart.UNDISPATCHED){pressure.animateTo(target,panelSpring())}
+        }
+    }
+    LaunchedEffect(position){
+        snapshotFlow {if(dragging)null else destination to release}.collectLatest {rest->
+            val target=rest?.first?.toFloat() ?: return@collectLatest
+            if(position.floatValue!=target){
+                animate(position.floatValue,target,animationSpec=panelSpring()){
+                    value,_->if(!dragging)position.floatValue=value
+                }
+            }
+        }
+    }
+    val bendMotion=remember(position){Animatable(0f)}
+    LaunchedEffect(bendMotion){
+        snapshotFlow {
+            val intent=if(dragging)impulse else (destination-position.floatValue).coerceIn(-1f,1f)
+            // Tiny velocity fluctuations should not restart a spring on
+            // every pointer sample. Position and the spring remain continuous.
+            ((if(rtl)-intent else intent)*32f).roundToInt()
+        }.collect {step->
+            val target=step/32f
+            if(bendMotion.targetValue!=target)launch(start=CoroutineStart.UNDISPATCHED){
+                bendMotion.animateTo(target,spring(dampingRatio=.82f,stiffness=500f))
+            }
+        }
+    }
+    val bend=bendMotion.asState()
+    val held=pressure.asState()
     val motion=remember(position,bend,held,rtl){DockMotion(position,bend,held,contact,rtl)}
     val choose by rememberUpdatedState(pick)
-    val gesture=Modifier.pointerInput(count,rtl){
+    val gesture=Modifier.pointerInput(count,rtl,inset){
         awaitEachGesture {
-            val down=awaitFirstDown(requireUnconsumed=false)
-            val cell=size.width.toFloat()/count
+            val down=awaitFirstDown(pass=PointerEventPass.Initial)
+            val margin=inset.roundToPx()
+            val cell=(size.width-2f*margin)/count
             if(cell<=0f)return@awaitEachGesture
-            fun logical(x:Float)=(if(rtl)size.width-x else x)/cell-.5f
+            fun logical(x:Float)=((if(rtl)size.width-x else x)-margin)/cell-.5f
             val start=logical(down.position.x)
-            val grabOffset=(position.value-start).takeIf {abs(it)<=.5f} ?: 0f
+            // A quick second drag may interrupt a settling lens. Anchor to
+            // the selected tab, never to the lens crossing another button.
+            val grabOffset=(destination-start).takeIf {abs(it)<=.5f} ?: 0f
             var previousX=down.position.x
             var previousTime=down.uptimeMillis
             fun move(x:Float,time:Long){
                 val dx=logical(x)-logical(previousX)
                 val speed=dx*1000f/(time-previousTime).coerceAtLeast(1L)
                 if(abs(dx)>.001f)impulse=sign(dx)*(.20f+abs(speed)*.12f).coerceAtMost(1f)
-                drag=(logical(x)+grabOffset).coerceIn(0f,(count-1).toFloat())
+                dragging=true
+                val follow=(abs(x-down.position.x)/cell).coerceAtMost(1f)
+                position.floatValue=(logical(x)+grabOffset*(1f-follow)).coerceIn(0f,(count-1).toFloat())
                 previousX=x;previousTime=time
             }
             fun contactAt(y:Float){contact.floatValue=((y/size.height.coerceAtLeast(1)) * 2f-1f).coerceIn(-1f,1f)}
-            contactAt(down.position.y)
-            pressedLens=abs(position.value-start)<=.5f
             try{
-                val first=awaitHorizontalTouchSlopOrCancellation(down.id){change,_->change.consume()} ?: return@awaitEachGesture
-                move(first.position.x,first.uptimeMillis)
-                val released=horizontalDrag(first.id){change->
-                    contactAt(change.position.y);move(change.position.x,change.uptimeMillis);change.consume()
+                val slop=viewConfiguration.touchSlop
+                while(true){
+                    val event=awaitPointerEvent(PointerEventPass.Initial)
+                    val change=event.changes.singleOrNull()
+                    if(change==null || change.id!=down.id || change.isConsumed){
+                        event.changes.forEach {it.consume()}
+                        break
+                    }
+                    val point=change.position
+                    val dx=abs(point.x-down.position.x)
+                    val dy=abs(point.y-down.position.y)
+                    // Let selectable handle taps, keyboard and accessibility.
+                    // Reject a vertical gesture before it can trigger a click.
+                    if(!dragging && max(dx,dy)<=slop){
+                        if(!change.pressed)break
+                        continue
+                    }
+                    change.consume()
+                    if(!dragging && dx<dy*1.25f)break
+                    if(point.y !in -slop*2..size.height+slop*2 ||
+                        point.x !in -slop*2..size.width+slop*2)break
+                    contactAt(point.y)
+                    move(point.x,change.uptimeMillis)
+                    if(!change.pressed){
+                        val target=position.floatValue.roundToInt().coerceIn(0,count-1)
+                        if(target!=destination)choose(target)
+                        break
+                    }
                 }
-                if(released)drag?.let {choose(it.roundToInt().coerceIn(0,count-1))}
-            }finally{pressedLens=false;drag=null;impulse=0f}
+            }finally{
+                if(dragging)release++
+                dragging=false
+                impulse=0f
+            }
         }
     }
     return motion to gesture
@@ -79,42 +148,59 @@ internal class DockMotion(val position:State<Float>,val bend:State<Float>,val he
     if(layer==null)return this
     val outline=remember {Path()}
     return drawWithContent {
-        val cell=size.width/count
-        val cx=motion.left(size.width,cell)+cell/2
+        val margin=dockLensInset.roundToPx().toFloat()
+        val inner=size.width-2*margin
+        val cell=inner/count
+        val cx=margin+motion.left(inner,cell)+cell/2
         val cy=size.height/2
         val halfWidth=cell*motion.stretchX/2
-        val halfHeight=cy*motion.stretchY
-        val radius=minOf(cell,size.height)/2
+        val halfHeight=(cy-margin)*motion.stretchY
+        val radius=minOf(cell,size.height-2*margin)/2
         outline.reset()
         outline.addRoundRect(RoundRect(Rect(cx-halfWidth,cy-halfHeight,cx+halfWidth,cy+halfHeight),
             CornerRadius(radius*motion.stretchX,radius*motion.stretchY)))
         clipPath(outline,ClipOp.Difference){this@drawWithContent.drawContent()}
     }.graphicsLayer().drawWithContent {
-        // Keep motion reads outside this recording layer. Text, icons and ripples invalidate it independently.
+        // Keep motion reads outside this recording layer. Text and icons invalidate it independently.
         layer.record {this@drawWithContent.drawContent()}
         drawLayer(layer)
     }
 }
 
-@Composable internal fun Modifier.refractDockIcons(layer:GraphicsLayer,motion:DockMotion,count:Int,level:Int):Modifier{
-    val shader=if(Build.VERSION.SDK_INT>=33)remember {RuntimeShader(iconLensShader)} else null
-    // The shader and the small set of native effects are reused across gestures.
-    val effects=remember(shader,level){mutableMapOf<Triple<Int,Int,Int>,RenderEffect>()}
+@Composable internal fun Modifier.refractDockIcons(layer:GraphicsLayer,motion:DockMotion,count:Int,level:Int,backing:Color):Modifier{
+    val effects=if(Build.VERSION.SDK_INT>=33)remember(level,backing,androidx.compose.ui.platform.LocalDensity.current.density){
+        IconOptics(level,backing)
+    } else null
     return graphicsLayer {
-        if(Build.VERSION.SDK_INT>=33 && shader!=null && size.width>0f && size.height>0f){
-            val step=(motion.bend.value*8f).roundToInt()
-            val key=Triple(size.width.roundToInt(),size.height.roundToInt(),step)
-            renderEffect=effects.getOrPut(key){
-                if(effects.size>=40)effects.clear()
-                shader.setFloatUniform("extent",size.width,size.height)
-                shader.setFloatUniform("travel",step/8f)
-                shader.setFloatUniform("power",(.6f+level*.26f)*density)
-                android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"icons").asComposeRenderEffect()
-            }
+        if(Build.VERSION.SDK_INT>=33 && effects!=null){
+            renderEffect=effects.effect(size,density,(motion.bend.value*8f).roundToInt().coerceIn(-8,8))
         }
     }.drawWithContent {
         val x=motion.left(size.width*count,size.width)
-        translate(-x,0f){drawLayer(layer)}
+        val margin=dockLensInset.roundToPx().toFloat()
+        translate(-x-margin,-margin){drawLayer(layer)}
+    }
+}
+
+// Only one footprint is live. Do not allocate a lookup key on every animation frame.
+@androidx.annotation.RequiresApi(33)
+private class IconOptics(val level:Int,val backing:Color){
+    private val shader=RuntimeShader(iconLensShader)
+    private var extent=Size.Zero
+    private val effects=arrayOfNulls<RenderEffect>(17)
+    fun effect(size:Size,density:Float,step:Int):RenderEffect? {
+        if(size.isEmpty())return null
+        if(extent!=size){
+            extent=size
+            effects.fill(null)
+            shader.setFloatUniform("extent",size.width,size.height)
+            shader.setFloatUniform("power",(.65f+level*.25f)*density)
+            shader.setFloatUniform("backing",backing.red,backing.green,backing.blue)
+        }
+        return effects[step+8] ?: run {
+            shader.setFloatUniform("travel",step/8f)
+            android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"icons").asComposeRenderEffect().also {effects[step+8]=it}
+        }
     }
 }
 
@@ -123,13 +209,24 @@ uniform shader icons;
 uniform float2 extent;
 uniform float travel;
 uniform float power;
+uniform float3 backing;
 half4 main(float2 p){
     float2 q=p-extent*.5;
     float r=min(extent.x,extent.y)*.5;
-    float2 normal=q-float2(clamp(q.x,-(extent.x*.5-r),extent.x*.5-r),0.);
-    float edge=smoothstep(.40,1.,length(normal)/max(r,1.));
-    float2 n=normal/max(length(normal),1.);
-    float2 shift=(n*(.65+abs(travel)*2.)+float2(travel,0.))*edge*power;
-    return icons.eval(p-shift);
+    float2 axis=extent*.5-r;
+    float2 delta=q-clamp(q,-axis,axis);
+    float d=length(delta);
+    float edge=smoothstep(.54,1.,d/max(r,1.));
+    if(edge<=0.)return icons.eval(p);
+    float2 n=delta/max(d,1.);
+    float2 focus=p-(n*(.65+abs(travel)*2.5)+float2(travel*.8,0.))*edge*edge*power;
+    float2 split=n*(.24+abs(travel)*.54)*power*edge*edge;
+    half4 red=icons.eval(focus-split);
+    half4 mid=icons.eval(focus);
+    half4 blue=icons.eval(focus+split);
+    // Reconstruct premultiplied coverage, including dark glyphs over a light lens.
+    half a=max(red.a,max(mid.a,blue.a));
+    half3 rgb=half3(red.r,mid.g,blue.b)+half3(backing)*(a-half3(red.a,mid.a,blue.a));
+    return half4(clamp(rgb,half3(0.),half3(a)),a);
 }
 """

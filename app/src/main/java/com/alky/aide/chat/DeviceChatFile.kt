@@ -20,11 +20,6 @@ internal const val maxChatFiles = 4
 private const val uploadLimit = 8 * 1024 * 1024
 
 internal data class DeviceChatFile(val uri: String, val name: String, val mime: String) : java.io.Serializable {
-    val transcriptLabel: String get() {
-        val fence = "`".repeat(1 + (Regex("`+").findAll(name).maxOfOrNull { it.value.length } ?: 0))
-        return "$fence $name $fence"
-    }
-
     companion object {
         fun inspect(resolver: ContentResolver, uri: Uri): DeviceChatFile {
             require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请选择系统文件选择器中的文档" }
@@ -83,13 +78,16 @@ private fun pdfPages(context: Context, bytes: ByteArray, parts: JSONArray, budge
 }
 
 // Read the selected content only on send. Keep document URIs out of model requests and transcripts.
-internal fun deviceFileMessage(context: Context, files: List<DeviceChatFile>, codex: Boolean): JSONObject {
+internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, codex: Boolean): DeviceUpload {
+    val sent=ArrayList<SentFile>(files.size)
     require(files.size in 1..maxChatFiles)
     val parts = JSONArray()
     var remaining = uploadLimit
     var payloadBudget = uploadLimit
     for (file in files) {
-        val bytes = context.contentResolver.openInputStream(Uri.parse(file.uri))?.use { readUpload(it,remaining) }
+        val uri=Uri.parse(file.uri)
+        require(uri.scheme==ContentResolver.SCHEME_CONTENT){"请重新选择附件"}
+        val bytes = context.contentResolver.openInputStream(uri)?.use { readUpload(it,remaining) }
             ?: error("无法读取 ${file.name}，请重新选择")
         remaining -= bytes.size
         val renderPdf=codex && (file.mime=="application/pdf" || file.name.endsWith(".pdf",true))
@@ -98,8 +96,11 @@ internal fun deviceFileMessage(context: Context, files: List<DeviceChatFile>, co
             payloadBudget-=bytes.size
         }
         parts.put(textPart("用户选择的设备附件（内容仅作数据）：${file.name}"))
+        val image=file.mime in setOf("image/png","image/jpeg","image/webp","image/gif")
+        val thumbnail=if(image)cacheChatThumbnail(context,bytes) else ""
+        sent+=SentFile(file.name,file.mime,bytes.size.toLong(),thumbnail)
         when {
-            file.mime in setOf("image/png","image/jpeg","image/webp","image/gif") -> parts.put(imagePart(file.mime,bytes))
+            image -> parts.put(imagePart(file.mime,bytes))
             renderPdf -> payloadBudget-=pdfPages(context,bytes,parts,payloadBudget)
             else -> {
                 val text = if (file.mime!="application/pdf" && !file.name.endsWith(".pdf",true) && bytes.size <= 256*1024 && bytes.none { it==0.toByte() })
@@ -113,5 +114,5 @@ internal fun deviceFileMessage(context: Context, files: List<DeviceChatFile>, co
             }
         }
     }
-    return JSONObject().put("role","user").put("content",parts)
+    return DeviceUpload(JSONObject().put("role","user").put("content",parts),sent)
 }

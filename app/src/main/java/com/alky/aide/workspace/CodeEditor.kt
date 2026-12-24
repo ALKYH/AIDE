@@ -10,10 +10,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
@@ -39,11 +42,21 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
 
 @Composable internal fun ColumnScope.SourceEditor(path:String,source:String,change:(String)->Unit,font:Int,showLines:Boolean,indent:Int,
     jump:SourceIssue?=null,actions:@Composable RowScope.()->Unit={},ask:((Int,Int)->Unit)?=null,
-    selected:(IntRange?)->Unit={},onJumped:()->Unit={}) {
-    var field by remember(path){mutableStateOf(TextFieldValue(source))}
-    val current=if(field.text==source) field else TextFieldValue(source,field.selection.coerceIn(0,source.length))
+    selected:(IntRange?)->Unit={},viewport:EditorViewport=remember(path){EditorViewport()},
+    command:((String)->Unit)?=null,dirty:Boolean=false,selectionBar:@Composable ()->Unit={},
+    completion:InlineCodeSource?=null,onJumped:()->Unit={}) {
+    var field by remember(path,viewport){mutableStateOf(TextFieldValue(source,viewport.selection))}
+    val current=if(field.text==source) field else TextFieldValue(source,TextRange(field.selection.end.coerceIn(0,source.length)))
     val dark=MaterialTheme.colorScheme.surface.luminance()<0.4f
-    val transform=remember(dark){VisualTransformation {highlight(it,dark)}}
+    val touch=LocalTouch.current
+    fun feedback(accepted:Boolean){touch?.play(if(accepted)TouchCue.On else TouchCue.Off)}
+    val prediction=rememberInlineCode(completion,viewport)
+    val ghost=if(jump==null)prediction?.visible(current).orEmpty() else ""
+    val insertionPoint=if(ghost.isEmpty())0 else current.selection.start
+    val syntax=remember(path,dark){EditorSyntax(dark)}
+    val transform=remember(syntax,insertionPoint,ghost){
+        VisualTransformation {syntax.render(it,insertionPoint,ghost)}
+    }
     val style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,fontSize=font.sp,lineHeight=(font+7).sp,color=MaterialTheme.colorScheme.onSurface)
     var layout by remember(path,font){mutableStateOf<TextLayoutResult?>(null)}
     // Logical lines are independent of soft wrapping. Reuse the index for cursor
@@ -54,7 +67,33 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
         source.forEachIndexed {i,c->if(c=='\n')starts[next++]=i+1}
         starts
     }
-    val scroll=key(path){rememberScrollState()}
+    val scroll=remember(path,viewport){ScrollState(viewport.scrollY)}
+    DisposableEffect(path,viewport){onDispose {viewport.scrollY=scroll.value}}
+    SideEffect {
+        if(field.text!=source){prediction?.clear();field=current}
+        viewport.selection=current.selection
+    }
+    val focused=remember(path,viewport){mutableStateOf(false)}
+    fun update(next:TextFieldValue){
+        field=next
+        if(source!=next.text)change(next.text)
+        selected(if(next.selection.collapsed)null else next.selection.min until next.selection.max)
+    }
+    fun accept(oneLine:Boolean){
+        if(!focused.value || field!=current)return
+        val next=prediction?.accept(current,oneLine) ?: return
+        update(next)
+        feedback(true)
+    }
+    fun ignore(){
+        prediction?.clear()
+        feedback(false)
+    }
+    fun adjust(reverse:Boolean){
+        prediction?.clear()
+        val next=indentText(source,current.selection.start,current.selection.end,indent,reverse)
+        update(TextFieldValue(next.text,TextRange(next.start,next.end)))
+    }
     val pulse=remember(path){Animatable(0f)}
     var pulseKey by remember(path){mutableIntStateOf(0)}
     var pulseOffset by remember(path){mutableIntStateOf(0)}
@@ -73,7 +112,8 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
         val start=lineStarts[line]
         val end=if(line<lineStarts.lastIndex)lineStarts[line+1]-1 else source.length
         val offset=start+(target.column-1).coerceIn(0,end-start)
-        field=TextFieldValue(source,TextRange(offset))
+        prediction?.clear()
+        update(TextFieldValue(source,TextRange(offset)))
         val displayLine=metrics.getLineForOffset(offset)
         scroll.scrollTo((metrics.getLineTop(displayLine).toInt()-scroll.viewportSize/3).coerceAtLeast(0))
         pulseOffset=offset; pulseKey++
@@ -91,14 +131,7 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
                         color=ink.toArgb();typeface=android.graphics.Typeface.MONOSPACE;textSize=with(density){font.sp.toPx()}
                     }
                 }
-                val lineNumbers=remember(metrics) {
-                    val content=metrics?.layoutInput?.text?.text.orEmpty()
-                    var number=0
-                    IntArray(metrics?.lineCount ?: 0){i ->
-                        val start=metrics!!.getLineStart(i)
-                        if(start==0 || content.getOrNull(start-1)=='\n') ++number else 0
-                    }
-                }
+                val lineNumbers=remember(metrics,ghost){editorLineNumbers(metrics,current.selection.start,ghost)}
                 val digits=lineStarts.size.toString().length
                 Canvas(Modifier.width((10+digits*font*0.7f).dp).height(with(density){(metrics?.size?.height ?: 0).toDp()})){
                     if(metrics!=null && lineNumbers.isNotEmpty()){
@@ -108,10 +141,36 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
                     }
                 }
             }
-            BasicTextField(current,{
-                field=it;change(it.text)
-                selected(if(it.selection.collapsed)null else it.selection.min until it.selection.max)
-            },Modifier.weight(1f).heightIn(min=220.dp).drawBehind {
+            BasicTextField(current,{next->
+                // BasicTextField collapses selections on blur, e.g. when opening the project tree.
+                if(focused.value || next.text!=current.text || current.selection.collapsed || !next.selection.collapsed){
+                    if(focused.value)prediction?.edit(field,next)
+                    update(next)
+                }
+            },Modifier.weight(1f).heightIn(min=220.dp).onFocusChanged {state->
+                focused.value=state.isFocused
+                if(!state.isFocused)prediction?.clear()
+                // The IME may report the collapse just before the focus event.
+                if(!state.isFocused && field.text==current.text && !current.selection.collapsed && field.selection.collapsed)
+                    update(current.copy(composition=null))
+            }.completionInput(ghost,current.selection.start,layout,::accept,::ignore).onPreviewKeyEvent { event->
+                if(event.type!=KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed)return@onPreviewKeyEvent false
+                if(event.key==Key.Tab && !event.isCtrlPressed){
+                    adjust(event.isShiftPressed)
+                    return@onPreviewKeyEvent true
+                }
+                if(!event.isCtrlPressed || command==null)return@onPreviewKeyEvent false
+                val action=when(event.key){
+                    Key.F->if(event.isShiftPressed)"搜索项目内容" else "查找与替换"
+                    Key.Z->if(event.isShiftPressed)"重做编辑" else "撤销编辑"
+                    Key.Y->"重做编辑"
+                    Key.S->"保存文件"
+                    Key.G->"跳至行"
+                    else->return@onPreviewKeyEvent false
+                }
+                command(action)
+                true
+            }.drawBehind {
                 val metrics=layout
                 if(pulse.value>0f && metrics!=null){
                     val row=metrics.getLineForOffset(pulseOffset.coerceIn(0,metrics.layoutInput.text.length))
@@ -122,14 +181,26 @@ internal fun highlight(source:AnnotatedString,dark:Boolean):TransformedText {
                 textStyle=style,cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),visualTransformation=transform,onTextLayout={layout=it})
         }
     }
+    selectionBar()
+    if(ghost.isNotEmpty()){
+        InlineActions(path,ghost,::accept,::ignore)
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(end=48.dp),verticalAlignment=Alignment.CenterVertically){
         val cursor=current.selection.start
         val match=lineStarts.binarySearch(cursor)
         val line=if(match>=0)match else -match-2
-        Text("Ln "+(line+1)+"   Col "+(cursor-lineStarts[line]+1),Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.labelSmall)
+        val position="Ln "+(line+1)+"   Col "+(cursor-lineStarts[line]+1)
+        if(command!=null){
+            Column(Modifier.weight(1f).heightIn(min=40.dp).clickable(onClickLabel="跳至行"){command("跳至行")},
+                verticalArrangement=Arrangement.Center){
+                Text((if(dirty)"● " else "")+path.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis,
+                    style=MaterialTheme.typography.labelSmall,color=if(dirty)accent else MaterialTheme.colorScheme.onSurface)
+                Text(position,maxLines=1,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }else Text(position,Modifier.weight(1f),maxLines=1,style=MaterialTheme.typography.labelSmall)
         if(!current.selection.collapsed && ask!=null)ActionIcon("chat","问助手"){ask(current.selection.min,current.selection.max)}
         actions()
-        ActionIcon("indent","增加缩进"){val from=current.selection.min;val to=current.selection.max;val next=source.replaceRange(from,to," ".repeat(indent))
-            field=TextFieldValue(next,TextRange(from+indent));change(next)}
+        ActionIcon("indent","增加缩进"){adjust(false)}
     }
 }

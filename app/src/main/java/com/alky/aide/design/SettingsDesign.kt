@@ -65,6 +65,14 @@ private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<Termin
 
 @Composable internal fun SettingsPageLayout(title:String,back:(()->Unit)?,terminal:TerminalSource=TerminalSource(title),
     actions:@Composable RowScope.()->Unit={},content:@Composable ColumnScope.()->Unit){
+    SettingsPageFrame(title,back,terminal,actions){area->
+        Column(area.verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+    }
+}
+
+@Composable internal fun SettingsPageFrame(title:String,back:(()->Unit)?,terminal:TerminalSource,
+    actions:@Composable RowScope.()->Unit={},body:@Composable (Modifier)->Unit){
     val bar=MiuixScrollBehavior()
     val output=remember(title){mutableStateOf<State<TerminalSource>?>(null)}
     MiuixPanelStyle {
@@ -73,9 +81,7 @@ private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<Termin
                 TopAppBar(title=title,color=androidx.compose.ui.graphics.Color.Transparent,scrollBehavior=bar,
                     defaultWindowInsetsPadding=false,actions={actions();TerminalAction(output.value?.value ?: terminal)},
                     navigationIcon={if(back!=null)ActionIcon("back","返回",onClick=back)})
-                Column(Modifier.fillMaxWidth().weight(1f).nestedScroll(bar.nestedScrollConnection)
-                    .verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp),
-                    verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+                body(Modifier.fillMaxWidth().weight(1f).nestedScroll(bar.nestedScrollConnection))
             }
         }
     }

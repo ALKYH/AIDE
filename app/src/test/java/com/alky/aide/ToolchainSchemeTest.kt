@@ -1,6 +1,5 @@
 package com.alky.aide
 
-import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -32,15 +31,12 @@ class ToolchainSchemeTest {
         val script=ToolchainScheme("demo","Demo",SchemeEngine.Termux,listOf(step)).termuxScript("/transfer","hash")
         assertTrue(script.contains("command 'printf' '%s' 'space '\"'\"' and \$HOME' || exit \$?"))
     }
-    @Test fun modelProposesWithoutToolAccess()=runBlocking{
-        val plan=builtinSchemes[1].copy(id="my-check",name="My check")
-        val engine=object:TurnEngine{
-            override suspend fun next(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?):JSONObject {
-                assertTrue(allowed.isEmpty())
-                assertEquals("Run tests",history.getJSONObject(1).getString("content"))
-                return msg("assistant","```json\n"+plan.json()+"\n```")
-            }
-        }
-        assertEquals(plan,generateScheme(engine,"contract","Run tests"))
+    @Test fun designContractUsesNativePublishAndQuestionTools(){
+        val instructions=schemeInstructions("contract",null)
+        assertTrue(askUserTool in instructions && publishSchemeTool in instructions)
+        val tools=agentToolDefinitions(setOf(publishSchemeTool))
+        assertEquals(1,tools.length())
+        assertEquals("spec",tools.getJSONObject(0).getJSONObject("function")
+            .getJSONObject("parameters").getJSONArray("required").getString(0))
     }
 }

@@ -1,5 +1,8 @@
 package com.alky.aide
 
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
@@ -31,21 +34,37 @@ internal enum class BuildTemplate(val title:String){
 
 @Composable internal fun PipelinePage(selected:BuildTemplate,canLight:Boolean,enabled:Boolean,
     select:(BuildTemplate)->Unit,terminal:TerminalSource,picker:@Composable ()->Unit,
-    identity:@Composable ColumnScope.(BuildTemplate)->Unit,configure:@Composable ColumnScope.()->Unit,build:@Composable ColumnScope.(BuildTemplate)->Unit,
+    identity:@Composable ColumnScope.(BuildTemplate)->Unit,selectSdk:@Composable ColumnScope.()->Unit,
+    configure:@Composable ColumnScope.()->Unit,build:@Composable ColumnScope.(BuildTemplate)->Unit,
     sign:@Composable ColumnScope.(BuildTemplate)->Unit,distribute:@Composable ColumnScope.(BuildTemplate)->Unit){
-    SettingsPageLayout("构建",null,terminal=terminal){
-        picker()
-        SettingsCard {
-            val templates=if(canLight)listOf(BuildTemplate.Debug,BuildTemplate.Release,BuildTemplate.Light)
-                else listOf(BuildTemplate.Debug,BuildTemplate.Release)
-            BuildTemplatePicker(templates,selected,enabled,select)
-            PanelSwap(selected){shown->SettingsForm {identity(shown);build(shown)}}
+    // The SDK selector can peek out behind the dock. Keep it separate
+    // from the five editable fields so this does not initialize their IME,
+    // focus and selection state before those rows are visible.
+    SettingsPageFrame("构建",null,terminal){area->
+        val padding=PaddingValues(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp)
+        LazyColumn(area,contentPadding=padding){
+            item(key="build"){
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    picker()
+                    SettingsCard {
+                        val templates=if(canLight)listOf(BuildTemplate.Debug,BuildTemplate.Release,BuildTemplate.Light)
+                            else listOf(BuildTemplate.Debug,BuildTemplate.Release)
+                        BuildTemplatePicker(templates,selected,enabled,select)
+                        PanelSwap(selected){shown->SettingsForm {identity(shown);build(shown)}}
+                    }
+                    SettingsSection("签名与分发"){
+                        if(selected==BuildTemplate.Light)PreviewCheckRow(terminal.status)
+                        PanelSwap(selected){shown->SettingsForm {sign(shown);distribute(shown)}}
+                    }
+                    PanelExpansion(selected!=BuildTemplate.Light){SettingsSection("版本与工具链",selectSdk)}
+                }
+            }
+            item(key="version"){
+                PanelExpansion(selected!=BuildTemplate.Light){
+                    Column(Modifier.padding(top=8.dp)){SettingsCard {SettingsForm(content=configure)}}
+                }
+            }
         }
-        SettingsSection("签名与分发"){
-            if(selected==BuildTemplate.Light)PreviewCheckRow(terminal.status)
-            PanelSwap(selected){shown->SettingsForm {sign(shown);distribute(shown)}}
-        }
-        PanelExpansion(selected!=BuildTemplate.Light){SettingsSection("版本与工具链"){SettingsForm(content=configure)}}
     }
 }
 

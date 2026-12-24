@@ -78,8 +78,13 @@ class Workspace(val context: Context, val projectId:String = "default") {
         val s=f.startWrite()
         try { s.write(data.toByteArray()); f.finishWrite(s) } catch(e:Exception){ f.failWrite(s); throw e }
     }
-    fun requiresGradle() = requiresGradle(names())
-    private fun requiresGradle(files:List<String>) = files.any { it.endsWith(".kt") || it.endsWith(".java") && it != "Preview.java" }
+    // The build picker only needs a yes/no answer, not a sorted workspace index.
+    fun requiresGradle() = entries().any { file->
+        (file.name.endsWith(".kt") || file.name.endsWith(".java")) &&
+            file.isFile && needsGradle(file.relativeTo(root).invariantSeparatorsPath)
+    }
+    private fun needsGradle(path:String) = path.endsWith(".kt") || path.endsWith(".java") && path!="Preview.java"
+    private fun requiresGradle(files:List<String>) = files.any(::needsGradle)
     fun invalidateBuild() {
         if (currentBuild.exists()) check(currentBuild.delete()) { "无法更新构建状态" }
     }

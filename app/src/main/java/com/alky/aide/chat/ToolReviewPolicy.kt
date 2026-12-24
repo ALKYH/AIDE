@@ -42,6 +42,7 @@ internal val reviewTools=listOf(
     ReviewTool("git_diff","读取 Git 差异","项目读取"),
     ReviewTool("git_review","审查项目差异","项目读取","会读取选定范围内多个文件的差异并交给模型审查。",true),
     ReviewTool("list_artifacts","列出产物","项目读取"),
+    ReviewTool(publishSchemeTool,"发布工具链方案","构建与安装","保存到当前项目并选用。发布时不会执行命令，请核对后续运行的步骤。"),
     ReviewTool("inspect_release","检查发布配置","项目读取"),
     ReviewTool("read_test_results","读取测试结果","项目读取"),
     ReviewTool("write_file","写入文件","文件修改","会创建或覆盖项目文件，请核对变更。"),
@@ -89,7 +90,7 @@ private val credentialNames=setOf(
 private val credentialExtensions=setOf("jks","keystore","pem","key","p12","pfx","kdbx")
 private val fileOps=setOf("read_file","read_lines","git_diff","write_file","replace_at")
 
-private fun protectedPath(path:String)=path.lowercase().split('/').any {part->
+internal fun protectedPath(path:String)=path.lowercase().split('/').any {part->
     part in credentialNames || part==".env" || part.startsWith(".env.") ||
         part in setOf(".ssh",".aws",".gnupg") || part.substringAfterLast('.',"") in credentialExtensions
 }
@@ -197,7 +198,7 @@ internal data class ToolReviewPolicy(
         }
         if(tool.risk!=null){
             val reusable=mode!=ReviewMode.Strict && rule(id)!=ToolRule.Ask &&
-                linked.none {rule(it)==ToolRule.Ask} && id!=termuxPackagesTool && id!="operate_phone" && !name.startsWith("skydive_")
+                linked.none {rule(it)==ToolRule.Ask} && id!=termuxPackagesTool && id!=publishSchemeTool && id!="operate_phone" && !name.startsWith("skydive_")
             return ReviewResult(ReviewEffect.Ask,tool.risk,reusable)
         }
         if(rule(id)==ToolRule.Ask)return ask("单项规则要求每次调用都审批。")

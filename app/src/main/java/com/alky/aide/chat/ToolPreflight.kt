@@ -20,6 +20,7 @@ internal fun nativeToolArguments(message:JSONObject):List<JSONObject>? {
         val fn=call.optJSONObject("function") ?: invalid("没有 function")
         val name=fn.opt("name") as? String
         if(name.isNullOrBlank())invalid("缺少工具名")
+        if(name==publishSchemeTool && calls.length()!=1)invalid("需要单独发布方案")
         val raw=fn.opt("arguments") as? String ?: invalid("的 arguments 必须为 JSON 对象字符串")
         val args=try {
             val tokens=JSONTokener(raw)

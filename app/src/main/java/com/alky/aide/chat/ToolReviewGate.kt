@@ -93,7 +93,7 @@ internal val LocalConversationGrants=staticCompositionLocalOf<ConversationGrants
 
 internal enum class ReviewChoice { Reject, Once, Conversation }
 internal class ToolReviewPrompt(
-    val tool:ReviewTool,val project:String,val reason:String,val preview:String,val scope:GrantScope?
+    val tool:ReviewTool,val project:String,val reason:String,val preview:String,val scope:GrantScope?,val scheme:ToolchainScheme?=null
 ){
     val canRemember get()=scope!=null
     val answer=CompletableDeferred<ReviewChoice>()
@@ -112,7 +112,7 @@ internal fun reviewPreview(args:JSONObject,details:String):String {
     val parts=mutableListOf<String>()
     args.keys().asSequence().sorted().forEach {key->
         // For writes the precomputed line diff is more informative than duplicating the entire file.
-        if(details.isNotBlank() && key in setOf("before","after","content"))return@forEach
+        if(details.isNotBlank() && key in setOf("before","after","content","spec"))return@forEach
         val value=when(key.lowercase()){
             "token","api_key","apikey","password","secret","authorization" -> "••••"
             else -> args.optString(key)
@@ -174,7 +174,7 @@ internal class ToolReviewGate(val settings:SharedPreferences){
     }
 
     suspend fun allow(name:String,args:JSONObject,details:String="",project:String="",
-        grants:ConversationGrants?=null,waiting:(Boolean)->Unit={}):Boolean =
+        grants:ConversationGrants?=null,scheme:ToolchainScheme?=null,waiting:(Boolean)->Unit={}):Boolean =
         withContext(Dispatchers.Main.immediate){
             requests.withLock {
                 ensureActive()
@@ -205,7 +205,7 @@ internal class ToolReviewGate(val settings:SharedPreferences){
                         }
                         val snapshot=args.toString()
                         val prompt=ToolReviewPrompt(checkNotNull(reviewTool(name)),visibleArgument(project),
-                            result.reason,reviewPreview(args,details),scope)
+                            result.reason,reviewPreview(args,details),scope,scheme)
                         pending=prompt
                         var outcome=ReviewOutcome.Cancelled
                         try {
@@ -262,6 +262,10 @@ internal class ToolReviewGate(val settings:SharedPreferences){
                     if(prompt.preview.isNotBlank()){
                         Text(prompt.preview,Modifier.fillMaxWidth().background(colors.surfaceContainer,RoundedCornerShape(16.dp))
                             .padding(14.dp),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                    }
+                    prompt.scheme?.let {scheme->
+                        Text("面板预览 · 不会执行命令",style=MaterialTheme.typography.labelLarge)
+                        SchemePanelPreview(scheme)
                     }
                     if(!prompt.canRemember)Text("仅限本次操作。关闭弹窗即拒绝。",
                         style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)

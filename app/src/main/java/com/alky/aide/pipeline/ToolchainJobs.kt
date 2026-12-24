@@ -90,7 +90,7 @@ internal fun Workspace.endSchemeJob(job:String,result:String){
 }
 
 internal suspend fun Workspace.startScheme(scheme:ToolchainScheme)=withContext(Dispatchers.IO){
-    require(scheme.engine!=SchemeEngine.Android)
+    require(scheme.engine!=SchemeEngine.Android && scheme.steps.isNotEmpty() && scheme.ui==null){"请先解析面板中的运行选项"}
     val job=UUID.randomUUID().toString()
     synchronized(preferences){
         check(!preferences.contains("scheme.job")){"已有工具链任务正在运行"}
@@ -147,9 +147,12 @@ internal fun Workspace.finishScheme(job:String,result:Bundle?){
                 total+=file.length();require(total<=transferLimit){"产物合计超过 128 MiB"}
                 file.copyTo(File(dir,i.toString()))
             }
-            val previous=preferences.getString("scheme.artifact.$key",null)
-            check(preferences.edit().putString("scheme.artifact.$key",job).putString("scheme.files.$key",names).commit())
-            if(previous!=null && previous!=job)schemeResults(previous).deleteRecursively()
+            // A test-only shortcut must not discard the last build's files.
+            if(outputs.length()>0){
+                val previous=preferences.getString("scheme.artifact.$key",null)
+                check(preferences.edit().putString("scheme.artifact.$key",job).putString("scheme.files.$key",names).commit())
+                if(previous!=null && previous!=job)schemeResults(previous).deleteRecursively()
+            }
             endSchemeJob(job,"运行成功\n"+log)
         }catch(e:Exception){dir.deleteRecursively();endSchemeJob(job,"运行失败\n"+e.localizedMessage)}
     }

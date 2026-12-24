@@ -3,6 +3,9 @@ package com.alky.aide
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -35,17 +38,27 @@ internal class ChatControls(
     val steer: (() -> Unit)?, val stop: (() -> Unit)?, val command:(String)->Unit,
     val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?,
     val deviceFiles:List<DeviceChatFile>, val removeDevice:(DeviceChatFile)->Unit,val pickDevice:()->Unit,val preparingFiles:Boolean,
-    val question:AgentQuestion?=null,val allowsQuestions:Boolean=codex,val signal:ChatSignal=ChatSignal.Idle
+    val question:AgentQuestion?=null,val allowsQuestions:Boolean=codex,val signal:ChatSignal=ChatSignal.Idle,
+    val schemeGuide:SchemeGuide?=null,val viewScheme:((String)->Unit)?=null
 )
 internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 
 @Composable internal fun ChatAttachments(c:ChatControls) {
-    if(c.preparingFiles)Text("正在读取附件…",style=MiuixTheme.textStyles.footnote1)
-    if(c.attachments.isNotEmpty() || c.deviceFiles.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-        c.deviceFiles.forEach { file->ChatChip("file",file.name,"移除设备附件 "+file.name){c.removeDevice(file)} }
-        c.attachments.forEach {attachment->
-            ChatChip(if(attachment.label==attachment.path)"file" else "code",attachment.displayLabel,
-                "移除附件 "+attachment.label){c.remove(attachment)}
+    PanelExpansion(c.preparingFiles){Text("正在读取附件…",style=MiuixTheme.textStyles.footnote1)}
+    val files=if(c.attachments.isEmpty() && c.deviceFiles.isEmpty())null else c.deviceFiles to c.attachments
+    ChatSlot(files){(device,workspace)->
+        LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            items(device.size,key={i->"device:"+device[i].uri+":"+device.take(i).count {it.uri==device[i].uri}}){i->
+                val file=device[i]
+                Box(Modifier.animateItem()){ChatChip("clip",file.name,"移除设备附件 "+file.name){c.removeDevice(file)}}
+            }
+            items(workspace.size,key={"path:"+workspace[it].path}){i->
+                val attachment=workspace[i]
+                ChatSwap(attachment,Modifier.animateItem()){entry->
+                    ChatChip(if(entry.label==entry.path)"file" else "code",entry.displayLabel,
+                        "移除附件 "+entry.label){c.remove(entry)}
+                }
+            }
         }
     }
 }
@@ -73,45 +86,49 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     val c=LocalChatControls.current
     val dismissInput=rememberDismissChatInput()
     val submit={dismissInput();send()}
-    val ready=(input.isNotBlank() || c?.deviceFiles?.isNotEmpty()==true) && c?.preparingFiles!=true
+    val hasFiles=c!=null && (c.deviceFiles.isNotEmpty() || c.attachments.isNotEmpty())
+    val ready=(input.isNotBlank() || hasFiles) && c?.preparingFiles!=true
     val queue=LocalPromptActions.current
-    if(stop!=null || holdingQueueButton()){
-        // Grow towards the draft, keeping the stop target stationary.
-        AnimatedVisibility(visible=steer!=null && input.isNotBlank() || queue!=null && ready,
-            enter=expandHorizontally(tween(240),expandFrom=Alignment.End)+fadeIn(tween(170))+scaleIn(tween(230),initialScale=.82f),
-            exit=shrinkHorizontally(tween(190),shrinkTowards=Alignment.End)+fadeOut(tween(130))+scaleOut(tween(180),targetScale=.86f)){
-            Row(verticalAlignment=Alignment.CenterVertically){
-                if(steer!=null && (input.isNotBlank() || transition.targetState!=EnterExitState.Visible))
-                    ActionIcon("steer","补充本轮要求",input.isNotBlank(),onClick={dismissInput();steer()})
-                if(queue!=null)Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
-                    QueueSendButton("排队发送",ready,true,submit)
-                }
+    val holding=holdingQueueButton()
+    val running=stop!=null || holding
+    // Grow towards the draft, keeping the stop target stationary.
+    val steering=running && steer!=null && !hasFiles && input.isNotBlank()
+    val queuing=running && queue!=null && (ready || holding)
+    val pop=remember {expandHorizontally(tween(225),expandFrom=Alignment.End)+fadeIn(tween(160))+scaleIn(tween(220),initialScale=.84f)}
+    val fold=remember {shrinkHorizontally(tween(180),shrinkTowards=Alignment.End)+fadeOut(tween(115))+scaleOut(tween(170),targetScale=.86f)}
+    Row(verticalAlignment=Alignment.CenterVertically){
+        AnimatedVisibility(steering,enter=pop,exit=fold){
+            ActionIcon("steer","补充本轮要求",steering){dismissInput();steer?.invoke()}
+        }
+        AnimatedVisibility(queuing,enter=pop,exit=fold){
+            Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
+                QueueSendButton("排队发送",ready && queuing,true,submit)
             }
         }
-        if(stop!=null)ContextRing(c?.usage){WorkbenchIcon("stop","停止",true,click=stop)}
-        else Spacer(Modifier.size(56.dp))
-    }else{
-        ContextRing(c?.usage,hint=!ready || queue==null){
-            QueueSendButton(sendLabel,ready && (!busy || queue!=null),busy,submit)
+    }
+    ContextRing(c?.usage,hint=running || !ready || queue==null){
+        ChatSwap(running,align=Alignment.Center){stopping->
+            if(stopping)WorkbenchIcon("stop","停止",stop!=null,click={stop?.invoke()})
+            else QueueSendButton(sendLabel,ready && !running && (!busy || queue!=null),busy,submit)
         }
     }
 }
 
 @Composable internal fun ChatProgress(c:ChatControls,main:Boolean=false){
-    if(c.question!=null && main)return
+    val answering=c.question!=null && main
     var lastPhase by remember {mutableStateOf("")}
     if(c.phase.isNotBlank())SideEffect {lastPhase=c.phase}
-    PanelExpansion(c.phase.isNotBlank()){
+    PanelExpansion(!answering && c.phase.isNotBlank()){
         val phase=c.phase.ifBlank {lastPhase}
         androidx.compose.animation.Crossfade(phase,animationSpec=androidx.compose.animation.core.tween(155),label="执行阶段"){text->
             Text(text,Modifier.fillMaxWidth().padding(horizontal=if(main)2.dp else 10.dp,vertical=4.dp),
                 maxLines=1,overflow=TextOverflow.Ellipsis,style=chatLabel(),color=MiuixTheme.colorScheme.primary)
         }
     }
-    c.openQuestion?.let { open ->
+    ChatSlot(c.openQuestion?.takeUnless {answering}){open->
         WorkbenchButton(open,emphasis=WorkbenchEmphasis.Secondary){Text("回答问题")}
     }
-    val live=c.plan.isNotEmpty() && LocalTimeline.current?.busy==true
+    val live=!answering && c.plan.isNotEmpty() && LocalTimeline.current?.busy==true
     var lastPlan by remember {mutableStateOf(emptyList<String>())}
     if(live)SideEffect {lastPlan=c.plan}
     PanelExpansion(live){ChatPlan(if(live)c.plan else lastPlan,live=true)}
@@ -130,8 +147,14 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 }
 
 @Composable internal fun ChatActionSheet(show:Boolean,c:ChatControls,draft:String,edit:(String)->Unit,close:()->Unit) {
+    val thread=LocalTimeline.current?.data?.thread
+    var pendingPicker by remember(thread){mutableStateOf(false)}
     top.yukonga.miuix.kmp.window.WindowBottomSheet(show=show,title="上下文与操作",
-        onDismissRequest=close,insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
+        onDismissRequest=close,onDismissFinished={
+            // Finish dismissing the separate window before Android pauses the
+            // activity for DocumentsUI. Otherwise it may cover the returned draft.
+            if(pendingPicker){pendingPicker=false;c.pickDevice()}
+        },insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
         val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
         Column(Modifier.fillMaxWidth().heightIn(max=height*.5f).verticalScroll(rememberScrollState())
             .navigationBarsPadding(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
@@ -139,7 +162,7 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
                 val keepText=draft.isNotBlank() && !draft.trimStart().startsWith("/") &&
                     (command=="/clarify" || command=="/phone-use" || command=="/device" || command.startsWith("/review"))
                 edit(if(keepText) command+"\n"+draft else command)
-            },close,grouped=true)
+            },close,grouped=true,pickDevice={pendingPicker=true})
         }
     }
 }
@@ -149,11 +172,25 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     BasicComponent(title=title,summary=summary.ifBlank {null},onClick=click,role=Role.Button,
         modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
         insideMargin=PaddingValues(horizontal=14.dp,vertical=8.dp),
-        startAction={Box(Modifier.padding(end=12.dp)){Glyph(icon,20,tint=MiuixTheme.colorScheme.onSurface)}},
+        startAction={Box(Modifier.padding(end=12.dp)){ChatSwap(icon,align=Alignment.Center){name->
+            Glyph(name,20,tint=if(name=="check")MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
+        }}},
         endActions={
-            if(change!=null)LineCounts(change.added,change.deleted)
+            if(change!=null)ChatSwap(change.added to change.deleted){(added,deleted)->LineCounts(added,deleted)}
             if(opensPage)Glyph("right",16,tint=MiuixTheme.colorScheme.onSurfaceVariantSummary)
         })
+}
+
+// Keep the same row while the slash query is edited. Only matching changes
+// animate, and outgoing actions stop accepting taps on the first frame.
+@Composable private fun ActionMatch(visible:Boolean,icon:String,title:String,summary:String="",
+    opensPage:Boolean=false,click:()->Unit){
+    AnimatedVisibility(visible,enter=expandVertically(tween(175),Alignment.Top)+fadeIn(tween(135)),
+        exit=shrinkVertically(tween(145),Alignment.Top)+fadeOut(tween(95))){
+        Box(if(visible)Modifier else Modifier.blockExitingPanel()){
+            ChatActionRow(icon,title,summary,opensPage,click=click)
+        }
+    }
 }
 
 @Composable private fun ChatSectionTitle(title:String){
@@ -184,7 +221,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
 }
 
 @Composable private fun ChatActionList(c:ChatControls,query:String,edit:(String)->Unit,close:()->Unit,
-    grouped:Boolean=false,consumeTrigger:()->Unit={}) {
+    grouped:Boolean=false,consumeTrigger:()->Unit={},pickDevice:()->Unit=c.pickDevice) {
     var page by remember {mutableStateOf("")}
     PanelSwap(page,Modifier.fillMaxWidth(),direction={_,next->if(next.isEmpty())-1 else 1}){shown->
         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(if(grouped)WorkbenchGap else 0.dp)){
@@ -220,58 +257,74 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                         } catch(e:kotlinx.coroutines.CancellationException){throw e}
                         catch(e:Exception){error=e.message ?: "无法读取项目"}
                     }
-                    if(error.isNotEmpty())Text(error)
-                    entries.asSequence().filter {it.second.contains(filter,true)}.take(50).forEach {(id,title)->
-                        ChatActionRow(if(shown=="项目文件")"file" else "graph",title){
-                            if(shown=="项目文件"){c.attach(id);consumeTrigger();close()}else pick("/review "+id)
+                    ChatSlot(error.takeIf {it.isNotEmpty()}){message->Text(message)}
+                    val results=remember(entries,filter){
+                        entries.asSequence().filter {it.second.contains(filter,true)}.distinctBy {it.first}.take(50).toList()
+                    }
+                    val limit=if(grouped)androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp*.35f else 116.dp
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max=limit).animateContentSize(tween(175))){
+                        items(results,key={it.first}){(id,title)->
+                            Box(Modifier.animateItem()){
+                                ChatActionRow(if(shown=="项目文件")"file" else "graph",title){
+                                    if(shown=="项目文件"){c.attach(id);consumeTrigger();close()}else pick("/review "+id)
+                                }
+                            }
                         }
                     }
                 }
                 else -> {
                     ChatActionGroup(grouped,null){
-                        if(grouped)ChatActionRow("tools","工具","手机操作、调试与构建",opensPage=true){page="工具"}
-                        else if(matches("手机操作","/device"))ChatActionRow("device","手机操作","/device",opensPage=true){
-                            close();c.command("/device")
+                        ActionMatch(matches("添加附件 设备文件 图片 PDF","上传 attach"),"clip","添加附件",
+                            "从设备选择文件 · 最多 4 个，共 8 MiB",opensPage=true){
+                            consumeTrigger();pickDevice();close()
                         }
-                        if(matches("设备文件","上传"))ChatActionRow("file","从设备选择文件","最多 4 个，共 8 MiB，发送时上传"){
-                            consumeTrigger();close();c.pickDevice()
-                        }
-                        if(c.currentPath.isNotEmpty() && matches("当前文件","@"))ChatActionRow("file","当前文件",c.currentPath.substringAfterLast('/')){
-                            c.attach(c.currentPath);consumeTrigger();close()
-                        }
-                        if(c.selection!=null && matches("编辑器选区","@"))ChatActionRow("code","编辑器选区"){c.selection();consumeTrigger();close()}
-                        if(matches("项目文件","@"))ChatActionRow("files","项目文件",opensPage=true){page="项目文件"}
-                    }
-                    if(grouped){
-                        ChatSectionTitle("项目操作")
-                        BoxWithConstraints(Modifier.fillMaxWidth()){
-                            val fontScale=androidx.compose.ui.platform.LocalDensity.current.fontScale
-                            if(maxWidth>=290.dp*fontScale){
-                                Row(horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                                    projectShortcuts.forEach {ProjectShortcut(it,Modifier.weight(1f),::pick)}
-                                }
-                            }else Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                                projectShortcuts.forEach {ProjectShortcut(it,Modifier.fillMaxWidth(),::pick)}
+                        if(c.schemeGuide==null){
+                            if(grouped)ChatActionRow("tools","工具","手机操作、调试与构建",opensPage=true){page="工具"}
+                            else ActionMatch(matches("手机操作","/device"),"device","手机操作","/device",opensPage=true){
+                                close();c.command("/device")
+                            }
+                            ActionMatch(c.viewScheme!=null && matches("生成工具链方案","/scheme"),"tiles","生成工具链方案","与助手一起设计产出面板"){
+                                consumeTrigger();close();c.command("/scheme")
                             }
                         }
-                    }else projectShortcuts.forEach {item->
-                        if(matches(item.actionTitle(),item.command) || matches(item.name,item.prompt))
-                            ChatActionRow(item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}
+                        ActionMatch(c.currentPath.isNotEmpty() && matches("当前文件","@"),"file","当前文件",c.currentPath.substringAfterLast('/')){
+                            c.attach(c.currentPath);consumeTrigger();close()
+                        }
+                        ActionMatch(c.selection!=null && matches("编辑器选区","@"),"code","编辑器选区"){c.selection?.invoke();consumeTrigger();close()}
+                        ActionMatch(matches("项目文件","@"),"files","项目文件",opensPage=true){page="项目文件"}
                     }
-                    ChatActionGroup(grouped,"对话与审查"){
-                        if(!grouped && c.codex && matches("Android 调试","/phone-use"))ChatActionRow("device","调试应用","观察或操作已连接的调试应用"){pick("/phone-use")}
-                        if(c.allowsQuestions && matches("澄清需求","/clarify"))ChatActionRow("chat","澄清需求","让助手提问，确认本轮范围"){pick("/clarify")}
-                        if(matches("对话状态","/status"))ChatActionRow("info","对话状态","/status"){consumeTrigger();close();c.command("/status")}
-                        if(matches("只读计划","/plan"))ChatActionRow("book","只读计划","/plan"){consumeTrigger();close();c.command("/plan")}
-                        if(c.codex && c.resumable && matches("压缩上下文","/compact"))ChatActionRow("compact","压缩上下文","/compact"){pick("/compact")}
-                        if(c.reviewable && matches("审查未提交修改","/review"))ChatActionRow("diff","审查未提交修改","/review"){pick("/review")}
-                        if(c.reviewable && matches("仅审查暂存区","/review --staged"))ChatActionRow("diff","仅审查暂存区","/review --staged"){pick("/review --staged")}
-                        if(c.reviewable && matches("仅审查未暂存修改","/review --unstaged"))ChatActionRow("diff","仅审查未暂存修改","/review --unstaged"){pick("/review --unstaged")}
-                        if(c.reviewable && matches("审查指定提交","/review"))ChatActionRow("graph","审查指定提交",opensPage=true){page="审查指定提交"}
-                    }
-                    ChatActionGroup(grouped,"其他项目工具"){
-                        otherChatSkills.filter {matches(it.name,it.command)}.forEach {item->
-                            ChatActionRow(item.icon,item.name,item.command){pick(item.command)}
+                    if(c.schemeGuide==null){
+                        if(grouped){
+                            ChatSectionTitle("项目操作")
+                            BoxWithConstraints(Modifier.fillMaxWidth()){
+                                val fontScale=androidx.compose.ui.platform.LocalDensity.current.fontScale
+                                if(maxWidth>=290.dp*fontScale){
+                                    Row(horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                                        projectShortcuts.forEach {ProjectShortcut(it,Modifier.weight(1f),::pick)}
+                                    }
+                                }else Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                                    projectShortcuts.forEach {ProjectShortcut(it,Modifier.fillMaxWidth(),::pick)}
+                                }
+                            }
+                        }else projectShortcuts.forEach {item->
+                            ActionMatch(matches(item.actionTitle(),item.command) || matches(item.name,item.prompt),
+                                item.actionIcon(),item.actionTitle(),item.command){pick(item.command)}
+                        }
+                        ChatActionGroup(grouped,"对话与审查"){
+                            ActionMatch(!grouped && c.codex && matches("Android 调试","/phone-use"),"device","调试应用","观察或操作已连接的调试应用"){pick("/phone-use")}
+                            ActionMatch(c.allowsQuestions && matches("澄清需求","/clarify"),"chat","澄清需求","让助手提问，确认本轮范围"){pick("/clarify")}
+                            ActionMatch(matches("对话状态","/status"),"info","对话状态","/status"){consumeTrigger();close();c.command("/status")}
+                            ActionMatch(matches("只读计划","/plan"),"book","只读计划","/plan"){consumeTrigger();close();c.command("/plan")}
+                            ActionMatch(c.codex && c.resumable && matches("压缩上下文","/compact"),"compact","压缩上下文","/compact"){pick("/compact")}
+                            ActionMatch(c.reviewable && matches("审查未提交修改","/review"),"diff","审查未提交修改","/review"){pick("/review")}
+                            ActionMatch(c.reviewable && matches("仅审查暂存区","/review --staged"),"diff","仅审查暂存区","/review --staged"){pick("/review --staged")}
+                            ActionMatch(c.reviewable && matches("仅审查未暂存修改","/review --unstaged"),"diff","仅审查未暂存修改","/review --unstaged"){pick("/review --unstaged")}
+                            ActionMatch(c.reviewable && matches("审查指定提交","/review"),"graph","审查指定提交",opensPage=true){page="审查指定提交"}
+                        }
+                        ChatActionGroup(grouped,"其他项目工具"){
+                            otherChatSkills.forEach {item->
+                                ActionMatch(matches(item.name,item.command),item.icon,item.name,item.command){pick(item.command)}
+                            }
                         }
                     }
                 }
@@ -304,15 +357,21 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
     if(!c.codex || c.levels.isEmpty())return
     var show by remember { mutableStateOf(false) }
     Box {
-        if(compact)ActionIcon("effort","推理强度，当前"+effortLabel(c.effort),enabled){show=true}
+        if(compact)ChatSwap(effortLabel(c.effort),align=Alignment.Center){label->
+            ActionIcon("effort","推理强度，当前"+label,enabled){show=true}
+        }
         else WorkbenchButton({show=true},enabled=enabled,modifier=Modifier.semantics {
             contentDescription="推理强度，当前"+effortLabel(c.effort)
         }) {
-            Text("推理 · "+effortLabel(c.effort),maxLines=1)
+            ChatSwap(effortLabel(c.effort)){label->Text("推理 · "+label,maxLines=1)}
             Glyph("down",14)
         }
-        WorkbenchMenu(show,{show=false},(listOf("")+c.levels).distinct().map { level ->
-            WorkbenchChoice(effortLabel(level),selected=level==c.effort.orEmpty()){c.chooseEffort(level)}
-        })
+        EffortMenu(c,show){show=false}
     }
+}
+
+@Composable internal fun EffortMenu(c:ChatControls,show:Boolean,dismiss:()->Unit){
+    WorkbenchMenu(show,dismiss,(listOf("")+c.levels).distinct().map {level->
+        WorkbenchChoice(effortLabel(level),selected=level==c.effort.orEmpty()){c.chooseEffort(level)}
+    })
 }

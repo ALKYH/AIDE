@@ -10,8 +10,8 @@ internal data class PendingPrompt(val text:String,val target:PromptTarget,val pa
     // Stable for the life of this row, even if two prompts have identical text.
     val rowKey=Any()
     val queueable get()=ready && text.trimStart().takeWhile {!it.isWhitespace()}!="/device"
-    val label get()=text.trim().ifEmpty {devices.joinToString {it.name}}
-    val ready get()=text.isNotBlank() || devices.isNotEmpty()
+    val label get()=text.trim().ifEmpty {(devices.map {it.name}+files.map {it.displayLabel}).joinToString()}
+    val ready get()=text.isNotBlank() || devices.isNotEmpty() || files.isNotEmpty()
 }
 
 // Waiting prompts are not part of the transcript until send accepts them. Keep

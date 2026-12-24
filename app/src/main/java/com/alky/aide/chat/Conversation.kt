@@ -7,8 +7,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -40,13 +43,32 @@ internal class ConversationRows {
 
     fun read(transcript:String,onlyRecent:Boolean):List<ConversationRow>{
         if(previous!=transcript){
-            val messages=chatLines(transcript)
+            // A complete record boundary is essential. Edits, replacements and
+            // partial continuations must reparse, including quoted Markdown roles.
+            val old=previous
+            val base=if(!old.isNullOrEmpty() && transcript.length>old.length &&
+                (transcript.startsWith("\n\n你 · ",old.length) ||
+                 transcript.startsWith("\n\n助手 · ",old.length) ||
+                 transcript.startsWith("\n\n工具 · ",old.length)) && transcript.startsWith(old)
+            )old.length+2 else 0
+            val messages=chatLines(transcript.substring(base))
+            val ordered=ArrayList<ConversationRow>((if(base==0)0 else all.size)+messages.size)
             var turn:Int?=null
-            val ordered=messages.mapIndexed {index,(offset,message)->
+            if(base>0){
+                // Keep the old snapshot immutable. Only the former tail can lose
+                // its undo action when a tool or assistant extends its turn.
+                ordered.addAll(all.asReversed())
+                val tail=ordered.last()
+                turn=tail.undoOffset
+                if(turn!=null && !messages.first().text.startsWith("你 · "))
+                    ordered[ordered.lastIndex]=tail.copy(undoOffset=null)
+            }
+            messages.forEachIndexed {index,(relative,message)->
+                val offset=base+relative
                 val role=message.substringBefore(" · ")
                 if(role=="你")turn=offset
                 val end=index==messages.lastIndex || messages[index+1].text.startsWith("你 · ")
-                ConversationRow(offset,role,message.substringAfter(" · ",message),if(end)turn else null)
+                ordered.add(ConversationRow(offset,role,message.substringAfter(" · ",message),if(end)turn else null))
             }
             all=ordered.asReversed()
             val lastUser=all.indexOfFirst {it.role=="你"}
@@ -76,6 +98,19 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
     return (request+"\n仅供定位的参考说明（不增加任务范围）："+guide).take(1200)
 }
 
+// Keep the reasoning viewport beside the latest tool even when the original
+// user message is many screens away. The final answer owns the turn offset
+// once committed, whereas a streaming reply still leaves it on the tool.
+internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
+    val row=rows.getOrNull(index) ?: return null
+    if(row.role!="你" && row.role!="工具")return null
+    var i=index
+    while(true){
+        rows[i].undoOffset?.let {return it}
+        if(rows.getOrNull(++i)?.role!="助手")return null
+    }
+}
+
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
     bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,inputEvents:Flow<Unit>?=null,onFold:((Boolean)->Unit)?=null) {
     val phone=LocalChatControls.current
@@ -86,27 +121,50 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
     val thread=actions?.data?.thread
     var toolDetails by rememberSaveable(thread){mutableStateOf<String?>(null)}
     var viewportPx by remember {mutableIntStateOf(0)}
+    var columnPx by remember {mutableIntStateOf(0)}
     val available=(viewportPx-with(LocalDensity.current){bottomInset.roundToPx()}).coerceAtLeast(0)
     val viewport=with(LocalDensity.current){available.toDp()}
     fun toggleTool(id:String){toolDetails=if(toolDetails==id)null else id}
     val marker=LocalReplyReveal.current
     val stream=marker?.takeIf {it.live && it.thread==thread && it.offset>=transcript.length}
+    // A completed turn can retain its reveal marker across tab changes. Do not
+    // replay its typewriter or spend multiple viewports easing through old text.
+    val restored=remember(thread){marker?.takeIf {it.offset<transcript.length || it.partial.value.isNotEmpty()}}
+    val buffered=remember(thread){restored?.partial?.value?.length ?: 0}
     val draft=stream?.partial?.collectAsState()
     val hasDraft by remember(draft){derivedStateOf {!draft?.value.isNullOrEmpty()}}
-    val visibleRows=remember(rows,stream,hasDraft){
-        val ordered=rows.asReversed()
-        if(stream==null || !hasDraft)ordered else ordered+ConversationRow(stream.offset,"助手","",null)
+    val grouped=remember(rows,actions?.data,showTools,recent){
+        when {
+            !showTools || actions==null -> GroupedTranscript(rows.asReversed(),emptyMap())
+            recent -> groupTools(rows.asReversed(),actions.data::toolKind)
+            else -> actions.data.groups.read(rows,actions.data::toolKind)
+        }
+    }
+    val visibleRows=remember(grouped,stream,hasDraft){
+        if(stream==null || !hasDraft)grouped.rows else grouped.rows+ConversationRow(stream.offset,"助手","",null)
     }
     val lastItem=visibleRows.lastIndex
     val currentUser=remember(visibleRows){visibleRows.lastOrNull {it.role=="你"}?.offset}
+    // Use single-item prefetch. A distance-based window can schedule
+    // several short tool rows and a Markdown view in the same frame.
     val list=rememberLazyListState(initialFirstVisibleItemIndex=lastItem.coerceAtLeast(0))
+    val scrollMotion=rememberScrollMotion(list)
+    fun followBy(delta:Float):Float=list.dispatchRawDelta(delta).also {scrollMotion?.follow(it)}
+    val flow=LocalTokenFlow.current
+    if(!recent && flow!=null)DisposableEffect(list,flow){
+        val scrolling={list.isScrollInProgress}
+        flow.scrolling=scrolling
+        onDispose {if(flow.scrolling===scrolling)flow.scrolling=null}
+    }
     // Reveal the growing card on the same frames as the height change. Waiting
     // for the final size hides the entire transition for the last visible row.
     val detailsIndex=remember(visibleRows,toolDetails){
-        if(toolDetails==null)-1 else visibleRows.indexOfFirst {it.role=="工具" && it.body=="@$toolDetails"}
+        if(toolDetails==null)-1 else visibleRows.indexOfFirst {
+            it.role=="工具" && (it.body=="@$toolDetails" || grouped.batches[it.offset]?.contains(toolDetails)==true)
+        }
     }
-    LaunchedEffect(toolDetails,detailsIndex,available){
-        if(detailsIndex<0 || available==0)return@LaunchedEffect
+    LaunchedEffect(toolDetails,detailsIndex,available,scrollMotion){
+        if(detailsIndex<0 || available==0 || visibleRows[detailsIndex].offset in grouped.batches)return@LaunchedEffect
         val goal=available*2/3
         snapshotFlow {list.layoutInfo}.first {layout->
             val row=layout.visibleItemsInfo.firstOrNull {it.index==detailsIndex}
@@ -117,7 +175,7 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                     val latest=list.layoutInfo
                     val current=latest.visibleItemsInfo.firstOrNull {it.index==detailsIndex} ?: return@first true
                     val delta=current.offset+current.size-latest.viewportEndOffset+latest.afterContentPadding
-                    if(delta>0 && !list.isScrollInProgress)list.dispatchRawDelta(delta.toFloat())
+                    if(delta>0 && !list.isScrollInProgress)followBy(delta.toFloat())
                 }
                 row.size>=goal
             }
@@ -129,12 +187,14 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
         var wasMoving=false
         snapshotFlow {list.isScrollInProgress to list.canScrollForward}.collect {(moving,canAdvance)->
             // Moving the list to expose details isn't a request to stop following.
-            if(!canAdvance || (toolDetails==null && (moving || wasMoving)))follow=!canAdvance
+            // During async Markdown measurement a restored page can temporarily
+            // fit the viewport. Only scrolling should reset a manual reading position.
+            if(toolDetails==null && (moving || wasMoving))follow=!canAdvance
             wasMoving=moving
         }
     }
     val tailIndex by rememberUpdatedState(lastItem)
-    LaunchedEffect(list,thread,inputEvents){
+    LaunchedEffect(list,thread,inputEvents,scrollMotion){
         inputEvents?.collect {
             val target=tailIndex
             if(target<0)return@collect
@@ -145,7 +205,27 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                 // listening for the next edit without restarting on each key.
                 kotlinx.coroutines.coroutineScope {
                     launch {
-                        list.animateScrollToItem(target)
+                        val info=list.layoutInfo
+                        val last=info.visibleItemsInfo.lastOrNull()
+                        // Jump over distant history. Keep a short animated return
+                        // when the destination is already on screen.
+                        if(last==null || last.index<target){
+                            list.scrollToItem(target)
+                            if(last!=null)scrollMotion?.follow(info.viewportSize.height.toFloat())
+                        }else {
+                            val toEnd=last.offset+last.size-info.viewportEndOffset+info.afterContentPadding
+                            if(toEnd>info.viewportSize.height){
+                                val moved=list.scrollBy(toEnd.toFloat())
+                                scrollMotion?.follow(moved)
+                            }else if(toEnd>0)list.scroll {
+                                var consumed=0f
+                                animate(0f,toEnd.toFloat(),animationSpec=tween(165)){position,_->
+                                    val moved=scrollBy(position-consumed)
+                                    consumed+=moved
+                                    scrollMotion?.follow(moved)
+                                }
+                            }
+                        }
                         follow=true
                     }
                 }
@@ -154,14 +234,21 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
     }
     // Track the moving text edge, not the changing height of the Markdown
     // document. One frame loop absorbs bursts, including the final undo row.
-    val replyTail by rememberUpdatedState(marker!=null && visibleRows.lastOrNull()?.offset==marker.offset)
-    LaunchedEffect(list,thread){
+    val streamingPastRestore by remember(draft,buffered){derivedStateOf {(draft?.value?.length ?: 0)>buffered}}
+    val replyTail by rememberUpdatedState(marker!=null && visibleRows.lastOrNull()?.offset==marker.offset &&
+        (marker!==restored || streamingPastRestore))
+    val appendedTool by rememberUpdatedState(visibleRows.lastOrNull()?.let {last->
+        last.role=="工具" && last.body.startsWith('@') && actions?.data?.arrival(
+            grouped.batches[last.offset]?.lastOrNull() ?: last.body.drop(1))!=null
+    }==true)
+    LaunchedEffect(list,thread,scrollMotion){
         fun following()=toolDetails==null && follow && !list.isScrollInProgress
         snapshotFlow {if(following())list.layoutInfo else null}.collect {layout->
             val last=layout?.visibleItemsInfo?.lastOrNull() ?: return@collect
             val index=layout.totalItemsCount-1
             if(last.index<index && !replyTail){
                 list.requestScrollToItem(index)
+                scrollMotion?.follow(layout.viewportSize.height.toFloat())
                 return@collect
             }
             fun overflow():Int{
@@ -172,17 +259,17 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                 if(tail.index!=index)return 0
                 return tail.offset+tail.size-info.viewportEndOffset+info.afterContentPadding
             }
-            if(!replyTail){
+            if(!replyTail && !appendedTool){
                 // snapshotFlow can resume inside LazyColumn measurement. Never force
                 // another measure there. Re-read the viewport on the next frame.
                 if(overflow()<=0)return@collect
                 withFrameNanos { }
                 if(!following() || replyTail)return@collect
                 val distance=overflow()
-                if(distance>0)list.dispatchRawDelta(distance.toFloat())
+                if(distance>0)followBy(distance.toFloat())
             }else if(overflow()>0){
                 var previous=0L
-                while(following() && replyTail && overflow()>0){
+                while(following() && (replyTail || appendedTool) && overflow()>0){
                     val now=withFrameNanos {it}
                     if(!following())break
                     val distance=overflow()
@@ -193,49 +280,91 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                     val cap=list.layoutInfo.viewportSize.height*(elapsed/320f).coerceAtMost(.09f)
                     val advance=if(distance<=3)distance.toFloat() else
                         maxOf(1f,minOf(cap,distance*(1f-kotlin.math.exp(-elapsed/85f))))
-                    if(list.dispatchRawDelta(advance)<=0f)break
+                    if(followBy(advance)<=0f)break
                 }
             }
         }
     }
+    val useRail=!recent && LocalPanelActive.current && visibleRows.isNotEmpty()
+    val rail=remember(thread,useRail){RailMotion()}
+    val density=LocalDensity.current
+    val bounds=remember(columnPx,density,viewport){RailBounds(with(density){columnPx.toDp()},viewport)}
     Box(modifier){
-        val message: @Composable (ConversationRow) -> Unit = { row ->
+        val message: @Composable (ConversationRow,Int?) -> Unit = { row,thought ->
             val (offset,role,body,undoOffset)=row
             Column {
                 when(role) {
                     "你" -> {
                         Row(Modifier.fillMaxWidth().padding(start=32.dp,top=12.dp,bottom=9.dp),horizontalArrangement=Arrangement.End){
-                            Surface(shape=RoundedCornerShape(21.dp,21.dp,12.dp,21.dp),color=MaterialTheme.colorScheme.primaryContainer.copy(alpha=.55f)){
-                                Box(Modifier.padding(horizontal=16.dp,vertical=11.dp)){AssistantReply(body,renderer,compact=true)}
+                            Surface(modifier=Modifier.bubbleArrival(offset),shape=RoundedCornerShape(21.dp,21.dp,12.dp,21.dp),color=MaterialTheme.colorScheme.primaryContainer.copy(alpha=.55f)){
+                                val receipt=remember(thread,offset,body,actions?.data){
+                                    if(actions!=null && thread!=null)AttachmentReceipt.read(actions.data.prefs,thread,offset,body) else null
+                                }
+                                if(receipt==null){
+                                    Box(Modifier.padding(horizontal=16.dp,vertical=11.dp)){AssistantReply(body,renderer,compact=true,rail=rail)}
+                                }else Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                    receipt.files.forEach {file->AttachmentCard(file)}
+                                    if(!receipt.onlyFiles)Box(Modifier.padding(horizontal=8.dp,vertical=3.dp)){
+                                        AssistantReply(body.removeSuffix(receipt.suffix),renderer,compact=true,rail=rail)
+                                    }
+                                }
                             }
                         }
-                        if(actions!=null && (!actions.busy || currentUser!=offset)){
-                            val turn=actions.data.prefs.getString(actions.data.turnKey(offset),null)
-                            if(turn!=null)key(turn){
-                                val plan=remember(turn){actions.data.readPlan(turn)}
-                                if(plan.isNotEmpty())ChatPlan(plan,live=false)
-                            }
+                        if(actions!=null){
+                            val turn=if(!actions.busy || currentUser!=offset)
+                                actions.data.prefs.getString(actions.data.turnKey(offset),null) else null
+                            val plan=remember(actions.data,turn){turn?.let(actions.data::readPlan)?.takeIf {it.isNotEmpty()}}
+                            ChatSlot(plan){lines->ChatPlan(lines,live=false)}
                         }
                     }
                     "工具" -> if(body.startsWith("@") && actions!=null) {
                         val id=body.drop(1)
-                        key(id){
+                        val batch=grouped.batches[offset]
+                        if(batch!=null)ToolBatch(batch,actions.data,actions.pendingCall,toolDetails,viewport,bottomInset,::toggleTool)
+                        else key(id){
                             val record=toolRecord(actions.data,id)
                             val state=record.optString("state")
                             when(record.optString("name")){
-                                askUserTool -> if(state!="running")QuestionReceipt(record.optString("prompt"),record.optString("detail"))
-                                planTool,codexPlanTool -> if(showTools && state!="ok" && state!="running")
-                                    ToolActivityCard(id,actions.data,record,false,toolDetails==id,viewport){toggleTool(id)}
-                                else -> if(showTools || actions.pendingCall==id)
+                                publishSchemeTool -> {
                                     ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
+                                    ChatSlot(record.optString("schemeId").takeIf {state=="ok" && it.isNotEmpty() && phone?.viewScheme!=null}){schemeId->
+                                        WorkbenchButton({phone?.viewScheme?.invoke(schemeId)},emphasis=WorkbenchEmphasis.Secondary){
+                                            Glyph("tiles",16);Spacer(Modifier.width(6.dp));Text("查看产出方案")
+                                        }
+                                    }
+                                }
+                                askUserTool -> PanelExpansion(state!="running"){
+                                    QuestionReceipt(record.optString("prompt"),record.optString("detail"))
+                                }
+                                planTool,codexPlanTool -> PanelExpansion(showTools && state!="ok" && state!="running"){
+                                    ToolActivityCard(id,actions.data,record,false,toolDetails==id,viewport){toggleTool(id)}
+                                }
+                                else -> PanelExpansion(showTools || actions.pendingCall==id){
+                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
+                                }
                             }
                         }
-                    } else if(showTools) {
+                    } else if(body.startsWith("已补充 · ")){
+                        Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.End){
+                            Row(Modifier.widthIn(max=320.dp).background(MaterialTheme.colorScheme.secondaryContainer,
+                                RoundedCornerShape(18.dp)).padding(horizontal=14.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                Glyph("steer",16,tint=MaterialTheme.colorScheme.onSecondaryContainer)
+                                Text(body.removePrefix("已补充 · "),style=chatBody(),color=MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                        }
+                    } else PanelExpansion(showTools) {
                         val legacyId="legacy-$offset"
                         val expanded=toolDetails==legacyId
                         Column(Modifier.fillMaxWidth().clickable {touch?.play(if(expanded)TouchCue.Close else TouchCue.Open);toggleTool(legacyId)}.padding(vertical=6.dp)){
-                            Row(verticalAlignment=Alignment.CenterVertically){Glyph("term",15);Text("  "+body.substringBefore(" · "),style=MaterialTheme.typography.labelMedium);Glyph(if(expanded)"down" else "right",14)}
-                            if(expanded)FollowingLog(body.substringAfter(" · "),Modifier.height((viewport*2/3-32.dp).coerceAtLeast(32.dp)),followInitially=false)
+                            val angle=animateFloatAsState(if(expanded)90f else 0f,panelSpring(),label="工具记录箭头")
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Glyph("term",15)
+                                Text("  "+body.substringBefore(" · "),style=MaterialTheme.typography.labelMedium)
+                                Box(Modifier.graphicsLayer {rotationZ=angle.value}){Glyph("right",14)}
+                            }
+                            PanelExpansion(expanded){
+                                FollowingLog(body.substringAfter(" · "),Modifier.height((viewport*2/3-32.dp).coerceAtLeast(32.dp)),followInitially=false)
+                            }
                         }
                     }
                     else -> Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=10.dp)){
@@ -250,86 +379,101 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
                             role=="助手" && body.startsWith("Skydive · ") -> "phone-use · "+body.removePrefix("Skydive · ")
                             else -> body
                         }
-                        if(content.isNotEmpty())AssistantReply(ResearchFiles.display(content),renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset)
-                        ResearchFiles.id(content)?.let {noteId->
+                        if(content.isNotEmpty())AssistantReply(ResearchFiles.display(content),renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset,
+                            resume=restored!=null && marker===restored && restored.offset==offset,rail=rail)
+                        ChatSlot(ResearchFiles.id(content)){noteId->
                             val ctx=androidx.compose.ui.platform.LocalContext.current
                             MenuRow("file","打开资料笔记","离线阅读 · 查看来源 · 导出"){ResearchFiles.open(ctx,noteId)}
                         }
-                        if(phone!=null && actions?.busy==false && stream==null && rows.firstOrNull()?.offset==offset &&
-                            role=="助手" && !content.startsWith("phone-use · ") && phoneGuide.containsMatchIn(content)){
-                            val goal=rows.firstOrNull {it.role=="你"}?.body.orEmpty()
-                            if(goal.isNotBlank())MenuRow("device","交给 phone-use 执行"){
-                                phone.command("/device "+skyGuidedTask(goal,content))
-                            }
+                        val guide=if(phone!=null && actions?.busy==false && stream==null && rows.firstOrNull()?.offset==offset &&
+                            role=="助手" && !content.startsWith("phone-use · ") && phoneGuide.containsMatchIn(content))
+                            rows.firstOrNull {it.role=="你"}?.body?.takeIf {it.isNotBlank()} else null
+                        ChatSlot(guide){goal->
+                            MenuRow("device","交给 phone-use 执行"){phone?.command?.invoke("/device "+skyGuidedTask(goal,content))}
                         }
                     }
                 }
-                val id=if(actions!=null && undoOffset!=null)actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null
-                if(actions!=null && id!=null && !(actions.busy && undoOffset==currentUser)){
-                    if(actions.data.prefs.getBoolean("review.$id",false))
-                        remember(body){reviewLocations(body)}.forEach {loc->
-                            MenuRow("file",loc.path+" · "+loc.line){actions.locate(loc)}
-                        }
-                    val undone=actions.data.isUndone(id)
-                    val pendingJob by pref(actions.data.prefs,"pendingTurn.$id","")
-                    // Opening the assistant must not require a healthy snapshot
-                    // repository. A deleted or unreadable object affects this turn only.
-                    var retry by remember(thread,id){mutableIntStateOf(0)}
-                    var unavailable by remember(thread,id){mutableStateOf(false)}
-                    val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry){
-                        if(!actions.busy){
-                            try {
-                                value=actions.changes(id)
-                                unavailable=false
-                            }catch(e:kotlinx.coroutines.CancellationException){throw e}
-                            catch(e:Exception){
-                                android.util.Log.w("AIDE","Turn snapshot unavailable: "+e.javaClass.simpleName)
-                                unavailable=true
-                                value=emptyList()
+                if(actions!=null && thought!=null)TurnThought(actions.data,thought)
+                val turnId=if(actions!=null && undoOffset!=null && !(actions.busy && undoOffset==currentUser))
+                    actions.data.prefs.getString(actions.data.turnKey(undoOffset),null) else null
+                if(actions!=null)ChatSlot(turnId){id->
+                    Column {
+                        if(actions.data.prefs.getBoolean("review.$id",false))
+                            remember(body){reviewLocations(body)}.forEach {loc->
+                                MenuRow("file",loc.path+" · "+loc.line){actions.locate(loc)}
                             }
-                        }
-                    }
-                    var expanded by rememberSaveable(id){mutableStateOf(false)}
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Box(Modifier.weight(1f)){
-                            if(unavailable)Text("本轮快照不可用",style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            else androidx.compose.animation.AnimatedVisibility(changed.isNotEmpty(),enter=fadeIn(tween(190))+slideInVertically(tween(215)){it/6},
-                                exit=fadeOut(tween(130))){
-                                val totals=remember(changed){changed.sumOf {it.added} to changed.sumOf {it.deleted}}
-                                val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="变更详情")
-                                WorkbenchButton({expanded=!expanded}){
-                                    Glyph("diff",16);Spacer(Modifier.width(6.dp))
-                                    Text("已修改 "+changed.size+" 个文件",Modifier.weight(1f,fill=false),style=chatLabel())
-                                    LineCounts(totals.first,totals.second)
-                                    Box(Modifier.graphicsLayer {rotationZ=angle.value}){Glyph("down",14)}
+                        val undone=actions.data.isUndone(id)
+                        val pendingJob by pref(actions.data.prefs,"pendingTurn.$id","")
+                        // Opening the assistant must not require a healthy snapshot
+                        // repository. A deleted or unreadable object affects this turn only.
+                        var retry by remember(thread,id){mutableIntStateOf(0)}
+                        var unavailable by remember(thread,id){mutableStateOf(false)}
+                        val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry){
+                            if(!actions.busy){
+                                try {
+                                    value=actions.changes(id)
+                                    unavailable=false
+                                }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                                catch(e:Exception){
+                                    android.util.Log.w("AIDE","Turn snapshot unavailable: "+e.javaClass.simpleName)
+                                    unavailable=true
+                                    value=emptyList()
                                 }
                             }
                         }
-                        if(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id"))Box{
-                            var menu by remember {mutableStateOf(false)}
-                            ActionIcon("more","本轮更多操作"){menu=true}
-                            WorkbenchMenu(menu,{menu=false},listOf(WorkbenchChoice("从此轮分支"){actions.fork.invoke(id)}),alignEnd=true)
+                        var expanded by rememberSaveable(id){mutableStateOf(false)}
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.weight(1f)){
+                                PanelExpansion(unavailable){Text("本轮快照不可用",style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                                ChatSlot(changed.takeIf {!unavailable && it.isNotEmpty()}){files->
+                                    val totals=remember(files){files.sumOf {it.added} to files.sumOf {it.deleted}}
+                                    val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="变更详情")
+                                    WorkbenchButton({expanded=!expanded}){
+                                        Glyph("diff",16);Spacer(Modifier.width(6.dp))
+                                        ChatSwap(files.size,Modifier.weight(1f,fill=false)){count->
+                                            Text("已修改 $count 个文件",style=chatLabel())
+                                        }
+                                        ChatSwap(totals){(plus,minus)->LineCounts(plus,minus)}
+                                        Box(Modifier.graphicsLayer {rotationZ=angle.value}){Glyph("down",14)}
+                                    }
+                                }
+                            }
+                            AnimatedVisibility(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id")){
+                                Box {
+                                    var menu by remember {mutableStateOf(false)}
+                                    ActionIcon("more","本轮更多操作"){menu=true}
+                                    WorkbenchMenu(menu,{menu=false},listOf(WorkbenchChoice("从此轮分支"){actions.fork?.invoke(id)}),alignEnd=true)
+                                }
+                            }
+                            ChatSwap(undone to unavailable,align=Alignment.CenterEnd){(reverted,failed)->
+                                if(reverted)Text("本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                                    color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                                else if(failed)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
+                                else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
+                            }
                         }
-                        if(undone)Text("本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
-                            color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        else if(unavailable)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
-                        else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
-                    }
-                    PanelExpansion(expanded && changed.isNotEmpty()){
-                        Column(Modifier.fillMaxWidth()){
-                            changed.forEach {file->
-                                ChatActionRow("file",file.path,opensPage=true,change=file){actions.viewChange(id,file.path)}
+                        ChatSlot(changed.takeIf {expanded && it.isNotEmpty()}){files->
+                            Column(Modifier.fillMaxWidth().animateContentSize(panelSpring())){
+                                files.forEach {file->key(file.path){
+                                    ChatActionRow("file",file.path,opensPage=true,change=file){actions.viewChange(id,file.path)}
+                                }}
                             }
                         }
                     }
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height}
-            .observeComposerScroll(list,onFold).chatBackdrop(scene).conversationEdges(list,recent),
+        Box(if(useRail)Modifier.fillMaxSize().railTransform(rail,bounds) else Modifier.fillMaxSize()){
+        LazyColumn(Modifier.fillMaxSize().onSizeChanged {viewportPx=it.height;columnPx=it.width}
+            .observeComposerScroll(list,onFold).chatBackdrop(null,list,scrollMotion).conversationEdges(list,recent,scene,rail),
             state=list,contentPadding=PaddingValues(bottom=bottomInset)) {
             items(visibleRows.size, key={visibleRows[it].offset}, contentType={visibleRows[it].role}) { i ->
-                message(visibleRows[i])
+                val row=visibleRows[i]
+                // A growing Markdown row already tracks its own baseline. Fade the
+                // row in once without a placement spring chasing every streamed line.
+                val arrival=if(row.role=="助手" || row.body.startsWith("已补充 · "))Modifier.animateItem(fadeInSpec=tween(170),
+                    placementSpec=null,fadeOutSpec=tween(135)) else Modifier
+                Box(arrival){message(row,thoughtOwner(grouped.rows,i))}
             }
         }
     val detailsOffscreen by remember(list,detailsIndex){
@@ -342,6 +486,14 @@ internal fun skyGuidedTask(goal:String,guide:String):String {
         Surface(shape=androidx.compose.foundation.shape.CircleShape,
             color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=3.dp){
             ActionIcon("down","回到底部"){toolDetails=null;follow=true}
+        }
+    }
+        }
+    if(useRail && available>0)key(thread){
+        ChatRail(visibleRows,list,actions?.data,thread.orEmpty(),scene,bottomInset,phone?.usage,
+            rail,bounds,scrollMotion,showTools){end->
+            toolDetails=null
+            follow=end
         }
     }
     }

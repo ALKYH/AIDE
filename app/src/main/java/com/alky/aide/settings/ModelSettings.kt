@@ -72,6 +72,15 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
 
     fun serviceUrl() = if(engine == ModelEngine.Codex) codexBaseUrl(address) else chatEndpoint(address)
 
+    val normalized=remember(address,engine){runCatching {serviceUrl()}.getOrDefault("")}
+    val target=model.trim()
+    val capabilities by pref(prefs,"modelCapabilities."+chatDigest(normalized),"{}")
+    val options=remember(capabilities,target){effortOptions(capabilities,target)}
+    val key=remember(normalized,target){effortKey(normalized,target)}
+    val savedEffort by pref(prefs,key,"")
+    var draftEffort by remember(key,savedEffort){mutableStateOf(savedEffort)}
+    val selectedEffort=draftEffort.takeIf {it in options}
+
     fun online(list: Boolean) {
         val url = runCatching { serviceUrl() }.getOrElse { feedback = it.message.orEmpty(); return }
         val client = Agent(if(engine==ModelEngine.Codex) "$url/chat/completions" else url, model.trim(), token.trim())
@@ -87,7 +96,9 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     } }
                     if (ids.isEmpty()) feedback = "服务返回了空列表，可手动填写模型 ID" else discovered = ids
                 } else {
-                    val probe:TurnEngine = if(engine == ModelEngine.Codex) CodexAgent(context,url,model.trim(),token.trim()) else client
+                    val probe:TurnEngine = if(engine == ModelEngine.Codex)
+                        CodexAgent(context,url,model.trim(),token.trim()).apply {configure(CodexSession(effort=selectedEffort))}
+                    else client.apply {reasoningEffort=selectedEffort}
                     probe.use {
                         it.next(JSONArray().put(msg("user", "Reply OK.")), emptySet())
                     }
@@ -156,6 +167,17 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                 AideInput(model,{model=it;feedback=""},enabled=!busy,label="默认模型 ID")
                 AideInput(otherModels,{otherModels=it;feedback=""},enabled=!busy,label="快捷切换的模型（每行一个）",maxLines=8)
             }
+            val levels=listOf("")+options
+            top.yukonga.miuix.kmp.preference.WindowDropdownPreference(
+                title="推理强度",items=levels.map(::effortLabel),
+                selectedIndex=levels.indexOf(selectedEffort.orEmpty()),
+                enabled=!busy && normalized.isNotBlank() && options.isNotEmpty(),
+                summary=when {
+                    normalized.isBlank() || target.isBlank()->"填写服务地址和模型后可选"
+                    options.isEmpty()->"当前模型未提供可选档位"
+                    advertisedEfforts(capabilities,target)==null->"未声明支持的档位，默认由服务决定"
+                    else->"只应用于此模型的对话"
+                },onSelectedIndexChange={draftEffort=levels[it];feedback=""})
             SettingsAction("获取模型列表",enabled=!busy && address.isNotBlank()){online(true)}
             SettingsAction("测试连接",enabled=!busy && address.isNotBlank() && model.isNotBlank()){online(false)}
         }
@@ -171,6 +193,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                 val choices = otherModels.lines().map(String::trim).filter { it.isNotEmpty() && it != offlineModel }
                     .distinct().joinToString("\n")
                 session.update(context, url, token.trim(), persist)
+                prefs.edit().putString(effortKey(url,id),selectedEffort.orEmpty()).apply()
                 onSave(url, id, choices, engine)
                 if(engine==ModelEngine.Codex && !bundled) CodexRuntime.prepare(context)
                 address = url

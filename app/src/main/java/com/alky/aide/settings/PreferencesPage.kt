@@ -113,6 +113,10 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
             "个性化", "外观" -> AppearanceSettings(settings)
             "编辑器" -> {
                 var font by pref(settings,"editorFont","14");var numbers by pref(settings,"numbers","开");var indent by pref(settings,"indent","4")
+                var inline by pref(settings,"inlineCode","关闭")
+                SettingsSection("AI 辅助"){
+                    SettingsChoice("行内补全",inlineModes,inline,summary=inlineHelp){inline=it}
+                }
                 SettingsSection("代码显示"){
                     SettingSlider("字号",font.toIntOrNull() ?: 14,12..20,{"$it sp"}){font=it.toString()}
                     ToggleRow("显示行号",numbers=="开"){numbers=if(it)"开" else "关"}

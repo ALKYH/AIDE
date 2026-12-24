@@ -30,7 +30,7 @@ internal fun completionText(prefix:String,raw:String):String {
     return suffix.takeIf {it.isNotBlank() && it.length<=80}.orEmpty()
 }
 
-private val completionHttp by lazy {
+internal val completionHttp by lazy {
     OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(9,TimeUnit.SECONDS).connectTimeout(4,TimeUnit.SECONDS).build()
 }

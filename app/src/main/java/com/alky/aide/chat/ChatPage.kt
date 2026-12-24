@@ -1,5 +1,7 @@
 package com.alky.aide
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -18,7 +20,7 @@ val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","rea
     pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts",inspectApkTool),
     "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
     "沙箱会话" to setOf("sandbox_open","sandbox_close","sandbox_build"),
-    "构建" to setOf("build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))
+    "构建" to setOf(publishSchemeTool,"build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))
 data class StudioSkill(val command:String,val name:String,val prompt:String,val icon:String,val tools:Set<String>,val instruction:String)
 private val scaffoldTools=setOf("list_files","read_file","write_file","build_apk")
 val studioSkills=listOf(
@@ -38,111 +40,173 @@ val studioSkills=listOf(
     mode:AgentMode,chooseMode:(AgentMode)->Unit,goal:String,continueGoal:()->Unit,finishGoal:()->Unit,stop:(()->Unit)?) {
     var sheetOpen by rememberSaveable {mutableStateOf(false)}
     val c=LocalChatControls.current
-    val skill=studioSkills.firstOrNull {it.command==input.trim()}
+    val guide=c?.schemeGuide
+    val skill=if(guide!=null)null else studioSkills.firstOrNull {it.command==input.trim()}
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
     if(c!=null)ChatProgress(c,main=true)
-    if(mode==AgentMode.GOAL && goal.isNotEmpty()){
+    ChatSlot(goal.takeIf {mode==AgentMode.GOAL && it.isNotEmpty()}){title->
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Text(goal,Modifier.weight(1f),maxLines=2,style=MaterialTheme.typography.bodyMedium)
+            ChatSwap(title,Modifier.weight(1f)){text->
+                Text(text,maxLines=2,style=MaterialTheme.typography.bodyMedium)
+            }
             WorkbenchButton(continueGoal,enabled=!busy){Text("继续")}
             WorkbenchButton(finishGoal,enabled=!busy){Text("完成")}
         }
     }
     val asking=c?.question!=null && c.openQuestion!=null
     val inputEvents=rememberChatInputEvents()
+    val fill=remember(LocalTimeline.current?.data?.thread){PromptFill()}
+    val pick=rememberPromptPicker(fill,edit)
     var folded by rememberSaveable(LocalTimeline.current?.data?.thread,asking,transcript.isBlank()){mutableStateOf(false)}
+    LaunchedEffect(guide?.title){if(guide!=null)folded=false}
+    val active=LocalPanelActive.current
     val signal=when{
+        !active->ChatSignal.Idle
         c!=null && c.signal!=ChatSignal.Idle->c.signal
         busy || building -> ChatSignal.Running
         else -> ChatSignal.Idle
     }
     ChatStack(transcript.isNotBlank() && !asking,history={area,inset,scene->
-        if(transcript.isBlank())Column(area.padding(bottom=inset).verticalScroll(rememberScrollState()),
-            horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-            val colors=MaterialTheme.colorScheme
-            Spacer(Modifier.height(WorkbenchGap))
-            Box(Modifier.size(52.dp).background(colors.primaryContainer,RoundedCornerShape(20.dp)),
-                contentAlignment=Alignment.Center){Glyph("skill",26,tint=colors.onPrimaryContainer)}
-            Spacer(Modifier.height(18.dp))
-            Text("今天想做什么？",style=chatTitle())
-            Spacer(Modifier.height(20.dp))
-            Column(Modifier.widthIn(max=360.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                fun pick(prompt:String){edit(prompt)}
-                WorkbenchButton({pick(kotlinRunPrompt)},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
-                    Glyph("code",18);Spacer(Modifier.width(WorkbenchGap));Text(kotlinRunPrompt,style=chatBody(),maxLines=2)
-                }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                    WorkbenchButton({pick("查看发布配置")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                        Glyph("release",16);Spacer(Modifier.width(6.dp));Text("检查发布",style=chatLabel())
-                    }
-                    if(c?.allowsQuestions==true)WorkbenchButton({pick("/clarify ")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                        Glyph("chat",16);Spacer(Modifier.width(6.dp));Text("澄清需求",style=chatLabel())
-                    }else WorkbenchButton({pick("/test")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                        Glyph("check",16);Spacer(Modifier.width(6.dp));Text("项目测试",style=chatLabel())
-                    }
-                }
-            }
-            Spacer(Modifier.height(WorkbenchGap))
-        } else Conversation(transcript,showTools,modifier=area,bottomInset=inset,scene=scene,inputEvents=inputEvents,onFold={folded=it})
-    }) {layer,origin->
-        if(c?.question!=null && c.openQuestion!=null){
-            key(c.question){QuestionDock(c.question,c.openQuestion,stop)}
-        }else{
-            if(installer!=null)WorkbenchButton(installer){Glyph("release",16);Text("  再次安装")}
-            PromptDock { ComposerSurface(signal,layer,origin,folded=folded){
-                val draft=rememberSpeechDraft(input,{folded=false;if(it!=input)inputEvents.tryEmit(Unit);edit(it)})
-                FoldingComposer(folded,input,{folded=false},extras={
-                    if(contextPath.isNotEmpty())ChatChip("file",contextPath.substringAfterLast('/'),"移除文件上下文 "+contextPath,clearContext)
-                    if(c!=null)ChatAttachments(c)
-                    if(!busy && c!=null)ChatActionSuggestions(c,input,edit,168.dp)
-                    if(skill!=null)ChatChip(skill.icon,skill.name,"移除"+skill.name){edit("")}
-                    if(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review")
-                        Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                },field={modifier->
-                    ChatDraftField(draft,"消息",if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else "发送消息",
-                        5,modifier.onFocusChanged {if(it.isFocused)inputEvents.tryEmit(Unit)},folded)
-                },tools={
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                        ExecutionAccessPicker()
-                        if(c!=null)ActionIcon("plus","添加上下文与操作",!busy){actionsOpen=true}
-                        androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){
-                            Box{
-                                var modelMenu by remember {mutableStateOf(false)}
-                                ActionIcon("model","模型，当前"+model,!busy){modelMenu=true}
-                                WorkbenchMenu(modelMenu,{modelMenu=false},models.map {name->
-                                    WorkbenchChoice(name,selected=name==model){chooseModel(name)}
-                                }+ WorkbenchChoice("管理模型"){sheetOpen=true})
+        val empty=transcript.isBlank()
+        androidx.compose.animation.AnimatedVisibility(!empty,modifier=area,enter=fadeIn(tween(145)),exit=fadeOut(tween(115))){
+            val previous=remember {mutableStateOf(transcript)}
+            if(!empty)SideEffect {previous.value=transcript}
+            Conversation(if(empty)previous.value else transcript,showTools,
+                modifier=if(empty)Modifier.fillMaxSize().blockExitingPanel() else Modifier.fillMaxSize(),
+                bottomInset=inset,scene=scene,inputEvents=inputEvents,onFold={folded=it})
+        }
+        androidx.compose.animation.AnimatedVisibility(empty,modifier=area,
+            enter=fadeIn(tween(210))+scaleIn(panelSpring(),.96f),
+            exit=fadeOut(tween(165))+scaleOut(tween(205),.95f)+slideOutVertically(tween(205)){-it/24}){
+            Column((if(empty)Modifier else Modifier.blockExitingPanel()).fillMaxSize().padding(bottom=inset).verticalScroll(rememberScrollState()),
+                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                val colors=MaterialTheme.colorScheme
+                Spacer(Modifier.height(WorkbenchGap))
+                Box(Modifier.size(52.dp).background(colors.primaryContainer,RoundedCornerShape(20.dp)),
+                    contentAlignment=Alignment.Center){Glyph(if(guide==null)"skill" else "tiles",26,tint=colors.onPrimaryContainer)}
+                Spacer(Modifier.height(18.dp))
+                Text(if(guide==null)"今天想做什么？" else "想怎样构建项目？",style=chatTitle())
+                Spacer(Modifier.height(20.dp))
+                Column(Modifier.widthIn(max=360.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                    if(guide!=null){
+                        Text("描述构建目标，或让助手逐步提问。\n发布前可以预览面板和命令。",Modifier.fillMaxWidth(),
+                            style=chatBody(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=colors.onSurfaceVariant)
+                    }else {
+                        WorkbenchButton({pick(kotlinRunPrompt)},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
+                            Glyph("code",18);Spacer(Modifier.width(WorkbenchGap));Text(kotlinRunPrompt,style=chatBody(),maxLines=2)
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                            WorkbenchButton({pick("查看发布配置")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
+                                Glyph("release",16);Spacer(Modifier.width(6.dp));Text("检查发布",style=chatLabel())
+                            }
+                            ChatSwap(c?.allowsQuestions==true,Modifier.weight(1f)){questions->
+                                if(questions)WorkbenchButton({pick("/clarify ")},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
+                                    Glyph("chat",16);Spacer(Modifier.width(6.dp));Text("澄清需求",style=chatLabel())
+                                }else WorkbenchButton({pick("/test")},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
+                                    Glyph("check",16);Spacer(Modifier.width(6.dp));Text("项目测试",style=chatLabel())
+                                }
                             }
                         }
-                        if(c!=null)androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){EffortPicker(c,!busy,compact=true)}
-                        Box{
-                            var modeMenu by remember {mutableStateOf(false)}
-                            val icon=when(mode){AgentMode.EXECUTE->"play";AgentMode.PLAN->"book";AgentMode.GOAL->"skill"}
-                            ActionIcon(icon,"对话模式，当前"+mode.title,!busy){modeMenu=true}
-                            WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
-                                WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
-                            })
-                        }
                     }
-                    SpeechButton(draft,LocalTimeline.current?.data?.thread)
-                    Spacer(Modifier.width(5.dp))
-                },submit={
-                    ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
-                })
-            }}
+                }
+                Spacer(Modifier.height(WorkbenchGap))
+            }
+        }
+    }) {layer,origin->
+        ChatSwap(c?.question?.takeIf {asking},Modifier.fillMaxWidth(),Alignment.BottomCenter){question->
+            if(question!=null){
+                QuestionDock(question,{c?.openQuestion?.invoke()},stop)
+            }else Column(Modifier.fillMaxWidth()){
+                ChatSlot(installer){install->WorkbenchButton(install){Glyph("release",16);Text("  再次安装")}}
+                PromptDock { ComposerSurface(signal,layer,origin,folded=folded){
+                    val draft=rememberSpeechDraft(input,{folded=false;if(it!=input)inputEvents.tryEmit(Unit);edit(it)})
+                    FoldingComposer(folded,input,{folded=false},extras={
+                        ChatSlot(guide){task->
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                Box(Modifier.weight(1f)){
+                                    if(busy)Text(task.title,style=chatLabel(),maxLines=1)
+                                    else ChatChip("tiles",task.title,"退出方案引导",task.close)
+                                }
+                                androidx.compose.animation.AnimatedVisibility(!busy && input.isBlank() && c?.attachments.isNullOrEmpty() && c?.deviceFiles.isNullOrEmpty()){
+                                    WorkbenchButton(task.start,emphasis=WorkbenchEmphasis.Secondary){
+                                        Text("开始引导",style=chatLabel())
+                                    }
+                                }
+                            }
+                        }
+                        ChatSlot(contextPath.takeIf {it.isNotEmpty()}){path->
+                            ChatSwap(path){file->ChatChip("file",file.substringAfterLast('/'),"移除文件上下文 "+file,clearContext)}
+                        }
+                        if(c!=null){
+                            ChatAttachments(c)
+                            ChatActionSuggestions(c,if(busy)"" else input,pick,168.dp)
+                        }
+                        ChatSlot(skill){entry->
+                            ChatSwap(entry){action->ChatChip(action.icon,action.name,"移除"+action.name){edit("")}}
+                        }
+                        PanelExpansion(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review"){
+                            Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },field={modifier->
+                        ChatDraftField(draft,"消息",if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else if(guide!=null)"描述步骤、产物或面板布局" else "发送消息",
+                            5,modifier.onFocusChanged {if(it.isFocused)inputEvents.tryEmit(Unit)},folded,fill)
+                    },tools={
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                            ExecutionAccessPicker()
+                            AnimatedVisibility(c!=null){ActionIcon("plus","添加上下文与操作",!busy && c!=null){actionsOpen=true}}
+                            androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){
+                                Box{
+                                    var modelMenu by remember {mutableStateOf(false)}
+                                    var effortMenu by remember(model){mutableStateOf(false)}
+                                    ChatSwap(model,align=Alignment.Center){name->
+                                        ActionIcon("model","模型，当前"+name,!busy){modelMenu=true}
+                                    }
+                                    WorkbenchMenu(modelMenu,{modelMenu=false},buildList {
+                                        models.forEach {name->add(WorkbenchChoice(name,selected=name==model){chooseModel(name)})}
+                                        if(c!=null && c.levels.isNotEmpty())add(WorkbenchChoice("推理强度 · "+effortLabel(c.effort)){effortMenu=true})
+                                        add(WorkbenchChoice("管理模型"){sheetOpen=true})
+                                    })
+                                    if(c!=null)EffortMenu(c,effortMenu){effortMenu=false}
+                                }
+                            }
+                            if(c!=null)AnimatedVisibility(c.codex && c.levels.isNotEmpty() && (!busy || input.isBlank())){
+                                val current=remember {mutableStateOf(c)}
+                                if(c.codex && c.levels.isNotEmpty())SideEffect {current.value=c}
+                                EffortPicker(if(c.codex && c.levels.isNotEmpty())c else current.value,!busy,compact=true)
+                            }
+                            Box{
+                                var modeMenu by remember {mutableStateOf(false)}
+                                ChatSwap(mode,align=Alignment.Center){shown->
+                                    val icon=when(shown){AgentMode.EXECUTE->"play";AgentMode.PLAN->"book";AgentMode.GOAL->"skill"}
+                                    ActionIcon(icon,"对话模式，当前"+shown.title,!busy){modeMenu=true}
+                                }
+                                WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
+                                    WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
+                                })
+                            }
+                        }
+                        SpeechButton(draft,LocalTimeline.current?.data?.thread)
+                        Spacer(Modifier.width(5.dp))
+                    },submit={
+                        ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
+                    })
+                }}
+            }
         }
     }
-    if(c!=null)ChatActionSheet(actionsOpen,c,input,edit){actionsOpen=false}
-    ModelSheet(sheetOpen,{sheetOpen=false},modelForm)
+    if(active){
+        if(c!=null)ChatActionSheet(actionsOpen,c,input,pick){actionsOpen=false}
+        ModelSheet(sheetOpen,{sheetOpen=false},modelForm)
+    }
 }
 
 @Composable internal fun ModelSheet(open:Boolean,close:()->Unit,modelForm:@Composable ()->Unit){
     top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title="模型服务",
         onDismissRequest=close,insideMargin=androidx.compose.ui.unit.DpSize(WorkbenchGutter,WorkbenchGap)){
         Column(Modifier.fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            .padding(bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+            .verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             MiuixPanelStyle {modelForm()}
         }

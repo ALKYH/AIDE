@@ -182,7 +182,7 @@ import kotlinx.coroutines.launch
                                     SettingsInfo(selected.engine.title,steps.ifBlank {"选择构建模板，配置签名并生成 APK。"},"play")
                                 }
                                 SettingsCard {
-                                    SettingsLink("skill","AI 生成方案","描述语言、构建步骤和产物，预览后再保存。",enabled=canChoose){leave(true)}
+                                    SettingsLink("skill","AI 生成方案","进入对话，和助手一起确定构建步骤、产物与面板布局。",enabled=canChoose){leave(true)}
                                 }
                                 Text(if(canChoose)"选择现有方案无需联网。生成新方案需配置在线模型，保存后不会自动执行。"
                                     else "工具链正在运行，完成后可在产出页切换方案。",style=MaterialTheme.typography.bodySmall,

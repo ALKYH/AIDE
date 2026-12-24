@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.BasicComponent
 
 internal val ProjectBarHeight=52.dp
@@ -41,7 +42,9 @@ internal enum class HeaderPanel { Projects, History }
         panelSpring(),label="顶栏页边距")
     BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(horizontal=gutter-6.5.dp)){
         val spacious=maxWidth>=340.dp && !overlay
-        val side=when(tab){0,1->96.dp;2->80.dp;else->48.dp}
+        // Reserve two scaled characters, the chevron and the button insets.
+        val outputWidth=with(LocalDensity.current){maxOf(80.dp,16.sp.toDp()*2+34.dp)}
+        val side=when(tab){0,1->96.dp;2->outputWidth;else->48.dp}
         val budget=(maxWidth/2-24.dp).coerceAtLeast(0.dp)
         val clearance by animateDpAsState(minOf(side,budget),panelSpring(),label="顶栏避让")
         PanelSwap(tab,Modifier.align(Alignment.CenterStart).width(clearance).fillMaxHeight(),fixedSize=true){shown->
@@ -50,7 +53,9 @@ internal enum class HeaderPanel { Projects, History }
         }
         Box(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal=clearance+2.dp),contentAlignment=Alignment.Center){
             WorkbenchButton(project,modifier=Modifier.widthIn(max=320.dp).semantics {contentDescription="切换项目";stateDescription=title},enabled=enabled){
-                Text(title,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis)
+                ChatSwap(title,Modifier.weight(1f,fill=false),Alignment.Center){name->
+                    Text(name,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
                 val rotation=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="项目菜单箭头")
                 Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",15)}
             }
