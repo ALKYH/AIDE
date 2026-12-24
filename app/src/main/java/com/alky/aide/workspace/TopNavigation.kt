@@ -49,7 +49,9 @@ internal enum class HeaderPanel { Projects, History }
         }
     },terminal=terminal,gutter=gutter-6.5.dp,spaciousWidth=340.dp) {
         WorkbenchButton(project,modifier=Modifier.widthIn(max=320.dp).semantics {contentDescription="切换项目";stateDescription=title},enabled=enabled){
-                Text(title,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis)
+                ChatSwap(title,Modifier.weight(1f,fill=false),Alignment.Center){name->
+                    Text(name,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
                 val rotation=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="项目菜单箭头")
                 Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",15)}
             }

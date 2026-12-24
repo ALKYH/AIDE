@@ -33,7 +33,24 @@ internal class ChatTimeline(val prefs:SharedPreferences){
             List(minOf(values.length(),32)){values.getString(it)}
         }.getOrDefault(emptyList())
     }
+    val usageEpoch=androidx.compose.runtime.mutableIntStateOf(0)
+    fun saveUsage(turn:String,usage:TurnUsage){
+        prefs.edit {putString("tokens.$turn",usage.encode())}
+        usageEpoch.intValue++
+    }
+    fun readUsage(thread:String,offset:Int):TurnUsage? {
+        val id=prefs.getString("turn.$thread.$offset",null) ?: return null
+        return TurnUsage.decode(prefs.getString("tokens.$id",null))
+    }
     val rows=ConversationRows()
+    val groups=TimelineGroups()
+    val sendMotion=SendMotion()
+    val thinking=androidx.compose.runtime.mutableStateOf<TurnSummary?>(null)
+    fun finishSummary(summary:TurnSummary){
+        val value=summary.flush()
+        if(value.isNotBlank())prefs.edit {putString("summary."+summary.turn,value)}
+        if(thinking.value===summary)thinking.value=null
+    }
     private val undoneThisSession=androidx.compose.runtime.mutableStateMapOf<String,Unit>()
 
     fun isUndone(id:String)=id in undoneThisSession || prefs.getBoolean("undone.$id",false)
@@ -50,14 +67,31 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         val record=tool(id)
         if(record.optString("state")=="running")prefs.edit {putString("call.$id",record.put("log",file.path).toString())}
     }
-    fun startCall(name:String,arguments:JSONObject,turn:String):String{
+    private val kinds=mutableMapOf<String,ToolKind>()
+    fun toolKind(id:String):ToolKind=kinds.getOrPut(id){tool(id).kind()}
+    private fun JSONObject.kind()=ToolKind(optString("turn"),toolFamily(optString("name")),optString("batch"),
+        optLong("start"),optBoolean("familyBatch"))
+    // A single call may be reparented into a batch on its first frame.
+    // Carry its progress across compositions, never replay persisted history.
+    class Arrival(val created:Long=System.nanoTime(),var progress:Float=0f)
+    private val arrivals=linkedMapOf<String,Arrival>()
+    fun arrival(id:String):Arrival?=arrivals[id]?.takeIf {
+        it.progress<1f && System.nanoTime()-it.created<12_000_000_000L
+    }
+    fun seen(id:String)=arrivals[id]?.let {it.progress>0f} ?: true
+    fun startCall(name:String,arguments:JSONObject,turn:String,batch:String?=null,familyBatch:Boolean=false):String{
         val id=UUID.randomUUID().toString()
+        if(arrivals.size>=64)arrivals.remove(arrivals.keys.first())
+        arrivals[id]=Arrival()
         val prompt=if(name==askUserTool)arguments.optString("question").trim().take(500) else ""
         val detail=prompt.ifEmpty {toolArguments(arguments)}
         val record=JSONObject().put("name",name).put("turn",turn).put("state","running")
             .put("start",System.currentTimeMillis()).put("arguments",detail)
             .put("detail",detail.ifBlank {"正在执行 $name"})
         if(prompt.isNotBlank())record.put("prompt",prompt)
+        if(batch!=null)record.put("batch",batch)
+        if(familyBatch)record.put("familyBatch",true)
+        kinds[id]=record.kind()
         prefs.edit {putString("call.$id",record.toString())}
         return id
     }
@@ -66,9 +100,10 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         if(record.optString("name")==phoneTool && record.optString("state")=="running")
             prefs.edit {putString("call.$id",record.put("detail",progress).toString())}
     }
-    fun finishCall(id:String,state:String,detail:String,tail:String=""){
+    fun finishCall(id:String,state:String,detail:String,tail:String="",schemeId:String?=null){
         val record=tool(id)
         if(record.optString("state")!="running")return
+        if(schemeId!=null && state=="ok")record.put("schemeId",schemeId)
         val summary=if(record.optString("name")=="list_files" && state=="ok")"已列出 "+detail.lineSequence().count {it.isNotBlank()}+" 个文件"
             else detail.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
         if(tail.isNotEmpty())record.put("tail",tail.takeLast(8000))
@@ -101,20 +136,34 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         }.joinToString("\n\n")
     }
     fun history(transcript:String):String {
+        // At the newest end of each turn undoOffset identifies its owner.
+        // Stop before reading tool JSON for turns outside the context window.
+        val chunks=ArrayList<String>()
+        var remaining=12000
         var withdrawn=false
-        return buildString {
-            for((offset,line) in chatLines(transcript)){
-                if(line.startsWith("你 · ")){
-                    val id=prefs.getString(turnKey(offset),null)
-                    withdrawn=id!=null && prefs.getBoolean("undone.$id",false)
-                }
-                if(withdrawn)continue
-                if(line.startsWith("工具 · @")){
-                    val record=tool(line.removePrefix("工具 · @"))
-                    appendLine("工具 · "+record.optString("name")+" · "+record.optString("detail").take(400))
-                } else appendLine(line)
+        for(row in rows.read(transcript,false)){
+            row.undoOffset?.let {offset->
+                val id=prefs.getString(turnKey(offset),null)
+                withdrawn=id!=null && prefs.getBoolean("undone.$id",false)
             }
-        }.takeLast(12000)
+            if(withdrawn){
+                if(row.role=="你")withdrawn=false
+                continue
+            }
+            val line=when{
+                row.role=="工具" && row.body.startsWith("已补充 · ")->"用户补充 · "+row.body.removePrefix("已补充 · ")
+                row.role=="工具" && row.body.startsWith('@')->{
+                    val record=tool(row.body.drop(1))
+                    "工具 · "+record.optString("name")+" · "+record.optString("detail").take(400)
+                }
+                row.offset==0 && !transcript.startsWith(row.role+" · ")->row.body
+                else->row.role+" · "+row.body
+            }
+            chunks.add(line.takeLast(remaining-1)+"\n")
+            remaining-=chunks.last().length
+            if(remaining==0)break
+        }
+        return chunks.asReversed().joinToString("")
     }
 }
 internal data class TimelineActions(val data:ChatTimeline,val busy:Boolean,val undo:(String)->Unit,

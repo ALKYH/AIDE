@@ -33,11 +33,11 @@ class ChatDocumentsTest {
                 pdf.outputStream().use(doc::writeTo)
             } finally { doc.close() }
             val picked=listOf(inspect(text),inspect(pdf))
-            val native=deviceFileMessage(context,picked,false).getJSONArray("content")
+            val native=prepareDeviceUpload(context,picked,false).message.getJSONArray("content")
             assertEquals(text.name,picked.first().name)
             assertEquals("附件中的独立标记",native.getJSONObject(1).getString("text"))
             assertEquals(pdf.name,native.getJSONObject(3).getJSONObject("file").getString("filename"))
-            val codex=deviceFileMessage(context,picked,true).getJSONArray("content")
+            val codex=prepareDeviceUpload(context,picked,true).message.getJSONArray("content")
             assertTrue(codex.getJSONObject(4).getJSONObject("image_url").getString("url").startsWith("data:image/jpeg;base64,"))
             assertFalse(codex.toString().contains("content://"))
         } finally {text.delete();pdf.delete()}

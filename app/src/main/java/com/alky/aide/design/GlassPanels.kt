@@ -59,6 +59,11 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
     val highlight=Color.White.copy(alpha=if(base.luminance()>.5f).18f else .04f)
     val edge=MaterialTheme.colorScheme.primary.copy(alpha=.035f)
     val sample=if(hardware)scene?.layer else null
+    val density=androidx.compose.ui.platform.LocalDensity.current.density
+    val optics=remember(base,display.glassLevel,density){
+        BackdropOptics(base.luminance()>.5f,display.glassLevel,density/FrostReduction,false,
+            cornerDp=24f,blurDp=26f-display.glassLevel*3f)
+    }
     var origin by remember {mutableStateOf(Offset.Zero)}
     var coordinates by remember {mutableStateOf<LayoutCoordinates?>(null)}
     val position=if(sample==null)Modifier else Modifier.onGloballyPositioned {
@@ -75,8 +80,7 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
         val crop=IntSize(ceil(size.width/FrostReduction).toInt(),ceil(size.height/FrostReduction).toInt())
         val blurred=if(sample!=null && crop.width>0 && crop.height>0)obtainGraphicsLayer().apply {
             clip=true
-            val radius=(26-display.glassLevel*3).dp.toPx()/FrostReduction
-            renderEffect=BlurEffect(radius,radius,TileMode.Clamp)
+            renderEffect=optics.effect(crop,0)
         }else null
         val milk=base.copy(alpha=if(sample==null)1f else .95f-.025f*display.glassLevel)
         val sheen=Brush.linearGradient(listOf(highlight,Color.Transparent,edge))

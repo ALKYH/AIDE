@@ -174,24 +174,23 @@ class AgentInteractionUiTest {
         }
     }
 
-    @Test fun generatedSchemeRequiresPreviewAndManualSave(){
+    @Test fun generatorOpensConversationOnceWithoutSavingOrRunning(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val id=java.util.UUID.randomUUID().toString()
         val ws=Workspace(context,id)
         var requested by mutableStateOf(true)
+        var opened=0
         try {
             show {
-                ToolchainPage(ws,false,"android",{},{error("must not execute")},null,{},generate={prompt->
-                    check("npm ci" in prompt)
-                    builtinSchemes.first {it.id=="node"}.copy(id="sample-node",name="示例项目")
-                },modelForm={},generatorRequested=requested,consumeGenerator={requested=false}){picker->picker()}
+                ToolchainPage(ws,false,"android",{},{error("must not execute")},null,{},design={base->
+                    check(base==null)
+                    opened++
+                },generatorRequested=requested,consumeGenerator={requested=false}){picker->picker()}
             }.use {
-                ui.onNodeWithText("填入示例").performClick()
-                ui.onNodeWithText("生成草案").performClick()
-                ui.onNodeWithText("保存方案").assertExists()
+                ui.runOnIdle {assertFalse(requested);assertEquals(1,opened)}
+                ui.onNodeWithText("生成草案").assertDoesNotExist()
                 assertFalse(ws.preferences.contains("scheme.selection"))
-                ui.onNodeWithText("保存方案").performClick()
-                ui.runOnIdle {assertEquals("sample-node",ws.preferences.getString("scheme.selection",""))}
+                assertFalse(ws.preferences.contains("scheme.catalog"))
             }
         } finally {
             ws.root.deleteRecursively()
@@ -752,8 +751,20 @@ class AgentInteractionUiTest {
                 }
             }
         }.use {
+            val started=android.os.SystemClock.elapsedRealtime()
             ui.onNodeWithContentDescription("消息").performClick()
             ui.waitUntil(6000){ime}
+            val elapsed=android.os.SystemClock.elapsedRealtime()-started
+            android.util.Log.i("AideImeTest","first inset after $elapsed ms")
+            if(InstrumentationRegistry.getArguments().getString("captureIme")=="yes"){
+                val runner=InstrumentationRegistry.getInstrumentation()
+                ui.waitForIdle()
+                val image=runner.uiAutomation.takeScreenshot()
+                java.io.File(runner.targetContext.getExternalFilesDir(null),"probe-ime.png").outputStream().use {
+                    image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+                }
+                image.recycle()
+            }
             ui.runOnIdle {assertEquals(0f,heights.last());heights.clear()}
             ui.onNodeWithContentDescription("发送").performClick()
             ui.waitUntil(6000){!ime && message.isEmpty()}

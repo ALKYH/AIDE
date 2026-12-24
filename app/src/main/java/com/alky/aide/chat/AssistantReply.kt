@@ -36,9 +36,17 @@ import android.util.TypedValue
 import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -79,6 +87,21 @@ private class ChatTextView(context:Context):TextView(context){
     private var pending:(()->Unit)?=null
     private var probe:Canvas?=null
 
+    // A recycled row must never keep another message's selection, callbacks,
+    // pending width probe or reveal clock. Retain only the reusable view and paint.
+    fun resetDocument(){
+        pending=null
+        reveal?.view=null
+        reveal=null
+        if(hasFocus())clearFocus()
+        io.noties.markwon.image.AsyncDrawableScheduler.unschedule(this)
+        tag=null
+        inline=emptyArray()
+        tables=emptyArray()
+        text=""
+        scrollTo(0,0)
+    }
+
     fun submit(renderer:Markwon,document:Spanned,inlineColor:Int){
         if(tag===document)return
         tag=document
@@ -105,7 +128,13 @@ private class ChatTextView(context:Context):TextView(context){
                     // bitmap. No invalidator is attached before setParsedMarkdown.
                     val canvas=probe?.takeIf {it.width==width} ?: Canvas(android.graphics.Bitmap.createBitmap(
                         width,1,android.graphics.Bitmap.Config.ARGB_8888)).also {it.clipRect(0,0,0,0);probe=it}
-                    val metrics=TextPaint(paint)
+                    // TextView applies its state colors at draw time. Markwon caches
+                    // each cell's TextPaint at the earlier width probe, including links.
+                    val metrics=TextPaint(paint).apply {
+                        color=currentTextColor
+                        linkColor=linkTextColors.getColorForState(this@ChatTextView.drawableState,linkTextColors.defaultColor)
+                        bgColor=android.graphics.Color.TRANSPARENT
+                    }
                     for(row in rows)row.draw(canvas,document,document.getSpanStart(row),document.getSpanEnd(row),0f,0,0,0,metrics)
                 }
             }
@@ -238,20 +267,45 @@ private fun paragraphSpacing(text:Spanned,gap:Int):Spanned {
     return result
 }
 
+private class MarkdownPalette(colors:androidx.compose.material3.ColorScheme){
+    private val surface=colors.surface
+    private val dark=surface.luminance()<.5f
+    private val accent=colors.primary
+    private fun wash(color:Color,alpha:Float)=color.copy(alpha=alpha).compositeOver(surface)
+    val text=colors.onSurface.toArgb()
+    val inlineFill=wash(accent,if(dark).14f else .09f)
+    val inlineInk=readable(lerp(accent,colors.onSurface,if(dark).18f else .08f),inlineFill).toArgb()
+    val header=wash(accent,if(dark).15f else .10f)
+    val link=readable(readable(accent,header),surface).toArgb()
+    val rule=colors.onSurface.copy(alpha=if(dark).20f else .15f).toArgb()
+    val odd=wash(colors.onSurface,if(dark).065f else .035f).toArgb()
+    val even=wash(colors.onSurface,if(dark).033f else .012f).toArgb()
+    val block=lerp(surface,colors.surfaceContainerHigh,if(dark).73f else .83f)
+    val code=readable(lerp(colors.onSurface,accent,.12f),block).toArgb()
+    val quote=accent.copy(alpha=if(dark).73f else .60f).toArgb()
+    val selection=accent.copy(alpha=if(dark).31f else .23f).toArgb()
+}
+
+@Composable private fun markdownPalette():MarkdownPalette {
+    val scheme=MaterialTheme.colorScheme
+    return remember(scheme){MarkdownPalette(scheme)}
+}
+
 @Composable internal fun rememberChatMarkdown():Markwon {
     val context=LocalContext.current
     val colors=MaterialTheme.colorScheme
+    val palette=markdownPalette()
     val locate by rememberUpdatedState(LocalTimeline.current?.locate)
     val density=LocalDensity.current
     return remember(context,colors,density){
         fun dp(value:Int)=with(density){value.dp.roundToPx()}
         val code=with(density){12.5.sp.roundToPx()}
-        val divider=colors.outlineVariant.copy(alpha=.68f).toArgb()
+        val divider=palette.rule
         val table=TableTheme.buildWithDefaults(context).tableCellPadding(dp(9))
             .tableBorderWidth(maxOf(1,dp(1)/2)).tableBorderColor(divider)
-            .tableHeaderRowBackgroundColor(colors.primary.copy(alpha=.09f).toArgb())
-            .tableOddRowBackgroundColor(colors.onSurface.copy(alpha=.035f).toArgb())
-            .tableEvenRowBackgroundColor(colors.onSurface.copy(alpha=.026f).toArgb()).build()
+            .tableHeaderRowBackgroundColor(palette.header.toArgb())
+            .tableOddRowBackgroundColor(palette.odd)
+            .tableEvenRowBackgroundColor(palette.even).build()
         Markwon.builder(context)
             .usePlugin(HtmlPlugin.create())
             .usePlugin(TablePlugin.create(table))
@@ -262,21 +316,21 @@ private fun paragraphSpacing(text:Spanned,gap:Int):Spanned {
             .usePlugin(MovementMethodPlugin.create(TableAwareMovementMethod.create()))
             .usePlugin(object:AbstractMarkwonPlugin(){
                 override fun configureTheme(builder:MarkwonTheme.Builder){
-                    builder.linkColor(colors.primary.toArgb()).isLinkUnderlined(false)
+                    builder.linkColor(palette.link).isLinkUnderlined(false)
                         .headingTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL))
                         .headingTextSizeMultipliers(floatArrayOf(1.43f,1.29f,1.15f,1.07f,1f,1f))
                         .headingBreakHeight(0).headingBreakColor(android.graphics.Color.TRANSPARENT)
                         .thematicBreakColor(divider).thematicBreakHeight(maxOf(1,dp(1)/2))
-                        .blockMargin(dp(18)).blockQuoteWidth(dp(3)).blockQuoteColor(colors.primary.copy(alpha=.56f).toArgb())
+                        .blockMargin(dp(18)).blockQuoteWidth(dp(3)).blockQuoteColor(palette.quote)
                         .listItemColor(colors.primary.toArgb()).bulletWidth(dp(5))
-                        .codeBackgroundColor(colors.primary.copy(alpha=.10f).toArgb()).codeTextColor(colors.primary.toArgb())
+                        .codeBackgroundColor(palette.inlineFill.toArgb()).codeTextColor(palette.inlineInk)
                         .codeTextSize(code).codeTypeface(Typeface.MONOSPACE)
-                        .codeBlockBackgroundColor(colors.surfaceContainerHigh.toArgb()).codeBlockTextColor(colors.onSurface.toArgb())
+                        .codeBlockBackgroundColor(palette.block.toArgb()).codeBlockTextColor(palette.code)
                         .codeBlockMargin(dp(14)).codeBlockTextSize(code).codeBlockTypeface(Typeface.MONOSPACE)
                 }
                 override fun configureSpansFactory(builder:MarkwonSpansFactory.Builder){
                     val factory=SpanFactory {config,_->
-                        ChatCodeBlock(config.theme(),colors.surfaceContainerHigh.toArgb(),dp(16).toFloat())
+                        ChatCodeBlock(config.theme(),palette.block.toArgb(),dp(16).toFloat())
                     }
                     builder.setFactory(Code::class.java){config,_->
                         object:CodeSpan(config.theme()){
@@ -288,7 +342,7 @@ private fun paragraphSpacing(text:Spanned,gap:Int):Spanned {
                     }
                     builder.setFactory(BlockQuote::class.java){config,_->
                         object:BlockQuoteSpan(config.theme()){
-                            private val bar=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=colors.primary.copy(alpha=.55f).toArgb()}
+                            private val bar=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=palette.quote}
                             override fun drawLeadingMargin(canvas:Canvas,paint:Paint,x:Int,dir:Int,top:Int,baseline:Int,bottom:Int,
                                 text:CharSequence,start:Int,end:Int,first:Boolean,layout:Layout){
                                 val spans=text as? Spanned ?: return
@@ -355,12 +409,12 @@ internal fun linkProjectReferences(content:Spanned,open:(ReviewLocation)->Unit):
     return result
 }
 
-private class InkReveal {
+private class InkReveal(initial:Int=0) {
     class Run(val start:Int,val end:Int,val started:Long)
     val fading=ArrayDeque<Run>()
-    var end=0
+    var end=initial
     var now=0L
-    var finished=false
+    var finished=initial>0
     var height by mutableIntStateOf(0)
     var view:ChatTextView?=null
 
@@ -385,12 +439,12 @@ private class InkReveal {
     }
 }
 
-@Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false,streaming:Boolean=false){
+@Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false,streaming:Boolean=false,resume:Boolean=false,rail:RailMotion?=null){
     val context=LocalContext.current
     val touch=LocalTouch.current
     val animate=remember(marker){
         val access=context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-        marker!=null && !marker.claimed && (marker.live || SystemClock.uptimeMillis()-marker.created<1400) &&
+        marker!=null && (if(resume)streaming else !marker.claimed && (marker.live || SystemClock.uptimeMillis()-marker.created<1400)) &&
             ValueAnimator.areAnimatorsEnabled() && !access.isTouchExplorationEnabled
     }
     val locate by rememberUpdatedState(LocalTimeline.current?.locate)
@@ -402,13 +456,45 @@ private class InkReveal {
             value=withContext(Dispatchers.Default){synchronized(renderer){linkProjectReferences(paragraphSpacing(renderer.toMarkdown(source),gap)){locate?.invoke(it)}}}
         }
     }
-    val styled=document ?: return
-    val motion=remember(marker,animate){if(animate)InkReveal() else null}
+    // Zero-height placeholders cause LazyColumn to clamp its saved offset while
+    // Markdown is parsed off-thread. Keep only the last measured footprint per
+    // message, never the TextView, links, drawables or a second copy of the text.
+    val footprint=rememberSaveable {IntArray(2)}
+    // A seek replaces the viewport before asynchronous Markdown is ready.
+    // Use the same TextView for plain text, avoiding raw markup or image data.
+    val seeking=remember(rail){rail!=null && (rail.dragging || rail.pinned)}
+    val styled=document ?: if(seeking && marker==null && !streaming)remember(body){
+        if(body.length<=1024 && body.none {it.code==96 || it in "*_<>[]!|&~#\\\n"})
+            android.text.SpannedString(body) else null
+    } else null
+    if(styled==null){
+        if(seeking && marker==null && !streaming){
+            val ink=MaterialTheme.colorScheme.onSurface.copy(alpha=.10f)
+            val n=remember(body){(1+body.take(600).count {it=='\n'}+body.length/48).coerceIn(1,12)}
+            val h=with(LocalDensity.current){if(footprint[1]>0)footprint[1].toDp() else (22*n).sp.toDp()}
+            val w=with(LocalDensity.current){if(footprint[0]>0)footprint[0].toDp() else if(compact)142.dp else 320.dp}
+            androidx.compose.foundation.Canvas(Modifier.size(w,h)){
+                val line=22.sp.toPx()
+                val ends=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx())
+                for(i in 0 until n){
+                    if((i+.7f)*line>size.height)break
+                    drawRoundRect(ink,androidx.compose.ui.geometry.Offset(0f,(i+.3f)*line),
+                        androidx.compose.ui.geometry.Size(size.width*(if(i==n-1).58f else .92f),line*.4f),ends)
+                }
+            }
+        }else if(footprint[1]>0)with(LocalDensity.current){
+            Spacer(Modifier.size(footprint[0].toDp(),footprint[1].toDp()))
+        }
+        return
+    }
+    // On return, begin at the end of the buffered response. Only new text types in.
+    val motion=remember(marker,animate){if(animate)InkReveal(if(resume)styled.length else 0) else null}
     LaunchedEffect(styled,marker){
         if(motion==null)return@LaunchedEffect
         marker?.claimed=true
         val first=motion.end.coerceAtMost(styled.length)
         val count=styled.length-first
+        if(count==0 && motion.finished){motion.tick(first,styled.length);return@LaunchedEffect}
         val breaks=BreakIterator.getCharacterInstance().apply {setText(styled.toString())}
         val duration=(count*19L).coerceIn(65L,1800L)
         val started=SystemClock.uptimeMillis()
@@ -450,17 +536,23 @@ private class InkReveal {
     val style=chatBody()
     val density=LocalDensity.current
     val px=with(density){style.fontSize.toPx()}
-    val ink=MaterialTheme.colorScheme.onSurface.toArgb()
-    val link=MaterialTheme.colorScheme.primary.toArgb()
-    val selection=MaterialTheme.colorScheme.primary.copy(alpha=.24f).toArgb()
+    val palette=markdownPalette()
+    val ink=palette.text
+    val link=palette.link
+    val selection=palette.selection
     val height=with(density){style.lineHeight.toPx()}
-    val inlineColor=MaterialTheme.colorScheme.primary.copy(alpha=.10f).toArgb()
+    val inlineColor=palette.inlineFill.toArgb()
     AndroidView(factory={ctx->ChatTextView(ctx).apply {
         includeFontPadding=false
         setTextIsSelectable(true)
         breakStrategy=android.text.Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency=android.text.Layout.HYPHENATION_FREQUENCY_NONE
-    }},modifier=if(compact)Modifier else Modifier.fillMaxWidth().then(frame),update={view->
+    }},modifier=(if(compact)Modifier else Modifier.fillMaxWidth()).onSizeChanged {size->
+        if(size.height>0){
+            footprint[0]=size.width
+            footprint[1]=size.height
+        }
+    }.then(frame),onReset=ChatTextView::resetDocument,update={view->
         view.reveal=motion
         motion?.view=view
         if(view.linkTextColors.defaultColor!=link)view.setLinkTextColor(link)

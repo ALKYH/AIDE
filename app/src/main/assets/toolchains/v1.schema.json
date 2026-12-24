@@ -75,6 +75,9 @@
       "items": {
         "$ref": "#/$defs/path"
       }
+    },
+    "ui": {
+      "$ref": "#/$defs/ui"
     }
   },
   "$defs": {
@@ -96,6 +99,343 @@
       "minLength": 1,
       "maxLength": 256,
       "pattern": "^(?!/)(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))(?!.*//)(?!.*[/]$)[^\\\\\\u0000-\\u001f\\u007f-\\u009f]+$"
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cards"
+      ],
+      "properties": {
+        "spacing": {
+          "enum": [
+            "regular",
+            "compact",
+            "airy"
+          ]
+        },
+        "cards": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/card"
+          }
+        }
+      }
+    },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "items"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+        },
+        "style": {
+          "enum": [
+            "group",
+            "card",
+            "fold",
+            "accent"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      }
+    },
+    "icon": {
+      "enum": [
+        "play",
+        "tools",
+        "code",
+        "settings",
+        "file",
+        "files",
+        "term",
+        "refresh",
+        "history",
+        "info",
+        "check",
+        "release",
+        "save",
+        "cloud",
+        "book",
+        "graph",
+        "skill",
+        "queue",
+        "device",
+        "warning",
+        "search",
+        "tiles",
+        "model"
+      ]
+    },
+    "index": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "item": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "status",
+                "steps",
+                "log",
+                "outputs"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "title",
+            "summary"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "info"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            },
+            "icon": {
+              "$ref": "#/$defs/icon"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "title",
+            "step"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "toggle"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            },
+            "step": {
+              "$ref": "#/$defs/index"
+            },
+            "checked": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "title",
+            "steps"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "choice"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+            },
+            "steps": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "items": {
+                "$ref": "#/$defs/index"
+              },
+              "uniqueItems": true
+            },
+            "style": {
+              "enum": [
+                "menu",
+                "tabs"
+              ]
+            },
+            "selected": {
+              "$ref": "#/$defs/index"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "buttons"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "actions"
+              ]
+            },
+            "layout": {
+              "enum": [
+                "stack"
+              ]
+            },
+            "buttons": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "$ref": "#/$defs/button"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "layout",
+            "buttons"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "actions"
+              ]
+            },
+            "layout": {
+              "enum": [
+                "row"
+              ]
+            },
+            "buttons": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 2,
+              "items": {
+                "$ref": "#/$defs/button"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "action"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+        },
+        "action": {
+          "enum": [
+            "run",
+            "details",
+            "log",
+            "outputs",
+            "reset",
+            "edit",
+            "export"
+          ]
+        },
+        "style": {
+          "enum": [
+            "primary",
+            "secondary",
+            "quiet"
+          ]
+        },
+        "icon": {
+          "$ref": "#/$defs/icon"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/index"
+          },
+          "uniqueItems": true
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/index"
+          },
+          "uniqueItems": true
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "not": {
+              "enum": [
+                "run"
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "steps": false,
+          "outputs": false
+        }
+      }
     }
   },
   "allOf": [
@@ -114,7 +454,8 @@
           },
           "outputs": {
             "maxItems": 0
-          }
+          },
+          "ui": false
         }
       },
       "else": {

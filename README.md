@@ -94,6 +94,7 @@ apksigner verify --print-certs AIDE-v2.3.5-release.apk
 | 提交图 | 点提交查看详情。长按或点「⋯」可在该提交创建标签、创建分支，或创建后立即切换。 |
 | 分支、远程与储藏 | 可切换或合并分支、获取远程更新、拉取和推送。拉取前先提交或储藏本地修改，拉取仅支持快进合并。 |
 | 编辑器 | 查找、替换、撤销、重做，选中代码后点「问助手」。在「设置 → 编辑器」调整字号、行号和缩进，在「设置 → 开发环境 → Git 身份」填写提交人。 |
+| 行内补全（Android） | 默认关闭。在编辑器「⋯ → 行内补全」选单行或多行。输入时，文件名和光标附近的代码会发送给当前在线模型。灰字出现后，在建议行或下方操作条右滑接受、左滑忽略。多行建议可点「一行」逐行接受。外接键盘用 Tab 接受、Esc 忽略。 |
 | 右下角助手 | 在半屏浮窗讨论当前文件和选区，切到完整对话仍保留草稿、附件和任务状态。 |
 | 产出 → 预览 | 搜索 HTML 或 Android 布局 XML，刷新、全屏或分屏编辑。预览可读取尚未保存的缓冲区，离开前记得保存源码。 |
 
@@ -118,7 +119,9 @@ XML 支持常见原生控件、ConstraintLayout、include、样式继承、部�
 | Node.js | 外部 Termux | 需要 Node.js、npm、unzip、锁文件和 build 脚本，依次运行 `npm ci` 和 `npm run build` |
 | Rust / Cargo | 外部 Termux | 需要 Rust、Cargo 和 unzip，依次运行 `cargo test` 和 `cargo build --release` |
 
-**自定义工具链**　手写、导入或选择「AI 生成方案」。例如输入“先测试这个 Go 项目，再把命令行程序编译到 `out/cli`”。检查引擎、命令、参数和产物路径后保存，点「运行方案」才会执行。可将 `.aide-toolchain.json` 与仓库一起分享，接收者导入后仍需准备命令依赖。[Scheme v1 示例](docs/toolchain-scheme.md) · [JSON Schema](app/src/main/assets/toolchains/v1.schema.json)
+**自定义工具链**　选择「AI 生成方案」时可一起描述页面和命令。例如“测试 Go 项目，把调试和精简构建做成分段选择器，允许关闭预检，并排放仅测试与构建，输出 `out/cli`，日志默认折叠”。预览中可以试切选项、查看将执行的命令。保存后，工作区的运行按钮也会跟随当前选项。
+
+**调整已有面板**　在非 Android 工具链右侧点「⋯ → AI 设计面板」，只调整原生 Miuix 控件和布局。命令和输出路径沿用原方案，内置方案会另存副本。可导出 `.aide-toolchain.json` 分享给其他项目。[面板与执行规则](docs/toolchain-scheme.md) · [可导入的 Go 示例](docs/go-mobile.aide-toolchain.json) · [JSON Schema](app/src/main/assets/toolchains/v1.schema.json)
 
 <details>
 <summary>查看对话操作菜单和 Rust 工具链示例</summary>
@@ -146,6 +149,8 @@ XML 支持常见原生控件、ConstraintLayout、include、样式继承、部�
 ## 让助手参与开发
 
 先在「设置 → 模型服务」决定由谁处理请求。点输入框的「＋」引用当前文件、选区或附件，输入 `/` 搜索可用操作。可按任务选择计划、执行或目标模式。
+
+**Android 对话**　点输入框的模型图标可按模型设置「推理强度」。选「默认」时由服务决定。模型返回的思考摘要和中间进度会在三行视窗中滚动，结束后点摘要展开。沿对话右边缘拖动可定位发言，向左拉开可查看 Token 用量分布。
 
 | 方式 | 适合的任务 | 需要准备 |
 | --- | --- | --- |

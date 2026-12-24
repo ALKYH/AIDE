@@ -35,7 +35,8 @@ internal enum class VisualStyle(val title:String) {
     val glassLevel:Int=1,
     val navLabels:Boolean=true,
     val iconHints:Boolean=true,
-    val predictiveBack:Boolean=true
+    val predictiveBack:Boolean=true,
+    val tokenFlow:Boolean=false
 )
 internal val LocalDisplay=staticCompositionLocalOf { DisplayOptions() }
 private val classicShapes=Shapes(
@@ -63,7 +64,7 @@ private fun contrast(first:Color,second:Color):Float {
     val a=first.luminance();val b=second.luminance()
     return (maxOf(a,b)+.05f)/(minOf(a,b)+.05f)
 }
-private fun readable(seed:Color,background:Color):Color {
+internal fun readable(seed:Color,background:Color):Color {
     if(contrast(seed,background)>=4.5f)return seed
     val end=ink(background)
     var low=0f;var high=1f
@@ -96,10 +97,11 @@ internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme 
     val labels by pref(store,"navLabels","开")
     val hints by pref(store,"iconHints","开")
     val back by pref(store,"predictiveBack","开")
+    val tokens by pref(store,"chatTokenFlow","关")
     val palette by pref(store,"palette","AIDE")
     val hex by pref(store,"accentHex","14674F")
     val style=VisualStyle.entries.firstOrNull {it.name==styleName} ?: VisualStyle.GLASS
-    val display=DisplayOptions(style,strength.toIntOrNull()?.coerceIn(0,2) ?: 1,labels=="开",hints=="开",back=="开")
+    val display=DisplayOptions(style,strength.toIntOrNull()?.coerceIn(0,2) ?: 1,labels=="开",hints=="开",back=="开",tokens=="开")
     val base=if(dark)studioDark else studioLight
     val context=LocalContext.current
     val preset by pref(store,"paletteStyle","原色")
@@ -114,7 +116,7 @@ internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme 
         else->remember(base,palette,hex){accentScheme(base,color(palettes[palette] ?: accentHex(hex) ?: "14674F"),dark)}
     }
     val scene=remember {GlassScene()}
-    CompositionLocalProvider(LocalGlassScene provides scene,LocalDisplay provides display){
+    CompositionLocalProvider(LocalGlassScene provides scene,LocalDisplay provides display,LocalTokenPrefs provides store){
         MaterialTheme(colorScheme=scheme,typography=if(style==VisualStyle.CLASSIC)classicType else baseType,
             shapes=if(style==VisualStyle.CLASSIC)classicShapes else Shapes(),
             motionScheme=if(style==VisualStyle.CLASSIC)MotionScheme.standard() else MotionScheme.expressive()){ AideMiuixTheme { AideHapticProvider(store,content) } }
@@ -164,6 +166,7 @@ internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme 
         PanelExpansion(palette=="自定义"){SettingsLink("sun","编辑颜色","#"+hex){draft="#"+hex;editor=true}}
         SettingsChoice("取色风格",paletteStyles.keys.toList(),preset){preset=it}
     }
+    TokenAppearance(store)
     SettingsSection("触感反馈"){
         SettingsSwitch("交互触感",touch=="开"){touch=if(it)"开" else "关"}
         SettingsSwitch("选字与助手逐字触感",dense=="开",enabled=touch=="开"){dense=if(it)"开" else "关"}

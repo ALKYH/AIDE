@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
@@ -24,17 +26,47 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-// Capture after edge filtering so the glass sees exactly what is behind it.
-// The inset reserves space for the final message, never for the gradient.
-internal fun Modifier.chatBackdrop(scene:GraphicsLayer?):Modifier {
-    if(scene==null)return this
-    return drawWithContent {
-        scene.record {this@drawWithContent.drawContent()}
-        drawLayer(scene)
+// The optional layer is the visible, filtered viewport. Keep fixed controls
+// and the composer's own glass sample outside its motion blur.
+@Composable internal fun rememberScrollMotion(list:LazyListState):ScrollMotion? {
+    val view=LocalView.current
+    if(Build.VERSION.SDK_INT<31 || !view.isHardwareAccelerated)return null
+    val density=LocalDensity.current.density
+    val scope=rememberCoroutineScope()
+    return remember(list,density,view){ScrollMotion(list,density,view.context,scope)}
+}
+
+@Composable internal fun Modifier.chatBackdrop(scene:GraphicsLayer?,list:LazyListState,
+    motion:ScrollMotion?=rememberScrollMotion(list)):Modifier {
+    val view=LocalView.current
+    if(Build.VERSION.SDK_INT<31 || !view.isHardwareAccelerated){
+        if(scene==null)return this
+        return drawWithContent {
+            scene.record {this@drawWithContent.drawContent()}
+            drawLayer(scene)
+        }
+    }
+    val density=LocalDensity.current.density
+    if(motion==null)return this
+    val filters=remember(density){VerticalBlur(2.35f*density)}
+    return nestedScroll(motion).drawWithCache {
+        val layer=scene ?: obtainGraphicsLayer()
+        onDrawWithContent {
+            val level=motion.level
+            if(level==0 && scene==null){
+                drawContent()
+            }else{
+                // No offscreen filter when still. Quantize and reuse the small
+                // vertical kernels instead of compiling an effect on each frame.
+                layer.renderEffect=filters.at(level)
+                layer.record {this@onDrawWithContent.drawContent()}
+                drawLayer(layer)
+            }
+        }
     }
 }
 
-@Composable internal fun Modifier.conversationEdges(list:LazyListState,compact:Boolean):Modifier {
+@Composable internal fun Modifier.conversationEdges(list:LazyListState,compact:Boolean,sample:GraphicsLayer?=null,rail:RailMotion?=null):Modifier {
     val accelerated=Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     val density=LocalDensity.current
     val band=with(density){(if(compact)42.dp else 72.dp).roundToPx().coerceAtLeast(1)}
@@ -54,7 +86,9 @@ internal fun Modifier.chatBackdrop(scene:GraphicsLayer?):Modifier {
             val t=(distance.toFloat()/travel).coerceIn(0f,1f)
             return (limit*t*t*(3f-2f*t)).roundToInt()
         }
-        val source=if(filters!=null)obtainGraphicsLayer() else null
+        // The composer heavily blurs its own background. Reuse the unfiltered
+        // list recording, avoiding a second full-screen blur and both edge passes.
+        val source=sample ?: if(filters!=null)obtainGraphicsLayer() else null
         val crop=IntSize(size.width.roundToInt(),band)
         fun strip(effect:RenderEffect?)=if(effect==null)null else obtainGraphicsLayer().apply {
             clip=true
@@ -62,19 +96,25 @@ internal fun Modifier.chatBackdrop(scene:GraphicsLayer?):Modifier {
         }
         val topLayer=strip(filters?.first)
         val bottomLayer=strip(filters?.second)
+        var topOrigin=Float.NaN
+        var bottomOrigin=Float.NaN
         val fade=if(filters==null)Brush.verticalGradient(
             listOf(surface,surface.copy(alpha=.85f),surface.copy(alpha=.50f),surface.copy(alpha=.15f),surface.copy(alpha=0f)),
             endY=limit.coerceAtLeast(1).toFloat()) else null
 
         onDrawWithContent {
+            // The scaled list no longer extends behind the composer. Slide its
+            // bottom edge up and keep the sought prompt sharp at the top.
+            val open=rail?.open?.value?.coerceIn(0f,1f) ?: 0f
+            val bottom=size.height-if(open>0f)list.layoutInfo.afterContentPadding*open else 0f
             if(bottom<=0f || crop.width<=0){drawContent();return@onDrawWithContent}
             // Read scroll state in drawing only. Near the start/end slide the
             // gradient out with the remaining content instead of switching it off.
-            val top=when{
+            val top=((1f-open)*when{
                 !list.canScrollBackward->0
                 list.firstVisibleItemIndex>0->limit
                 else->extent(list.firstVisibleItemScrollOffset)
-            }
+            }).roundToInt()
             val lower=if(!list.canScrollForward)0 else {
                 val layout=list.layoutInfo
                 val last=layout.visibleItemsInfo.lastOrNull()
@@ -92,13 +132,18 @@ internal fun Modifier.chatBackdrop(scene:GraphicsLayer?):Modifier {
                 }
                 return@onDrawWithContent
             }
-            if(top==0 && lower==0){drawContent();return@onDrawWithContent}
+            if(top==0 && lower==0 && sample==null && open==0f){drawContent();return@onDrawWithContent}
             source.record {this@onDrawWithContent.drawContent()}
             clipRect(top=top.toFloat(),bottom=bottom-lower){drawLayer(source)}
             fun drawStrip(layer:GraphicsLayer?,y:Float){
                 if(layer==null)return
-                layer.record(size=crop){
-                    scale(1f,1f/stretch,Offset.Zero){translate(top=-y){drawLayer(source)}}
+                // A layer references the live list recording. The crop changes
+                // only while the first or last row crosses its edge.
+                if(y!=(if(layer===topLayer)topOrigin else bottomOrigin)){
+                    layer.record(size=crop){
+                        scale(1f,1f/stretch,Offset.Zero){translate(top=-y){drawLayer(source)}}
+                    }
+                    if(layer===topLayer)topOrigin=y else bottomOrigin=y
                 }
                 translate(top=y){scale(1f,stretch,Offset.Zero){drawLayer(layer)}}
             }
@@ -113,14 +158,10 @@ internal fun Modifier.chatBackdrop(scene:GraphicsLayer?):Modifier {
 @RequiresApi(31)
 private fun edgeEffect(height:Int,top:Boolean):RenderEffect {
     if(Build.VERSION.SDK_INT>=33){
-        fun pass(horizontal:Boolean):android.graphics.RenderEffect {
-            val shader=RuntimeShader(edgeShader)
-            shader.setFloatUniform("height",height.toFloat())
-            shader.setFloatUniform("topEdge",if(top)1f else 0f)
-            shader.setFloatUniform("horizontal",if(horizontal)1f else 0f)
-            return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"content")
-        }
-        return android.graphics.RenderEffect.createChainEffect(pass(true),pass(false)).asComposeRenderEffect()
+        val shader=RuntimeShader(edgeShader)
+        shader.setFloatUniform("height",height.toFloat())
+        shader.setFloatUniform("topEdge",if(top)1f else 0f)
+        return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"content").asComposeRenderEffect()
     }
     // Android 12 supports native Gaussian filtering but not programmable kernels.
     fun masked(effect:android.graphics.RenderEffect,alpha:IntArray):android.graphics.RenderEffect {
@@ -135,22 +176,23 @@ private fun edgeEffect(height:Int,top:Boolean):RenderEffect {
         masked(blur,intArrayOf(0,36,85,56,0)),android.graphics.BlendMode.PLUS).asComposeRenderEffect()
 }
 
-// Separable Gaussian kernel. Fade premultiplied color and alpha together so
-// the underlying theme (including translucent panels) is the contrast target.
+// One full-resolution Gaussian approximation per edge. The inner diagonals
+// and outer axial taps share the old per-axis variance, without an intermediate
+// render target. Fade premultiplied color and alpha into the underlying theme.
 private const val edgeShader="""
 uniform shader content;
 uniform float height;
 uniform float topEdge;
-uniform float horizontal;
 half4 main(float2 p) {
     float t = mix(p.y / height, 1.0 - p.y / height, topEdge);
     float k = smoothstep(0.0, 1.0, t);
-    float2 d = float2(horizontal, 1.0 - horizontal) * (min(height * 0.0185, 3.0) * k);
-    half4 color = content.eval(p) * 0.204164;
-    color += (content.eval(p-d) + content.eval(p+d)) * 0.180174;
-    color += (content.eval(p-2.0*d) + content.eval(p+2.0*d)) * 0.123832;
-    color += (content.eval(p-3.0*d) + content.eval(p+3.0*d)) * 0.066282;
-    color += (content.eval(p-4.0*d) + content.eval(p+4.0*d)) * 0.027630;
-    return color * (1.0 - horizontal * k);
+    float d = min(height * 0.0185, 3.0) * k;
+    float2 a = float2(1.65, 1.65) * d;
+    float2 b = float2(1.65, -1.65) * d;
+    float2 c = float2(3.5, 0.) * d;
+    half4 color = content.eval(p) * 0.2;
+    color += (content.eval(p+a) + content.eval(p-a) + content.eval(p+b) + content.eval(p-b)) * 0.112;
+    color += (content.eval(p+c) + content.eval(p-c) + content.eval(p+c.yx) + content.eval(p-c.yx)) * 0.088;
+    return color * (1.0 - k);
 }
 """

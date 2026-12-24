@@ -10,8 +10,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 12
-        versionName = "2.3.5"
+        versionCode = 13
+        versionName = "2.3.6"
     }
     packaging.jniLibs.keepDebugSymbols += "**/libaidebash.so"
     packaging.jniLibs.useLegacyPackaging = true

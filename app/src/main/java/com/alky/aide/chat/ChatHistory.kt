@@ -34,7 +34,7 @@ import java.util.UUID
             if(forking){
                 item {WorkspacePanelHeader("选择分支起点",null){ActionIcon("back","返回最近对话"){choosingTurn=false}}}
                 items(forkTurns,key={it.first}){(id,question)->
-                    ChatActionRow("graph",question){dismiss();fork(id)}
+                    Box(Modifier.animateItem()){ChatActionRow("graph",question){dismiss();fork(id)}}
                 }
                 return@LazyColumn
             }
@@ -45,11 +45,18 @@ import java.util.UUID
                 val last=body.lineSequence().filter {it.startsWith("你 · ") || it.startsWith("助手 · ")}.lastOrNull()
                     ?.substringAfter(" · ")?.trim()?.take(70)?.takeUnless {it==title}
                 val summary=listOfNotNull("当前对话".takeIf {id==current},last).joinToString(" · ").ifEmpty {null}
-                top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,onClick={select(id,body)},
-                    startAction={Box(Modifier.padding(end=10.dp)){Glyph("chat",18)}},endActions={if(id==current)Glyph("check",18)})
-                if(id==current){
-                    if(forkTurns.isNotEmpty())ChatActionRow("graph","从此轮分支","选择已完成的轮次",opensPage=true){choosingTurn=true}
-                    if(compact!=null)ChatActionRow("compact","压缩上下文","当前对话"){dismiss();compact()}
+                Column(Modifier.fillMaxWidth().animateItem()){
+                    ChatSwap(title to summary){(heading,preview)->
+                        top.yukonga.miuix.kmp.basic.BasicComponent(title=heading,summary=preview,onClick={select(id,body)},
+                            startAction={Box(Modifier.padding(end=10.dp)){Glyph("chat",18)}},
+                            endActions={androidx.compose.animation.AnimatedVisibility(id==current){Glyph("check",18)}})
+                    }
+                    PanelExpansion(id==current && forkTurns.isNotEmpty()){
+                        ChatActionRow("graph","从此轮分支","选择已完成的轮次",opensPage=true){choosingTurn=true}
+                    }
+                    ChatSlot(compact?.takeIf {id==current}){action->
+                        ChatActionRow("compact","压缩上下文","当前对话"){dismiss();action()}
+                    }
                 }
             }
             if(clearArchive!=null)item {MenuRow("history","清除引擎存档","仅当前项目"){dismiss();clearArchive()}}

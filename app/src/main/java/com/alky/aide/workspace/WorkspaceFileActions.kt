@@ -25,7 +25,7 @@ internal fun copyWorkspaceText(context:Context,label:String,text:String){
 internal enum class FileAction(val label:String){
     INFO("详细信息"), MOVE("重命名或移动"), COPY("复制文件"), MKDIR("新建文件夹"), DELETE("删除")
 }
-internal data class FileRequest(val action:FileAction,val path:String,val directory:Boolean)
+internal data class FileRequest(val action:FileAction,val path:String,val directory:Boolean,val openError:String?=null)
 
 private fun Workspace.entry(path:String):File{
     val canonical=file(path)
@@ -85,7 +85,7 @@ private fun Workspace.applyFileRequest(request:FileRequest,destination:String)=c
     })}
     val scope=rememberCoroutineScope()
     var busy by remember {mutableStateOf(false)}
-    var error by remember {mutableStateOf("")}
+    var error by remember {mutableStateOf(request.openError.orEmpty())}
     val lifecycle=LocalDialogVisibility.current
     var metadata by remember {mutableStateOf<List<Pair<String,String>>>(emptyList())}
     LaunchedEffect(request){
@@ -112,7 +112,7 @@ private fun Workspace.applyFileRequest(request:FileRequest,destination:String)=c
             }
             if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
         }},confirmButton={
-            WorkbenchButton({
+            if(action!=FileAction.INFO || error.isEmpty())WorkbenchButton({
                 if(action==FileAction.INFO){
                     val navigate={open(path)}
                     if(lifecycle!=null)lifecycle.afterExit(navigate) else navigate()

@@ -24,7 +24,9 @@ internal data class CodexSession(
     val onUsage: (ContextUsage) -> Unit = {},
     val effort: String? = null,
     val projectKey: String? = null,
-    val skydive: Boolean = false
+    val skydive: Boolean = false,
+    val summary: TurnSummary? = null,
+    val pulses: TokenPulse? = null
 )
 
 // Scope saved history to the account, workspace preferences, model and current grants.

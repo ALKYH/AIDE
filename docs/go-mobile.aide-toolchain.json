@@ -1,0 +1,126 @@
+{
+  "scheme": "aide://schemas/toolchain/v1",
+  "id": "go-mobile",
+  "name": "Go 工作台",
+  "engine": "termux",
+  "steps": [
+    {
+      "name": "单元测试",
+      "args": [
+        "go",
+        "test",
+        "./..."
+      ]
+    },
+    {
+      "name": "调试",
+      "args": [
+        "go",
+        "build",
+        "-o",
+        "out/cli",
+        "."
+      ]
+    },
+    {
+      "name": "精简",
+      "args": [
+        "go",
+        "build",
+        "-ldflags=-s -w",
+        "-o",
+        "out/cli",
+        "."
+      ]
+    }
+  ],
+  "outputs": [
+    "out/cli"
+  ],
+  "ui": {
+    "spacing": "regular",
+    "cards": [
+      {
+        "title": "构建与测试",
+        "style": "accent",
+        "items": [
+          {
+            "type": "status"
+          },
+          {
+            "type": "choice",
+            "title": "构建模式",
+            "style": "tabs",
+            "steps": [
+              2,
+              3
+            ],
+            "selected": 2
+          },
+          {
+            "type": "toggle",
+            "title": "构建前运行测试",
+            "step": 1,
+            "checked": true
+          },
+          {
+            "type": "actions",
+            "layout": "row",
+            "buttons": [
+              {
+                "title": "仅测试",
+                "action": "run",
+                "steps": [
+                  1
+                ],
+                "icon": "check"
+              },
+              {
+                "title": "构建",
+                "action": "run",
+                "style": "primary",
+                "icon": "play"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "运行记录",
+        "items": [
+          {
+            "type": "log"
+          },
+          {
+            "type": "outputs"
+          }
+        ]
+      },
+      {
+        "title": "步骤与选项",
+        "style": "fold",
+        "items": [
+          {
+            "type": "steps"
+          },
+          {
+            "type": "actions",
+            "layout": "row",
+            "buttons": [
+              {
+                "title": "恢复默认",
+                "action": "reset",
+                "style": "quiet"
+              },
+              {
+                "title": "全部命令",
+                "action": "details",
+                "style": "quiet"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

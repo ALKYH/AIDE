@@ -1,0 +1,15 @@
+// Only applied with -I. Use release rendering and a local debug signature
+// without changing the shipping APK or the default release configuration.
+gradle.beforeProject { p ->
+    if (p.path != ":app") return
+    p.pluginManager.withPlugin("com.android.application"){
+        p.androidComponents.finalizeDsl { dsl ->
+            dsl.buildTypes.create("benchmark") {
+                initWith(dsl.buildTypes.getByName("release"))
+                signingConfig = dsl.signingConfigs.getByName("debug")
+                matchingFallbacks.add("release")
+            }
+            dsl.testBuildType = "benchmark"
+        }
+    }
+}

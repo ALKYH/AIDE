@@ -27,10 +27,29 @@ internal fun Modifier.blockExitingPanel():Modifier = clearAndSetSemantics {}.poi
 
 internal val LocalPanelActive=compositionLocalOf {true}
 
-// Retain only the visited settings index. It has no editor, credentials form or running device session.
-// While parked its subtree is neither measured nor placed, and cannot register a page terminal.
-@Composable internal fun <T> MainPage(target:T,settingsTarget:T,keepSettingsIndex:Boolean,content:@Composable (T)->Unit){
+// Hidden pages have no placement, accessibility tree or active page terminal.
+@Composable private fun ParkablePage(visible:Boolean,content:@Composable ()->Unit){
+    val placement=if(visible)Modifier else Modifier.clearAndSetSemantics {}.layout {_,_->layout(0,0){}}
+    Box(placement){
+        CompositionLocalProvider(LocalPanelActive provides visible,content=content)
+    }
+}
+
+// Keep a recently read, idle chat for quick round trips. Never park a running
+// session, an open workspace assistant, or a page that has not been visited.
+@Composable internal fun <T:Any> MainPage(target:T,settingsTarget:T,keepSettingsIndex:Boolean,
+    chatTarget:T?=null,keepIdleChat:Boolean=false,content:@Composable (T)->Unit){
     var visitedSettings by remember {mutableStateOf(false)}
+    val chatVisible=target==chatTarget
+    var warmChat by remember(chatTarget){mutableStateOf(false)}
+    LaunchedEffect(chatVisible,keepIdleChat){
+        if(!keepIdleChat)warmChat=false
+        else if(chatVisible)warmChat=true
+        else if(warmChat){
+            kotlinx.coroutines.delay(12_000)
+            warmChat=false
+        }
+    }
     val first=remember {target}
     var switched by remember {mutableStateOf(false)}
     SideEffect {
@@ -40,18 +59,18 @@ internal val LocalPanelActive=compositionLocalOf {true}
     val enter=remember(target){Animatable(if(switched || target!=first)0f else 1f)}
     LaunchedEffect(enter){if(enter.value!=1f)enter.animateTo(1f,tween(185,easing=DecelerateEasing(1.5f)))}
     Box(Modifier.fillMaxSize().graphicsLayer {
+        // A brief entrance tint does not need a viewport-sized alpha texture.
+        compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
         alpha=.72f+.28f*enter.value
         translationY=(1f-enter.value)*6.dp.toPx()
     }){
-        if(target!=settingsTarget)key(target){content(target)}
+        if(target!=settingsTarget && !chatVisible)key(target){content(target)}
+        if(chatTarget!=null && (chatVisible || (warmChat && keepIdleChat))){
+            ParkablePage(chatVisible){content(chatTarget)}
+        }
         val visible=target==settingsTarget
         if(visible || (visitedSettings && keepSettingsIndex)){
-            val placement=if(visible)Modifier else Modifier.clearAndSetSemantics {}.layout {_,_->
-                layout(0,0){}
-            }
-            Box(placement){
-                CompositionLocalProvider(LocalPanelActive provides visible){content(settingsTarget)}
-            }
+            ParkablePage(visible){content(settingsTarget)}
         }
     }
 }

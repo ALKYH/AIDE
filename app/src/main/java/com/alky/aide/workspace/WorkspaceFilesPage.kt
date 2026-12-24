@@ -37,7 +37,7 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
 }
 
 @Composable internal fun WorkspaceFilesPage(ws:Workspace,current:String,directory:String,
-    revision:Int,overlayOpen:Boolean,goTo:(String)->Unit,open:(String)->Unit,create:()->Unit,changed:(String?,String?)->Unit,editor:()->Unit){
+    revision:Int,overlayOpen:Boolean,goTo:(String)->Unit,open:(String,String)->Unit,create:()->Unit,changed:(String?,String?)->Unit,editor:()->Unit){
     var request by remember(ws){mutableStateOf<FileRequest?>(null)}
     val deviceMode by pref(ws.context.getSharedPreferences("studio",0),"deviceMode",DeviceMode.STANDARD.name)
     var showRoot by remember {mutableStateOf(false)}
@@ -46,6 +46,38 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
     var searching by rememberSaveable {mutableStateOf(false)}
     var query by rememberSaveable {mutableStateOf("")}
     var refresh by remember {mutableIntStateOf(0)}
+    var opening by remember(ws,directory,revision){mutableStateOf<String?>(null)}
+    fun visit(path:String,folder:Boolean){
+        if(folder){
+            opening=null
+            query="";searching=false
+            goTo(path)
+        }else opening=path
+    }
+    // Decode once, off the UI thread. A second tap replaces the pending read.
+    LaunchedEffect(ws,directory,revision,opening,overlayOpen){
+        val path=opening ?: return@LaunchedEffect
+        if(overlayOpen){opening=null;return@LaunchedEffect}
+        val text=try {
+            withContext(Dispatchers.IO){ws.readSource(path)}
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){
+            if(opening==path){
+                opening=null
+                val reason=when(e){
+                    is java.nio.charset.CharacterCodingException->"文件不是有效的 UTF-8 文本，无法编辑"
+                    is IllegalArgumentException->e.message ?: "仅支持 2 MB 以内的 UTF-8 文本"
+                    else->"无法打开文件，请检查读取权限和文件位置"
+                }
+                request=FileRequest(FileAction.INFO,path,false,reason)
+            }
+            return@LaunchedEffect
+        }
+        if(opening==path){
+            opening=null
+            open(path,text)
+        }
+    }
     val motion=LocalWorkspaceListMotion.current
     var entries by remember(ws,directory,revision,refresh){
         val index=motion?.directoryIndex?.takeIf {motion.mode=="文件"}
@@ -66,6 +98,7 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
         catch(e:Exception){error=e.localizedMessage ?: "读取目录失败"}
     }
     fun back(){
+        opening=null
         when {
             searching->{searching=false;query=""}
             directory.isNotEmpty()->goTo(directory.substringBeforeLast('/',""))
@@ -76,10 +109,10 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
     Column(Modifier.fillMaxSize().backPreview(backProgress)){
         GroupCard {
             Box(incomingPanelAction()){WorkspacePanelHeader("项目文件",directory.ifEmpty {"项目根目录"}){
-                if(directory.isNotEmpty())ActionIcon("up","上一级目录"){goTo(directory.substringBeforeLast('/',""))}
-                ActionIcon("search","筛选当前目录"){searching=!searching;query=""}
+                if(directory.isNotEmpty())ActionIcon("up","上一级目录"){visit(directory.substringBeforeLast('/',""),true)}
+                ActionIcon("search","筛选当前目录"){opening=null;searching=!searching;query=""}
                 Box{
-                    ActionIcon("plus","新建条目",entries!=null){addMenu=true}
+                    ActionIcon("plus","新建条目",entries!=null){opening=null;addMenu=true}
                     WorkbenchMenu(addMenu,{addMenu=false},listOf(WorkbenchChoice("新建文件"){create()},
                         WorkbenchChoice("新建文件夹"){request=FileRequest(FileAction.MKDIR,directory,true)})+
                         if(deviceMode==DeviceMode.ROOT.name)listOf(WorkbenchChoice("浏览根目录"){showRoot=true}) else emptyList(),alignEnd=true)
@@ -87,7 +120,7 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
             }
             }
             PanelExpansion(searching){
-                AideInput(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),hint="筛选当前目录",clearable=true)
+                AideInput(query,{opening=null;query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),hint="筛选当前目录",clearable=true)
             }
         }
         val visible=remember(entries,query){entries.orEmpty().filter {it.path.substringAfterLast('/').contains(query,true)}}
@@ -101,15 +134,16 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
                         val name=entry.path.substringAfterLast('/')
                         var menu by remember(entry.path){mutableStateOf(false)}
                         fun ask(action:FileAction){request=FileRequest(action,entry.path,entry.directory)}
-                        fun visit(){query="";searching=false;if(entry.directory)goTo(entry.path) else open(entry.path)}
+                        fun showMenu(){opening=null;menu=true}
+                        val label=if(entry.directory)"打开文件夹" else "打开编辑器"
                         BasicComponent(insideMargin=PaddingValues(start=12.dp,end=4.dp),modifier=Modifier.combinedClickable(onLongClickLabel="条目操作",
-                            onLongClick={menu=true},onClick={if(entry.directory)visit() else ask(FileAction.INFO)}),
+                            onLongClick=::showMenu,onClickLabel=label,onClick={visit(entry.path,entry.directory)}),
                             endActions={
                                 if(entry.path==current)Box(incomingPanelAction().heightIn(min=48.dp),contentAlignment=Alignment.Center){Glyph("check",16,tint=MaterialTheme.colorScheme.primary)}
                                 Box(incomingPanelAction()){
-                                    ActionIcon("more","条目操作 "+name){menu=true}
+                                    ActionIcon("more","条目操作 "+name){showMenu()}
                                     WorkbenchMenu(menu,{menu=false},buildList {
-                                        add(WorkbenchChoice(if(entry.directory)"打开文件夹" else "打开编辑器"){visit()})
+                                        add(WorkbenchChoice(label){visit(entry.path,entry.directory)})
                                         add(WorkbenchChoice("详细信息"){ask(FileAction.INFO)})
                                         add(WorkbenchChoice("复制相对路径"){copyWorkspaceText(ws.context,"相对路径",entry.path)})
                                         add(WorkbenchChoice("重命名或移动"){ask(FileAction.MOVE)})
@@ -125,7 +159,7 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
         }
     }
     DialogRequest(request){entry->
-        key(entry){WorkspaceFileDialog(ws,entry,{request=null},open={if(entry.directory)goTo(it) else open(it)},changed=changed)}
+        key(entry){WorkspaceFileDialog(ws,entry,{request=null},open={visit(it,entry.directory)},changed=changed)}
     }
 
 }

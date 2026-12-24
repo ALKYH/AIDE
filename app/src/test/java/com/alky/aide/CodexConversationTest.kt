@@ -20,6 +20,18 @@ class CodexConversationTest {
         val result=rpc.step(history,emptySet()){}
         return result.getString("content") to writer.toString().lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
     }
+    @Test fun tokenFlowIgnoresStaleDeltasAndCompletedPrefixes(){
+        val sink=TokenInbox()
+        val pulses=TokenPulse(TokenFlow().also {it.inbox=sink})
+        val delta="""{"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"r","itemId":"i","delta":"abc"}}"""
+        val complete="""{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"id":"i","type":"agentMessage","text":"abcd"}}}"""
+        run(ready+opened+listOf(delta.replace("\"r\"","\"stale\""),delta,complete,done),CodexSession(pulses=pulses))
+        val batch=TokenInbox.Batch()
+        sink.drain(batch)
+        assertEquals(5L,batch.up)
+        assertEquals(4L,batch.down)
+    }
+
     @Test fun filePartsBecomeTypedTurnInputs() {
         val frames=StringWriter()
         val rpc=CodexRpc((ready+opened+done).joinToString("\n").reader().buffered(),frames.buffered(),"/work","m")
@@ -30,6 +42,20 @@ class CodexConversationTest {
         assertEquals("image",inputs.getJSONObject(1).getString("type"))
         assertEquals("data:image/png;base64,AA==",inputs.getJSONObject(1).getString("url"))
         assertEquals("看看附件",inputs.getJSONObject(2).getString("text"))
+    }
+
+    @Test fun usageFromTheWireSkipsStaleAndReplayedEventsAfterResume(){
+        val usage="""{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"r",
+            "tokenUsage":{"last":{"totalTokens":50,"inputTokens":40,"cachedInputTokens":8,
+            "outputTokens":10,"reasoningOutputTokens":2},"total":{"totalTokens":12050},"modelContextWindow":4000}}}"""
+            .replace("\n","")
+        val log=mutableListOf<TurnUsage>()
+        val meter=TurnMeter(null,log::add)
+        run(ready+opened+listOf(usage.replace("\"r\"","\"old\"").replace("12050","12000"),
+            usage,usage,usage.replace("12050","12100"),done),CodexSession("stored",true,onUsage=meter::record))
+        assertEquals(2,log.size)
+        assertEquals(TokenParts(64,16,16,4),log.last().parts)
+        assertEquals(4000L,log.last().last.capacity)
     }
 
     @Test fun resumeAndTurnOptions() {

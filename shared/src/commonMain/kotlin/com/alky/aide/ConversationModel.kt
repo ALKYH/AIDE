@@ -9,7 +9,8 @@ data class ChatLine(val offset:Int,val text:String)
 fun chatLines(transcript:String):List<ChatLine>{
     if(transcript.isEmpty())return emptyList()
     var offset=0
-    return transcript.split(messageSeparator).map { line->ChatLine(offset,line.replace(storedRole,"\n\n")).also {offset+=line.length+2} }
+    return transcript.split(messageSeparator).map { line->ChatLine(offset,
+        if('\u2063' in line)line.replace(storedRole,"\n\n") else line).also {offset+=line.length+2} }
 }
 
 data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
@@ -22,13 +23,32 @@ class ConversationRows {
 
     fun read(transcript:String,onlyRecent:Boolean):List<ConversationRow>{
         if(previous!=transcript){
-            val messages=chatLines(transcript)
+            // A complete record boundary is essential. Edits, replacements and
+            // partial continuations must reparse, including quoted Markdown roles.
+            val old=previous
+            val base=if(!old.isNullOrEmpty() && transcript.length>old.length &&
+                (transcript.startsWith("\n\n你 · ",old.length) ||
+                 transcript.startsWith("\n\n助手 · ",old.length) ||
+                 transcript.startsWith("\n\n工具 · ",old.length)) && transcript.startsWith(old)
+            )old.length+2 else 0
+            val messages=chatLines(transcript.substring(base))
+            val ordered=ArrayList<ConversationRow>((if(base==0)0 else all.size)+messages.size)
             var turn:Int?=null
-            val ordered=messages.mapIndexed {index,(offset,message)->
+            if(base>0){
+                // Keep the old snapshot immutable. Only the former tail can lose
+                // its undo action when a tool or assistant extends its turn.
+                ordered.addAll(all.asReversed())
+                val tail=ordered.last()
+                turn=tail.undoOffset
+                if(turn!=null && !messages.first().text.startsWith("你 · "))
+                    ordered[ordered.lastIndex]=tail.copy(undoOffset=null)
+            }
+            messages.forEachIndexed {index,(relative,message)->
+                val offset=base+relative
                 val role=message.substringBefore(" · ")
                 if(role=="你")turn=offset
                 val end=index==messages.lastIndex || messages[index+1].text.startsWith("你 · ")
-                ConversationRow(offset,role,message.substringAfter(" · ",message),if(end)turn else null)
+                ordered.add(ConversationRow(offset,role,message.substringAfter(" · ",message),if(end)turn else null))
             }
             all=ordered.asReversed()
             val lastUser=all.indexOfFirst {it.role=="你"}

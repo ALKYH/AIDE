@@ -9,23 +9,39 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
+internal fun selectedQuery(source:String,range:IntRange?):String {
+    if(range==null || range.isEmpty() || range.first<0 || range.last>=source.length || range.last-range.first>=256)return ""
+    return source.substring(range).takeIf {it.isNotBlank() && '\n' !in it && '\r' !in it}.orEmpty()
+}
+
+// Select the actual occurrence, including when the same word appears twice on a line.
+internal fun selectedMatch(source:String,start:Int,hits:List<SourceIssue>):Int {
+    if(start !in source.indices || hits.isEmpty())return 0
+    var line=1
+    var column=1
+    for(i in 0 until start){
+        if(source[i]=='\n'){line++;column=1} else column++
+    }
+    return hits.indexOfFirst {it.line==line && it.column==column}
+}
+
 @Composable internal fun EditorCommandDialog(action:String,path:String,source:String,close:()->Unit,
-    jump:(SourceIssue)->Unit,change:(String)->Unit){
-    var query by rememberSaveable {mutableStateOf("")}
+    jump:(SourceIssue)->Unit,change:(String)->Unit,initialQuery:String="",selectionStart:Int=-1){
+    var query by rememberSaveable {mutableStateOf(initialQuery)}
     var replacement by rememberSaveable {mutableStateOf("")}
-    var selected by rememberSaveable {mutableIntStateOf(0)}
     val lineMode=action=="跳至行"
     val lines=remember(source){source.lines()}
     val target=query.toIntOrNull()
     val hits=remember(source,query){if(lineMode || query.isBlank())emptyList() else findInText(path,source,query,1000)}
-    val index=selected.coerceIn(0,(hits.size-1).coerceAtLeast(0))
+    var selected by rememberSaveable {mutableIntStateOf(selectedMatch(source,selectionStart,hits))}
+    val index=selected.coerceIn(-1,(hits.size-1).coerceAtLeast(0))
     val hit=hits.getOrNull(index)
     WorkspaceDialog(onDismissRequest=close,title=action,text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Field(query,{query=it;selected=0},if(lineMode)"行号（1–${lines.size}）" else "查找文本")
         if(!lineMode){
             Field(replacement,{replacement=it},"替换为")
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                Text(if(hit==null)"0 处匹配" else "${index+1} / ${hits.size} · 第 ${hit.line} 行",Modifier.weight(1f))
+                Text(if(index<0)"选区不在结果中" else if(hit==null)"0 处匹配" else "${index+1} / ${hits.size} · 第 ${hit.line} 行",Modifier.weight(1f))
                 ActionIcon("back","上一处",index>0){selected=index-1}
                 ActionIcon("right","下一处",index+1<hits.size){selected=index+1}
             }

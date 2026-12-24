@@ -55,7 +55,7 @@ internal fun ColumnScope.EditorPanel(doc: Document, dark: Boolean, prefs: Mobile
             Box(Modifier.weight(1f).fillMaxWidth().clip(shape)
                 .background(if (dark) Color(0xff19221c) else Color(0xfff1f4ef))
                 .border(1.dp, colors.onSurface.copy(.10f), shape)) { content() }
-        }, gutter = { metrics, scroll, count ->
+        }, gutter = { metrics, scroll, count, _ ->
             if (prefs.numbers) NumberGutter(metrics, scroll, count, font, style.copy(color = colors.onSurface.copy(.65f)))
         }) { position, selection, indent ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

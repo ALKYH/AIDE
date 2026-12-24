@@ -120,7 +120,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
     val canPick=picker!=null && actions!=null && actions.draft.ready && enabled
     var coords by remember {mutableStateOf<LayoutCoordinates?>(null)}
     val held=picker?.dragging==true
-    val scale=animateFloatAsState(if(held).86f else 1f,panelSpring(),label="排队按压")
+    val scale=animateFloatAsState(when{held->.86f;enabled->1f;else->.94f},panelSpring(),label="发送按钮缩放")
     val trigger=if(!canPick)Modifier else Modifier
         .onGloballyPositioned {coords=it}
         .semantics {onLongClick("选择发送位置"){picker.open(actions.draft,false);true}}
@@ -172,7 +172,8 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
     val editing=picker.editing
     val summary=remember(queue){MutableTransitionState(queue.waiting.isNotEmpty())}
     summary.targetState=editing==null && queue.waiting.isNotEmpty()
-    DisposableEffect(picker){onDispose {picker.close()}}
+    val active=LocalPanelActive.current
+    DisposableEffect(picker,active){onDispose {picker.close()}}
     val density=LocalDensity.current
     var width by remember {mutableIntStateOf(0)}
     var dockHeight by remember {mutableIntStateOf(0)}
@@ -211,8 +212,10 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                                     color=MaterialTheme.colorScheme.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
                             }
                         }
-                        ActionIcon(if(queue.paused)"play" else "pause",if(queue.paused)"继续发送" else "暂停队列"){
-                            queue.paused=!queue.paused
+                        ChatSwap(queue.paused,align=Alignment.Center){paused->
+                            ActionIcon(if(paused)"play" else "pause",if(paused)"继续发送" else "暂停队列"){
+                                queue.paused=!paused
+                            }
                         }
                     }
                 }
@@ -230,7 +233,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                 }
             }
         }
-        BackHandler(picker.visible){if(editing!=null)picker.editing=null else picker.close()}
+        BackHandler(active && picker.visible){if(editing!=null)picker.editing=null else picker.close()}
         val shown=remember(picker){MutableTransitionState(false)}
         shown.targetState=picker.visible && editing==null && (picker.entry!=null || summary.currentState)
         if(shown.currentState || shown.targetState || !shown.isIdle){

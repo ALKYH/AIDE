@@ -13,7 +13,7 @@ internal const val truncatedReply="模型已达到输出上限，请从断点继
 internal fun readChatEvents(source:Reader,onText:(String)->Unit):JSONObject =
     readChatEvents(source,onText,{})
 
-internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(ContextUsage)->Unit,onProgress:()->Unit={},planOnly:Boolean=false):JSONObject {
+internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(ContextUsage)->Unit,onProgress:()->Unit={},planOnly:Boolean=false,summary:TurnSummary?=null,pulses:TokenPulse?=null):JSONObject {
     // Bound reads before readLine allocates an entire malformed, unterminated event.
     val reader=object:FilterReader(source){
         private var lineSize=0
@@ -33,10 +33,11 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
     var finished=false
     var remaining=payloadLimit
     var truncated=false
-    fun account(chunk:String):String {
+    fun account(chunk:String,generated:Boolean=true):String {
         if(chunk.isNotEmpty())onProgress()
         remaining-=chunk.length
         require(remaining>=0){"模型正文和工具参数超过 4 Mi 字符，请分段输出"}
+        if(generated)pulses?.down(chunk)
         return chunk
     }
     var done=false
@@ -54,6 +55,12 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
         val choice=(0 until choices.length()).map {choices.getJSONObject(it)}.firstOrNull {it.optInt("index",0)==0} ?: return
         val delta=choice.optJSONObject("delta")
         if(delta!=null){
+            if(summary?.native(delta)==true){
+                onProgress()
+                val part=delta.opt("reasoning_summary") as? String ?: delta.opt("reasoning_content") as? String
+                    ?: delta.opt("reasoning") as? String
+                part?.let {pulses?.down(it)}
+            }
             if(!delta.isNull("content"))text.append(account(delta.getString("content")))
             val chunks=delta.optJSONArray("tool_calls")
             if(chunks!=null)for(i in 0 until chunks.length()){
@@ -61,7 +68,7 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
                 val slot=part.getInt("index")
                 require(slot in 0..127){"工具调用序号无效"}
                 val call=calls.getOrPut(slot){Call()}
-                if(!part.isNull("id"))call.id=account(part.getString("id"))
+                if(!part.isNull("id"))call.id=account(part.getString("id"),generated=false)
                 part.optJSONObject("function")?.let {fn->
                     if(!fn.isNull("name"))call.name.append(account(fn.getString("name")))
                     if(!fn.isNull("arguments"))call.arguments.append(account(fn.getString("arguments")))

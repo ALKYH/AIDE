@@ -10,33 +10,21 @@ internal enum class SchemeEngine(val wire:String,val title:String) {
 
 internal data class SchemeStep(val title:String,val args:List<String>)
 internal data class ToolchainScheme(val id:String,val name:String,val engine:SchemeEngine,
-    val steps:List<SchemeStep>,val outputs:List<String> = emptyList()) {
+    val steps:List<SchemeStep>,val outputs:List<String> = emptyList(),val ui:SchemeUi?=null) {
     fun json():String = JSONObject().put("scheme",schemeFormat).put("id",id).put("name",name)
         .put("engine",engine.wire).put("steps",JSONArray().apply {
             for(step in steps)put(JSONObject().put("name",step.title).put("args",JSONArray(step.args)))
-        }).put("outputs",JSONArray(outputs)).toString(2)
+        }).put("outputs",JSONArray(outputs)).apply {ui?.let {put("ui",it.json())}}.let {doc->
+            val pretty=doc.toString(2)
+            if(pretty.toByteArray().size<=32768)pretty else doc.toString().also {
+                require(it.toByteArray().size<=32768){"保存后的方案超过 32 KiB"}
+            }
+        }
 
     companion object {
         fun parse(raw:String):ToolchainScheme {
-            require(raw.toByteArray().size<=32768){"方案超过 32 KiB"}
-            var depth=0
-            var quoted=false
-            var escaped=false
-            for(c in raw){
-                if(quoted){
-                    if(escaped)escaped=false else if(c=='\\')escaped=true else if(c=='"')quoted=false
-                }else when(c){
-                    '"'->quoted=true
-                    '{','['->{depth++;require(depth<=8){"方案嵌套过深"}}
-                    '}',']'->{depth--;require(depth>=0){"JSON 括号不匹配"}}
-                    '/','#'->error("JSON 不支持注释")
-                    '\''->error("JSON 字符串需要双引号")
-                }
-            }
-            val parser=org.json.JSONTokener(raw)
-            val root=parser.nextValue() as? JSONObject ?: error("方案必须为 JSON 对象")
-            require(parser.nextClean()=='\u0000'){"方案包含多余内容"}
-            root.fields(setOf("scheme","id","name","engine","steps","outputs"))
+            val root=schemeDocument(raw)
+            root.fields(setOf("scheme","id","name","engine","steps","outputs"),setOf("ui"))
             require(root.get("scheme")==schemeFormat){"不支持的工具链 Scheme 版本"}
             val id=root.text("id",40)
             require(id.matches(Regex("[a-z][a-z0-9-]{0,39}"))){"ID 只能使用小写字母、数字和短横线"}
@@ -59,14 +47,19 @@ internal data class ToolchainScheme(val id:String,val name:String,val engine:Sch
             require(outputs.distinct().size==outputs.size && (engine==SchemeEngine.Termux || outputs.isEmpty())){"此引擎不支持这些产物声明"}
             outputs.forEach(::schemePath)
             require(outputs.none {p->outputs.any {other->p.startsWith(other+"/")}}){"产物路径存在文件和目录冲突"}
-            return ToolchainScheme(id,name,engine,steps,outputs)
+            val scheme=ToolchainScheme(id,name,engine,steps,outputs)
+            if(!root.has("ui"))return scheme
+            require(engine!=SchemeEngine.Android){"内置 Android 构建面板不能被替换"}
+            return scheme.copy(ui=scheme.parseUi(root.getJSONObject("ui")))
         }
     }
 }
-private fun JSONObject.fields(allowed:Set<String>) {
-    require(keys().asSequence().toSet()==allowed){"字段不符合 Scheme v1，应包含 "+allowed.joinToString()}
+internal fun JSONObject.fields(required:Set<String>,optional:Set<String> = emptySet()) {
+    val actual=keys().asSequence().toSet()
+    require(actual.containsAll(required)){"缺少字段 "+(required-actual).joinToString()}
+    require((actual-required-optional).isEmpty()){"不支持的字段 "+(actual-required-optional).joinToString()}
 }
-private fun JSONObject.text(key:String,max:Int):String {
+internal fun JSONObject.text(key:String,max:Int):String {
     val value=get(key)
     require(value is String && value.isNotBlank() && value.length<=max && value.none(Char::isISOControl)){"无效字段 "+key}
     return value
@@ -93,3 +86,25 @@ internal val builtinSchemes=listOf(
 )
 internal fun schemeQuote(s:String)="'"+s.replace("'","'\"'\"'")+"'"
 internal fun SchemeStep.command()=args.joinToString(" "){if(it.matches(Regex("[a-zA-Z0-9_./:+@=-]+")))it else schemeQuote(it)}
+
+internal fun schemeDocument(raw:String):JSONObject {
+    require(raw.toByteArray().size<=32768){"方案超过 32 KiB"}
+    var depth=0
+    var quoted=false
+    var escaped=false
+    for(c in raw){
+        if(quoted){
+            if(escaped)escaped=false else if(c=='\\')escaped=true else if(c=='"')quoted=false
+        }else when(c){
+            '"'->quoted=true
+            '{','['->{depth++;require(depth<=9){"方案嵌套过深"}}
+            '}',']'->{depth--;require(depth>=0){"JSON 括号不匹配"}}
+            '/','#'->error("JSON 不支持注释")
+            '\''->error("JSON 字符串需要双引号")
+        }
+    }
+    val parser=org.json.JSONTokener(raw)
+    val root=parser.nextValue() as? JSONObject ?: error("方案必须为 JSON 对象")
+    require(parser.nextClean()=='\u0000'){"方案包含多余内容"}
+    return root
+}

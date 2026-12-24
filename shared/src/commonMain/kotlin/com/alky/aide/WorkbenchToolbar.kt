@@ -6,7 +6,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 
 val WorkbenchGutter = 14.dp
@@ -28,7 +30,9 @@ val WorkbenchGap = 8.dp
     terminal:@Composable ()->Unit,gutter:Dp=4.dp,spaciousWidth:Dp=372.dp,project:@Composable ()->Unit){
     BoxWithConstraints(Modifier.fillMaxWidth().height(52.dp).padding(horizontal=gutter)){
         val spacious=maxWidth>=spaciousWidth && !overlay
-        val side=when(tab){0,1->96.dp;2->80.dp;else->48.dp}
+        // Reserve two scaled characters, the chevron and the button insets.
+        val outputWidth=with(LocalDensity.current){maxOf(80.dp,16.sp.toDp()*2+34.dp)}
+        val side=when(tab){0,1->96.dp;2->outputWidth;else->48.dp}
         val budget=(maxWidth/2-24.dp).coerceAtLeast(0.dp)
         val clearance by animateDpAsState(minOf(side,budget),top.yukonga.miuix.kmp.anim.folmeSpring(damping=.9f,response=.38f),label="顶栏避让")
         Row(Modifier.align(Alignment.CenterStart).width(clearance).clipToBounds(),verticalAlignment=Alignment.CenterVertically){

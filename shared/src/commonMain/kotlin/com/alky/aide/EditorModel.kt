@@ -45,6 +45,7 @@ class EditHistory {
     private val undo=ArrayDeque<String>()
     private val redo=ArrayDeque<String>()
     private var head:String?=null
+    fun historyChars()=undo.sumOf {it.length.toLong()}+redo.sumOf {it.length.toLong()}
     fun canUndo(text:String)=head==text && undo.isNotEmpty()
     fun canRedo(text:String)=head==text && redo.isNotEmpty()
     fun record(before:String,after:String){

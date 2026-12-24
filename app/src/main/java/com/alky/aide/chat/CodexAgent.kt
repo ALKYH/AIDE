@@ -41,8 +41,11 @@ internal class CodexAgent(
 ) : TurnEngine {
     private val app = context.applicationContext
     private val socket = ParcelFileDescriptor.createSocketPair()
-    private val reader = FileInputStream(socket[0].fileDescriptor).bufferedReader()
-    private val writer = FileOutputStream(socket[0].fileDescriptor).bufferedWriter()
+    // This is the actual AIDE ↔ engine stream. The remote HTTP transport
+    // is owned by the separately installed Codex process.
+    @Volatile private var pulses:TokenPulse?=null
+    private val reader = FileInputStream(socket[0].fileDescriptor).countReply {pulses}.bufferedReader()
+    private val writer = FileOutputStream(socket[0].fileDescriptor).countRequest {pulses}.bufferedWriter()
     private val binder = CompletableDeferred<IBinder>()
     private val closed = AtomicBoolean()
     private var bound = false
@@ -50,6 +53,7 @@ internal class CodexAgent(
     val threadId get() = rpc.threadId
     val turnId get() = rpc.turnId
     fun configure(session: CodexSession) {
+        pulses=session.pulses
         rpc.session = session
         rpc.cwd = codexWorkDir(app,session.projectKey).absolutePath
     }
@@ -141,6 +145,7 @@ internal class CodexRpc(
             } else args.put("turnId", active)
             kotlinx.coroutines.withContext(Dispatchers.IO) { send(obj("id" to id, "method" to method, "params" to args)) }
             withTimeout(5000) { reply.await() }
+            if(text!=null)session.pulses?.up(text)
         } finally { controls.remove(id) }
     }
 
@@ -246,11 +251,14 @@ internal class CodexRpc(
             CodexOperation.Review -> {
                 turn = request("review/start", obj("threadId" to thread, "target" to
                     obj("type" to "custom", "instructions" to session.argument))).getJSONObject("turn").getString("id")
+                session.pulses?.up(session.argument)
             }
             CodexOperation.Chat -> {
                 val params=obj("threadId" to thread, "input" to input)
                 session.effort?.let {params.put("effort",it)}
+                if(session.summary!=null)params.put("summary","auto")
                 turn = request("turn/start", params).getJSONObject("turn").getString("id")
+                session.pulses?.request(history)
             }
         }
         session.onStatus("执行中")
@@ -279,6 +287,7 @@ internal class CodexRpc(
             }
         }
         send(obj("id" to id, "result" to obj("contentItems" to items, "success" to success)))
+        session.pulses?.up(receipt.getString("content"))
         pendingTool = null
     }
 
@@ -300,6 +309,7 @@ internal class CodexRpc(
         }
         var compacted=false
         var reviewResult:String?=null
+        val commentary=mutableSetOf<String>()
         var currentItem = ""
         var itemStart = 0
         fun selectItem(id: String) {
@@ -331,9 +341,12 @@ internal class CodexRpc(
                         val call = p.getString("callId")
                         publish(true)
                         pendingTool = m.get("id") to call
+                        val arguments=p.getJSONObject("arguments").toString()
+                        session.pulses?.down(name)
+                        session.pulses?.down(arguments)
                         return msg("assistant", text.toString()).put("tool_calls", JSONArray().put(
                             obj("id" to call, "type" to "function", "function" to
-                                obj("name" to name, "arguments" to p.getJSONObject("arguments").toString()))))
+                                obj("name" to name, "arguments" to arguments))))
                     }
                     send(obj("id" to m.get("id"), "error" to obj("code" to -32601, "message" to "Unavailable in AIDE")))
                 }
@@ -345,27 +358,58 @@ internal class CodexRpc(
                 }
                 m.optString("method") == "thread/tokenUsage/updated" -> {
                     val usage = p.optJSONObject("tokenUsage") ?: continue
-                    val tokens = usage.optJSONObject("last")?.optLong("totalTokens", -1) ?: -1
-                    val limit = usage.optLong("modelContextWindow", -1)
-                    if (tokens >= 0) session.onUsage(ContextUsage(tokens,limit.takeIf {it>0}))
+                    codexUsage(usage)?.let(session.onUsage)
+                }
+                m.optString("method") == "item/reasoning/summaryTextDelta" -> {
+                    val delta=p.opt("delta") as? String ?: continue
+                    session.pulses?.down(delta)
+                    session.summary?.append(p.optString("itemId"),p.optInt("summaryIndex",0),delta)
+                }
+                m.optString("method")=="item/started" && session.summary!=null -> {
+                    val item=p.optJSONObject("item") ?: continue
+                    if(item.optString("type")=="agentMessage" && item.optString("phase")=="commentary")
+                        commentary.add(item.getString("id"))
                 }
                 m.optString("method") == "item/agentMessage/delta" -> {
                     if(reviewResult!=null)continue
-                    selectItem(p.getString("itemId"))
-                    text.append(p.getString("delta"))
+                    val id=p.getString("itemId")
+                    val delta=p.getString("delta")
+                    session.pulses?.down(delta)
+                    if(session.summary!=null && (id in commentary || p.optString("phase")=="commentary")){
+                        commentary.add(id)
+                        session.summary?.append("progress:"+id,0,delta)
+                        continue
+                    }
+                    selectItem(id)
+                    text.append(delta)
                     publish()
                 }
                 m.optString("method") == "item/completed" -> {
                     val item = p.getJSONObject("item")
                     if (item.optString("type")=="contextCompaction")compacted=true
+                    if (item.optString("type")=="reasoning")session.summary?.codexCompleted(item)
                     if (item.optString("type") == "agentMessage") {
                         if(reviewResult!=null)continue
-                        selectItem(item.getString("id"))
-                        text.replace(itemStart, text.length, item.getString("text"))
+                        val id=item.getString("id")
+                        val finalText=item.getString("text")
+                        if(session.summary!=null && (commentary.remove(id) || item.optString("phase")=="commentary")){
+                            // Older engines may only label the phase on completion.
+                            if(currentItem==id){
+                                text.setLength(itemStart)
+                                if(text.endsWith("\n\n"))text.setLength(text.length-2)
+                                currentItem=""
+                                publish(true)
+                            }
+                            session.summary?.append("progress:"+id,0,finalText,complete=true)
+                            continue
+                        }
+                        selectItem(id)
+                        session.pulses?.down(finalText,text.length-itemStart)
+                        text.replace(itemStart, text.length, finalText)
                         publish(true)
                     } else if (item.optString("type") == "exitedReviewMode") {
                         reviewResult=item.optString("review").takeIf {it.isNotBlank()}
-                        reviewResult?.let {text.clear();text.append(it);publish(true)}
+                        reviewResult?.let {session.pulses?.down(it,text.length);text.clear();text.append(it);publish(true)}
                     }
                 }
                 m.optString("method") == "turn/completed" -> {

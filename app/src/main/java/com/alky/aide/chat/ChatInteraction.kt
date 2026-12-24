@@ -1,5 +1,6 @@
 package com.alky.aide
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -47,46 +48,56 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
             stateDescription=if(expanded)"已展开" else "已收起"
         }.heightIn(min=48.dp).padding(horizontal=14.dp,vertical=6.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            Glyph(if(completed==steps.size)"check" else "book",18,tint=theme.primary)
+            ChatSwap(completed==steps.size){done->Glyph(if(done)"check" else "book",18,tint=theme.primary)}
             Text("任务清单",style=MaterialTheme.typography.labelLarge)
-            Text("$completed/"+steps.size,style=MaterialTheme.typography.labelMedium,color=theme.primary)
-            Text(current.orEmpty(),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
-                maxLines=1,overflow=TextOverflow.Ellipsis,color=theme.onSurfaceVariant)
+            ChatSwap("$completed/"+steps.size){count->Text(count,style=MaterialTheme.typography.labelMedium,color=theme.primary)}
+            ChatSwap(current.orEmpty(),Modifier.weight(1f)){step->
+                Text(step,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis,color=theme.onSurfaceVariant)
+            }
             val rotation=androidx.compose.animation.core.animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="清单箭头")
             Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",16,tint=theme.outline)}
         }
         PanelExpansion(expanded){
-            val state=rememberLazyListState()
-            LaunchedEffect(active){if(live && active!=null)state.scrollToItem((active-1).coerceAtLeast(0))}
+            val state=rememberLazyListState(if(live && active!=null)(active-1).coerceAtLeast(0) else 0)
+            LaunchedEffect(active){if(live && active!=null)state.animateScrollToItem((active-1).coerceAtLeast(0))}
             val height=(LocalConfiguration.current.screenHeightDp*.23f).coerceIn(92f,212f)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=height.dp),state=state,
                 contentPadding=PaddingValues(start=14.dp,end=14.dp,bottom=10.dp)){
                 items(steps.size){index->
                     val task=steps[index]
-                    val color=when(task.status){
+                    val color by androidx.compose.animation.animateColorAsState(when(task.status){
                         PlanStatus.Done -> theme.tertiary
                         PlanStatus.Active -> theme.primary
                         PlanStatus.Pending -> theme.outline
-                    }
+                    },label="计划状态颜色")
                     Row(Modifier.fillMaxWidth().padding(vertical=6.dp).semantics(mergeDescendants=true){
                         stateDescription=task.status.label
                     },horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         Box(Modifier.padding(top=1.dp).size(18.dp).background(color.copy(alpha=.12f),CircleShape),
                             contentAlignment=Alignment.Center){
-                            when(task.status){
-                                PlanStatus.Done -> Glyph("check",12,tint=color)
-                                PlanStatus.Active -> Box(Modifier.size(7.dp).background(color,CircleShape))
-                                PlanStatus.Pending -> Text((index+1).toString(),style=MaterialTheme.typography.labelSmall,color=color)
+                            ChatSwap(task.status,align=Alignment.Center){status->
+                                when(status){
+                                    PlanStatus.Done -> Glyph("check",12,tint=color)
+                                    PlanStatus.Active -> Box(Modifier.size(7.dp).background(color,CircleShape))
+                                    PlanStatus.Pending -> Text((index+1).toString(),style=MaterialTheme.typography.labelSmall,color=color)
+                                }
                             }
                         }
-                        Text(task.text,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
-                            color=if(task.status==PlanStatus.Active)theme.onSurface else theme.onSurfaceVariant)
+                        val ink by androidx.compose.animation.animateColorAsState(
+                            if(task.status==PlanStatus.Active)theme.onSurface else theme.onSurfaceVariant,label="计划文字")
+                        ChatSwap(task.text,Modifier.weight(1f)){text->
+                            Text(text,style=MaterialTheme.typography.bodyMedium,color=ink)
+                        }
                     }
                 }
             }
         }
         Box(Modifier.fillMaxWidth().height(3.dp).background(theme.outlineVariant.copy(alpha=.4f))){
-            Box(Modifier.fillMaxWidth(completed.toFloat()/steps.size).fillMaxHeight().background(theme.primary))
+            val fraction=androidx.compose.animation.core.animateFloatAsState(completed.toFloat()/steps.size,panelSpring(),label="计划进度")
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                transformOrigin=androidx.compose.ui.graphics.TransformOrigin(0f,.5f)
+                scaleX=fraction.value.coerceIn(0f,1f)
+            }.background(theme.primary))
         }
     }
 }
@@ -107,7 +118,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
                 Glyph("chat",18,tint=theme.primary)
                 Text("等你回答",Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelLarge,color=theme.primary)
                 WorkbenchButton({answer(null)}){Text("跳过")}
-                if(stop!=null)ActionIcon("stop","停止",onClick=stop)
+                AnimatedVisibility(stop!=null){ActionIcon("stop","停止",stop!=null){stop?.invoke()}}
             }
             Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState())){
                 Text(prompt.title,Modifier.padding(start=4.dp,end=4.dp,bottom=10.dp).semantics {heading()},
@@ -157,10 +168,15 @@ internal fun questionReceipt(prompt:String,detail:String):Pair<String,String>{
     val (q,a)=questionReceipt(prompt,detail)
     SelectionContainer {
         Column(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text(q,style=MiuixTheme.textStyles.body2,color=theme.onSurfaceVariant)
-            if(a.isNotBlank())Text(a,Modifier.align(Alignment.End).background(theme.secondaryContainer,
-                RoundedCornerShape(18.dp,18.dp,6.dp,18.dp)).padding(horizontal=14.dp,vertical=10.dp),
-                style=MiuixTheme.textStyles.body1,color=theme.onSecondaryContainer)
+            ChatSwap(q){question->Text(question,style=MiuixTheme.textStyles.body2,color=theme.onSurfaceVariant)}
+            ChatSlot(a.takeIf {it.isNotBlank()}){answer->
+                Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterEnd){
+                    ChatSwap(answer,align=Alignment.CenterEnd){text->
+                        Text(text,Modifier.background(theme.secondaryContainer,RoundedCornerShape(18.dp,18.dp,6.dp,18.dp))
+                            .padding(horizontal=14.dp,vertical=10.dp),style=MiuixTheme.textStyles.body1,color=theme.onSecondaryContainer)
+                    }
+                }
+            }
         }
     }
 }

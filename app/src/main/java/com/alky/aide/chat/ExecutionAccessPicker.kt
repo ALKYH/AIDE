@@ -44,14 +44,18 @@ import kotlinx.coroutines.launch
         }
     }else Box {
         var menu by remember {mutableStateOf(false)}
-        val icon=when(mode){
-            ExecutionAccess.Restricted->"lock"
-            ExecutionAccess.Auto->"check"
-            ExecutionAccess.Full->"warning"
+        ChatSwap(mode,align=androidx.compose.ui.Alignment.Center){shown->
+            val icon=when(shown){
+                ExecutionAccess.Restricted->"lock"
+                ExecutionAccess.Auto->"check"
+                ExecutionAccess.Full->"warning"
+            }
+            Box {
+                ActionIcon(icon,"执行权限，当前"+shown.label,enabled){menu=true}
+                if(shown==ExecutionAccess.Full)Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd)
+                    .padding(4.dp).size(7.dp).background(MaterialTheme.colorScheme.error,androidx.compose.foundation.shape.CircleShape))
+            }
         }
-        ActionIcon(icon,"执行权限，当前"+mode.label,enabled){menu=true}
-        if(mode==ExecutionAccess.Full)Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd)
-            .padding(4.dp).size(7.dp).background(MaterialTheme.colorScheme.error,androidx.compose.foundation.shape.CircleShape))
         WorkbenchMenu(menu,{menu=false},ExecutionAccess.entries.map {item->
             WorkbenchChoice(item.label,enabled=!busy || item==ExecutionAccess.Restricted,selected=mode==item){choose(item)}
         })

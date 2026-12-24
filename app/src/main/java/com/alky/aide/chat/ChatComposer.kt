@@ -48,18 +48,26 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
     var origin by remember {mutableStateOf(Offset.Zero)}
     // Measure the composer before composing the list, but paint it last so
     // its backdrop samples the current frame. No provisional zero-height inset.
-    SubcomposeLayout(Modifier.fillMaxWidth().weight(1f)){bounds->
-        val field=subcompose("composer"){
-            Column(Modifier.fillMaxWidth()){composer(layer){origin}}
-        }.single().measure(bounds.copy(minHeight=0))
-        val inset=field.height.toDp()+ComposerGap
-        val timeline=subcompose("history"){
-            val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}
-            Box(Modifier.fillMaxSize().then(sample)){history(Modifier.fillMaxSize(),inset,layer)}
-        }.single().measure(bounds)
-        layout(timeline.width,timeline.height){
-            timeline.placeRelative(0,0)
-            field.placeRelative(0,timeline.height-field.height)
+    val motion=LocalTimeline.current?.data?.sendMotion
+    DisposableEffect(motion){onDispose {motion?.reset()}}
+    CompositionLocalProvider(LocalSendMotion provides motion){
+        SubcomposeLayout(Modifier.fillMaxWidth().weight(1f)){bounds->
+            val field=subcompose("composer"){
+                Column(Modifier.fillMaxWidth()){composer(layer){origin}}
+            }.single().measure(bounds.copy(minHeight=0))
+            val inset=field.height.toDp()+ComposerGap
+            val timeline=subcompose("history"){
+                val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}
+                Box(Modifier.fillMaxSize().then(sample)){history(Modifier.fillMaxSize(),inset,layer)}
+            }.single().measure(bounds)
+            val outgoing=if(motion==null)null else subcompose("outgoing"){
+                Box(Modifier.fillMaxSize()){SendOverlay(motion)}
+            }.single().measure(bounds)
+            layout(timeline.width,timeline.height){
+                timeline.placeRelative(0,0)
+                field.placeRelative(0,timeline.height-field.height)
+                outgoing?.placeRelative(0,0)
+            }
         }
     }
 }
@@ -76,17 +84,20 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
     val density=LocalDensity.current.density
     val level=display.glassLevel
     val surface=lerp(colors.surface,if(light)Color.White else colors.surfaceContainerHigh,.55f)
-    val coating=when{
+    val coating=animateFloatAsState(when{
         layer==null->.93f
         !glass->.83f
         light->.71f-.09f*level
         else->.77f-.08f*level
-    }
+    },tween(185),label="输入框玻璃浓度")
     val rim=remember(light,colors,glass){
         val shine=Color.White.copy(alpha=if(light).95f else .36f)
-        Brush.linearGradient(listOf(shine,colors.outline.copy(alpha=if(glass).19f else .1f),shine.copy(alpha=.28f)))
+        val outline=colors.outline.copy(alpha=if(glass).19f else .1f)
+        Brush.linearGradient(if(glass)listOf(shine,lerp(shine,Color(0xff92defb),.44f).copy(alpha=if(light).52f else .21f),
+            outline,lerp(shine,Color(0xffffc9ae),.38f).copy(alpha=if(light).49f else .18f),shine.copy(alpha=.27f))
+            else listOf(shine,outline,shine.copy(alpha=.28f)))
     }
-    Box(modifier.fillMaxWidth().shadow(if(glass)4.dp else 2.dp,shape,clip=false)
+    Box(modifier.fillMaxWidth().composerMotion().shadow(if(glass)4.dp else 2.dp,shape,clip=false)
         .clip(shape).border(1.dp,rim,shape)
         // Empty padding belongs to the composer, never the links scrolling behind it.
         .pointerInput(Unit){awaitPointerEventScope {while(true)awaitPointerEvent()}}
@@ -96,9 +107,9 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
         Spacer(Modifier.matchParentSize().background(colors.surface))
         if(layer!=null){
             val optics=remember(light,level,density,radius,glass){
-                BackdropOptics(light,level,density,false,radius.value)
+                BackdropOptics(light,level,density/3f,false,radius.value)
             }
-            if(glass)Box(Modifier.matchParentSize()){DockBackdrop(layer,optics,origin)}
+            if(glass)Box(Modifier.matchParentSize()){DockBackdrop(layer,optics,origin,reduction=3)}
             else {
                 var here by remember {mutableStateOf(Offset.Zero)}
                 Spacer(Modifier.matchParentSize().onGloballyPositioned {here=it.positionOnScreen()}
@@ -108,7 +119,7 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
                     })
             }
         }
-        Spacer(Modifier.matchParentSize().background(surface.copy(alpha=coating)))
+        Spacer(Modifier.matchParentSize().drawBehind {drawRect(surface,alpha=coating.value)})
         FlowLight(signal,Modifier.matchParentSize(),light)
         body()
     }
@@ -202,12 +213,12 @@ private const val flowTail=21_000
     val fraction=usage?.fraction
     val amount=animateFloatAsState(fraction ?: 0f,tween(440),label="上下文用量")
     val colors=MaterialTheme.colorScheme
-    val ink=when{
+    val ink=androidx.compose.animation.animateColorAsState(when{
         fraction==null->colors.outline
         fraction>=.9f->colors.error
         fraction>=.75f->if(colors.surface.luminance()>.5f)Color(0xffac6709) else Color(0xffffc172)
         else->colors.primary
-    }
+    },tween(300),label="上下文用量颜色")
     val info=when{
         usage==null->"暂无上下文用量"
         fraction==null->"上下文 ${usage.label}，窗口容量未知"
@@ -219,8 +230,8 @@ private const val flowTail=21_000
     }.drawBehind {
         val stroke=2.4.dp.toPx()
         val r=(size.minDimension-stroke)/2
-        drawCircle(ink.copy(alpha=.18f),r,style=Stroke(stroke))
-        if(amount.value>0f)drawArc(ink,-90f,360f*amount.value,false,
+        drawCircle(ink.value.copy(alpha=.18f),r,style=Stroke(stroke))
+        if(amount.value>0f)drawArc(ink.value,-90f,360f*amount.value,false,
             topLeft=Offset(stroke/2,stroke/2),size=Size(2*r,2*r),style=Stroke(stroke,cap=StrokeCap.Round))
     },contentAlignment=Alignment.Center){
         IconHint(info,hint && usage!=null,content)

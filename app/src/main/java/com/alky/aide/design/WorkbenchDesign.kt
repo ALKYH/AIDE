@@ -54,8 +54,12 @@ internal val LocalButtonEmphasis=staticCompositionLocalOf {WorkbenchEmphasis.Qui
 
 @Composable internal fun WorkbenchIcon(icon: String, label: String, enabled: Boolean, prominent: Boolean = false, click: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val background = if (!prominent) Color.Transparent else if (enabled) scheme.primary else scheme.onSurface.copy(alpha = .08f)
-    val tint = if (prominent && enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = if (enabled) 1f else .38f)
+    val background = if (!prominent) Color.Transparent else androidx.compose.animation.animateColorAsState(
+        if (enabled) scheme.primary else scheme.onSurface.copy(alpha = .08f),
+        androidx.compose.animation.core.tween(160), label = "图标底色").value
+    val tint = androidx.compose.animation.animateColorAsState(
+        if (prominent && enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = if (enabled) 1f else .38f),
+        androidx.compose.animation.core.tween(155), label = "图标可用状态").value
     IconButton(click, modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
         enabled = enabled, backgroundColor = background, minWidth = 48.dp, minHeight = 48.dp) {
         Glyph(icon, description = label, tint = tint)

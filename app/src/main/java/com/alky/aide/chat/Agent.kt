@@ -32,13 +32,14 @@ private val modelWorkers=ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,ArrayBlockin
     allowCoreThreadTimeOut(true)
 }
 
-private fun HttpsURLConnection.readModelJson(limit:Int=2*1024*1024):JSONObject {
+private fun HttpsURLConnection.readModelJson(limit:Int=2*1024*1024,pulse:TokenPulse?=null):JSONObject {
     val bytes=inputStream.use { stream ->
         val out=java.io.ByteArrayOutputStream()
         val buffer=ByteArray(8192)
         while(true){
             val count=stream.read(buffer)
             if(count<0)break
+            pulse?.bytesReceived(count)
             require(out.size()+count<=limit){"模型数据超过 ${limit/1024/1024} MiB，请分段请求"}
             out.write(buffer,0,count)
         }
@@ -95,6 +96,7 @@ internal fun agentToolDefinitions(allowed: Set<String>): JSONArray {
         .put(tool("replace_at","Replace exact text once. Prefer line=0 and column=0 with a unique nonblank before snippet including enough context. Otherwise provide a strict 1-based line and column. Never guess offsets.","path","line","column","before","after"))
         .put(tool("install_apk","Install the current lightweight APK using the user's device settings"))
         .put(tool("gradle_build","Submit a Kotlin/Gradle build to Termux using selected release settings; inspect_release for results"))
+        .put(tool(publishSchemeTool,publishSchemeDescription,"spec"))
         .put(tool("inspect_release","Inspect selected release profile and latest Gradle job result"))
         .put(tool("run_project_tests","Run the current Gradle repository's unit tests on the phone and return actual JUnit results"))
         .put(tool("read_test_results","Read the current project's most recent test results"))
@@ -116,6 +118,10 @@ interface TurnEngine : java.io.Closeable {
 
 class Agent(val endpoint:String,val model:String,val token:String,private val phoneLowEffort:Boolean=false,
     private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) : TurnEngine {
+    internal var reasoningEffort:String?=null
+    internal var summary:TurnSummary?=null
+    internal var pulses:TokenPulse?=null
+    internal var reportUsage:((ContextUsage)->Unit)?=null
     internal var lastUsage:ContextUsage?=null
         private set
     internal val windows=JSONObject()
@@ -143,10 +149,7 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
                 val id=entry.optString("id")
                 if(id.isNotBlank())entry.windowTokens()?.let {windows.put(id,it)}
                 val levels=entry.optJSONArray("supported_reasoning_efforts") ?: entry.optJSONArray("supportedReasoningEfforts") ?: continue
-                val supported=(0 until levels.length()).map {index->
-                    levels.optJSONObject(index)?.optString("reasoningEffort") ?: levels.optString(index)
-                }.filter {it.matches(Regex("[a-z][a-z0-9_-]{0,31}"))}
-                if(id.isNotBlank() && supported.isNotEmpty())caps.put(id,JSONArray(supported.distinct()))
+                if(id.isNotBlank())caps.put(id,JSONArray(levels.effortNames()))
             }
             onCapabilities(caps)
             return (0 until models.length()).mapNotNull { models.optJSONObject(it)?.optString("id") }
@@ -158,7 +161,10 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
         suspendCancellableCoroutine { wait ->
             val connection=AtomicReference<HttpsURLConnection?>()
             val task=Runnable {
-                if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText,progress) { conn ->
+                if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText,{
+                    if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
+                    progress()
+                }) { conn ->
                     connection.set(conn)
                     if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
                 } })
@@ -178,6 +184,7 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
 
     private fun request(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?,progress:()->Unit={},forceJson:Boolean=false,opened:(HttpsURLConnection)->Unit):JSONObject {
         val conn=open(chatEndpoint(endpoint))
+        var measured:ContextUsage?=null
         try {
             opened(conn)
             conn.requestMethod="POST"; conn.doOutput=true
@@ -188,6 +195,7 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
                 val enabled=agentToolDefinitions(allowed)
                 JSONObject().put("model",model).put("messages",history).also {
                     if(enabled.length()>0)it.put("tools",enabled)
+                    reasoningEffort?.takeIf(String::isNotBlank)?.let {level->it.put("reasoning_effort",level)}
                 }
             }
             if(onText!=null && !forceJson){
@@ -197,27 +205,33 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             }
             val bytes=payload.toString().toByteArray()
             conn.outputStream.use { it.write(bytes) }
-            if(onText!=null && !forceJson && conn.responseCode in listOf(400,422)){
-                val reason=conn.errorStream?.bufferedReader()?.use {reader->
+            pulses?.bytesSent(bytes.size)
+            pulses?.request(payload.optJSONArray("messages") ?: history)
+            if((onText!=null && !forceJson || reasoningEffort!=null) && conn.responseCode in listOf(400,422)){
+                val reason=conn.errorStream?.countReply {pulses}?.bufferedReader()?.use {reader->
                     val buffer=CharArray(1024)
                     val n=reader.read(buffer)
                     if(n>0)String(buffer,0,n) else ""
                 }.orEmpty()
-                if(requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){
+                if(reasoningEffort!=null && reason.contains("reasoning_effort",true))
+                    error("服务未接受所选推理强度，请在模型设置里切换为默认或其他支持的档位")
+                if(onText!=null && !forceJson && requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){
                     requestUsage=false
                     return request(history,allowed,onText,progress,opened=opened)
                 }
-                if("stream" in reason.lowercase())return request(history,allowed,onText,progress,true,opened)
+                if(onText!=null && !forceJson && "stream" in reason.lowercase())return request(history,allowed,onText,progress,true,opened)
             }
             require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
-            var measured:ContextUsage?=null
             val answer=if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true)){
-                conn.inputStream.reader(Charsets.UTF_8).use {readChatEvents(it,onText,{value->measured=value},progress,history.optJSONObject(0)?.optBoolean("aidePlanOnly")==true)}
+                conn.inputStream.countReply {pulses}.reader(Charsets.UTF_8).use {readChatEvents(it,onText,{value->measured=value},progress,history.optJSONObject(0)?.optBoolean("aidePlanOnly")==true,summary,pulses)}
             }else{
-                val response=conn.readModelJson(8*1024*1024)
+                val response=conn.readModelJson(8*1024*1024,pulses)
+                progress()
                 measured=nativeUsage(response)
                 val choice=response.getJSONArray("choices").getJSONObject(0)
                 val message=choice.getJSONObject("message")
+                pulses?.reply(message)
+                summary?.native(message)
                 if(choice.optString("finish_reason")=="length"){
                     if(!message.isNull("content"))onText?.invoke(message.optString("content"))
                     error(truncatedReply)
@@ -226,8 +240,17 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             }
             // Estimate text only. Base64 image size is unrelated to vision token cost.
             lastUsage=measured ?: if((0 until history.length()).any {history.optJSONObject(it)?.optJSONArray("content")!=null})null
-                else ContextUsage((bytes.size.toLong()+answer.toString().toByteArray().size+2)/3,estimated=true)
+                else {
+                    val total=(bytes.size.toLong()+answer.toString().toByteArray().size+2)/3
+                    val input=(bytes.size.toLong()+2)/3
+                    ContextUsage(total,estimated=true,parts=TokenParts(input=input,output=total-input))
+                }
+            measured=lastUsage
             return answer
-        } finally {conn.disconnect()}
+        } finally {
+            conn.disconnect()
+            // Even a truncated completion may have supplied a final usage event.
+            measured?.let {reportUsage?.invoke(it)}
+        }
     }
 }

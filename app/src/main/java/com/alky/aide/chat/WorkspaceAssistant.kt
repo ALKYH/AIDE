@@ -90,6 +90,8 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
     val context=LocalChatControls.current
     val inputEvents=rememberChatInputEvents()
+    val fill=remember(open,LocalTimeline.current?.data?.thread){PromptFill()}
+    val pick=rememberPromptPicker(fill,edit)
     val conversationState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val ime=with(density){WindowInsets.ime.getBottom(this).toDp()}
     val nav=with(density){WindowInsets.navigationBars.getBottom(this).toDp()}
@@ -102,7 +104,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     }
     LaunchedEffect(open){if(!open && typing)finishInput()}
     fun close(){touch?.play(TouchCue.Close);finishInput();actionsOpen=false;open=false}
-    if(context!=null)ChatActionSheet(actionsOpen && open,context,input,edit){actionsOpen=false}
+    if(context!=null)ChatActionSheet(actionsOpen && open,context,input,pick){actionsOpen=false}
     val backProgress=rememberBackPreview(open){if(typing)finishInput() else close()}
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))) {
         val bottom=if(hasIme)(ime-nav).coerceAtLeast(0.dp) else dockInset()
@@ -158,18 +160,24 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     }else conversationState.SaveableStateProvider(LocalTimeline.current?.data?.thread ?: "recent"){
                         Conversation(transcript,showTools,recent=true,inputEvents=inputEvents,modifier=Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp))
                     }
-                    if(context!=null && !compact && open && !busy)EffortPicker(context,true)
-                    if(context!=null)ChatAttachments(context)
-                    if(context!=null && busy) ChatProgress(context)
-                    if(context!=null && open && !busy)ChatActionSuggestions(context,input,edit,minOf(128.dp,height*.32f))
+                    if(context!=null && (open || exiting)){
+                        PanelExpansion(!compact && !busy && context.codex && context.levels.isNotEmpty()){
+                            EffortPicker(context,!busy)
+                        }
+                        ChatAttachments(context)
+                        ChatSlot(context.takeIf {busy}){controls->ChatProgress(controls)}
+                        ChatActionSuggestions(context,if(busy)"" else input,pick,minOf(128.dp,height*.32f))
+                    }
                     PromptDock { ComposerSurface(context?.signal ?: if(busy)ChatSignal.Running else ChatSignal.Idle,
                         null,{androidx.compose.ui.geometry.Offset.Zero},Modifier.padding(horizontal=10.dp,vertical=4.dp)){
                         Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
                             horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
-                            if(!busy && context!=null)ActionIcon("plus","添加上下文与操作"){finishInput();actionsOpen=true}
+                            AnimatedVisibility(!busy && context!=null){
+                                ActionIcon("plus","添加上下文与操作",!busy){finishInput();actionsOpen=true}
+                            }
                             val draft=rememberSpeechDraft(input,{if(it!=input)inputEvents.tryEmit(Unit);edit(it)})
                             ChatDraftField(draft,"询问当前工作区","询问当前工作区",if(compact)1 else 3,
-                                Modifier.weight(1f).onFocusChanged {typing=it.isFocused;if(typing)inputEvents.tryEmit(Unit)}.padding(vertical=14.dp))
+                                Modifier.weight(1f).onFocusChanged {typing=it.isFocused;if(typing)inputEvents.tryEmit(Unit)}.padding(vertical=14.dp),fill=fill)
                             if(open)SpeechButton(draft,project to LocalTimeline.current?.data?.thread)
                             ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息",send)
                         }
