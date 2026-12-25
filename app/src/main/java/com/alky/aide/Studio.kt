@@ -516,6 +516,10 @@ class Studio:ComponentActivity(){
         var goal by pref(prefs,"agentGoal","")
         var checkpoint by pref(prefs,"agentCheckpoint","")
         val toolReview=checkNotNull(LocalReviewGate.current)
+        val knowledgeStore=remember {KnowledgeStore.shared(this@Studio)}
+        val skillLibrary by knowledgeStore.skills.state.collectAsState()
+        val memoryLibrary by knowledgeStore.memory.state.collectAsState()
+        val knowledgeState=remember(skillLibrary,memoryLibrary){knowledgeSnapshot(skillLibrary,memoryLibrary)}
         var lastTool by remember(ws,activeThread){mutableStateOf<String?>(null)}
         val endpoint by pref(settings,"url","")
         val model by pref(settings,"model","")
@@ -577,6 +581,7 @@ class Studio:ComponentActivity(){
             if(agentTerminal=="on")enabled.add("terminal_command")
             if(agentPackages=="on" && "terminal_command" !in deniedSetting.split(","))enabled.add(termuxPackagesTool)
             val usable=enabled-deniedSetting.split(",").toSet()
+            if(pythonTool !in usable)enabled.removeAll(pythonActions)
             if("read_file" !in usable)enabled.removeAll(setOf("inspect_asset","transform_media",inspectApkTool))
             if("write_file" !in usable)enabled.removeAll(setOf("create_document","transform_media"))
             if(toolReview.rootVerified && "文件读取" in groupSetting.split(",") &&
@@ -596,8 +601,13 @@ class Studio:ComponentActivity(){
         }
         val enabledTools=remember(groupSetting,deniedSetting,toolReview.revision,deviceMode,agentTerminal,agentPackages){currentGrants()}
         val allowed=remember(enabledTools,agentContext){agentContext.available(enabledTools)}
-        val availableSkills=remember(enabledTools,agentContext){
-            studioSkills.filter {skill->(skill.command!="/hello" || agentContext.sample) && agentContext.supports(skill,enabledTools)}
+        val knowledgePolicy=remember(reviewRules){ToolReviewPolicy.decode(reviewRules)}
+        val defaultKnowledgeTools=remember(knowledgeState,mode,knowledgePolicy){
+            knowledgeState.allowedKnowledge(mode!=AgentMode.PLAN,knowledgePolicy)
+        }
+        val availableSkills=remember(enabledTools,agentContext,knowledgeState,defaultKnowledgeTools,chosenModel){
+            val builtin=studioSkills.filter {skill->(skill.command!="/hello" || agentContext.sample) && agentContext.supports(skill,enabledTools)}
+            if(chosenModel==offlineModel || readSkillTool !in defaultKnowledgeTools)builtin else builtin+knowledgeState.skillShortcuts()
         }
         fun schemeSummary():String{
             val scheme=schemeCatalog(prefs.getString("scheme.catalog","[]") ?: "[]").find {it.id==selectedScheme}
@@ -870,7 +880,14 @@ class Studio:ComponentActivity(){
         val projectKey=remember(ws){chatDigest(ws.projectId)}
         fun bindingScope(tools:Set<String>,key:String,location:String="")=chatDigest(JSONArray(listOf(
             "project-session-v1",ws.projectId,endpoint,chosenModel,chatDigest(key),mode.name,tools.sorted().joinToString(",")
-        )).apply {if(global)put(deviceWorkDirectory(location))}.toString())
+        )).apply {
+            if(global)put(deviceWorkDirectory(location))
+            // Codex resumes with the dynamic tools and references from thread/start.
+            // A changed library must never reuse a thread with revoked data.
+            val data=knowledgeStore.snapshot()
+            if(readSkillTool in tools && data.skillsEnabled)put("skills/"+data.skillRevision)
+            if(data.memoryEnabled && data.memories.any {it.enabled})put("memory/"+data.memoryRevision)
+        }.toString())
         var sessionStatus by remember {mutableStateOf(false)}
         var clearArchive by remember {mutableStateOf(false)}
         fun localCommand(command:String):Boolean{
@@ -957,6 +974,18 @@ class Studio:ComponentActivity(){
             val hasAttachments=turnDevices.isNotEmpty() || turnFiles.isNotEmpty() || folder!=null
             val request=if(compactCurrent)"/compact" else if(resumeGoal)goal else draftText.ifEmpty {if(hasAttachments)"请查看所附文件。" else ""}
             if(request.isEmpty() || busy || preparingFiles || saving)return
+            if(chosenModel!=offlineModel && knowledgeStore.loading){
+                val threadAtSend=timeline.thread
+                val textAtSend=input
+                preparingFiles=true
+                scope.launch {
+                    try { knowledgeStore.current() } finally { preparingFiles=false }
+                    if(input==textAtSend && timeline.thread==threadAtSend && attachments==turnFiles && deviceFiles==turnDevices && deviceFolder==folder)
+                        send(resumeGoal,fromWorkspace,compactCurrent,upload,attachmentsReviewed,queued,guideIntro,prepared,location)
+                    else status="草稿已变化，请重新发送"
+                }
+                return
+            }
             if(global && dirty && (workspaceTurn || turnFiles.any {it.path==path})){
                 afterSave{send(resumeGoal,fromWorkspace,compactCurrent,upload,attachmentsReviewed,queued,guideIntro,prepared,location)}
                 return
@@ -973,6 +1002,12 @@ class Studio:ComponentActivity(){
                 return
             }
             val designing=guide.isNotEmpty()
+            val library=knowledgeStore.snapshot()
+            val customSkill=if(resumeGoal)null else library.selectedSkill(request)
+            if(customSkill!=null && (chosenModel==offlineModel || designing)){
+                status=if(designing)"请先结束方案引导再使用技能" else "自定义技能需要在线模型"
+                return
+            }
             if(designing){
                 if(queued!=null || compactCurrent || resumeGoal || fromWorkspace || request.substringBefore(" ").substringBefore('\n') in
                     (studioSkills.map {it.command}+listOf("/compact","/plan","/review","/device","/clarify","/phone-use","/skydive","/status"))){
@@ -990,7 +1025,7 @@ class Studio:ComponentActivity(){
                 return
             }
             val skill=if(designing || resumeGoal)null else agentContext.skill(request,chosenModel==offlineModel)
-            if(!hasAttachments && skill==null && !designing && queued==null && !resumeGoal && !fromWorkspace && !compactCurrent && phoneTool in allowed){
+            if(!hasAttachments && skill==null && customSkill==null && !designing && queued==null && !resumeGoal && !fromWorkspace && !compactCurrent && phoneTool in allowed){
                 (directPhoneTask(request) ?: if(mode==AgentMode.EXECUTE && !apkProject && turnFiles.isEmpty() &&
                     turnDevices.isEmpty() && !sandbox.ready)launcherApps.naturalPhoneTask(request,SkyDeviceService.inConversation(this)) else null)?.let {
                     if(ToolReviewPolicy.decode(reviewRules).allowsDirectPhone()){openDevice(it);return}
@@ -1044,7 +1079,15 @@ class Studio:ComponentActivity(){
             }
             val nativeInteractions=if(shortcut==null && operation==CodexOperation.Chat && !usesCodex && chosenModel!=offlineModel)
                 setOf(askUserTool,planTool) else emptySet()
-            val turnTools=sky?.tools ?: nativeInteractions + when {
+            val knowledge=if(sky==null && chosenModel!=offlineModel && skill==null && !designing &&
+                operation in setOf(CodexOperation.Chat,CodexOperation.Compact)) {
+                KnowledgeTurn(library,library.allowedKnowledge(mode!=AgentMode.PLAN && !clarify && folder==null,
+                    knowledgePolicy),customSkill,request)
+            }else null
+            if(customSkill!=null && readSkillTool !in knowledge?.tools.orEmpty()){
+                status="读取技能已禁用，请检查工具审批规则";return
+            }
+            val turnTools=sky?.tools ?: nativeInteractions + knowledge?.tools.orEmpty() + when {
                 designing -> granted.intersect(if(designBase!=null)setOf(publishSchemeTool,"read_file") else inspectTools+publishSchemeTool)
                 operation==CodexOperation.Review || clarify -> granted.intersect(inspectTools)
                 sandbox.ready || turnFiles.isNotEmpty() || turnDevices.isNotEmpty() || operation!=CodexOperation.Chat -> granted-phoneTool
@@ -1173,6 +1216,7 @@ class Studio:ComponentActivity(){
                 status="审查需要 Git 仓库、文件读取和 Git 差异权限";return
             }
             if(sky==null && dialogue.isNotBlank() && previous.isEmpty()) history.put(msg("user","先前对话记录：\n"+timeline.history(dialogue)))
+            if(operation==CodexOperation.Chat)knowledge?.addContext(history)
             if(skill!=null && mode!=AgentMode.PLAN)history.put(msg("system","当前技能 "+skill.command+"。"+skill.instruction))
             val turn=java.util.UUID.randomUUID().toString()
             val thread=timeline.thread
@@ -1214,6 +1258,9 @@ class Studio:ComponentActivity(){
                     }
                 }
                 try {
+                    if(customSkill!=null)check(reviewCall(readSkillTool,JSONObject().put("name",customSkill.name),project=projectTitle)){
+                        "未获准读取指定技能"
+                    }
                     if(!global)withContext(Dispatchers.IO){snapshots.begin(thread,turn)}
                     timeline.openTurn(offset,turn)
                     if(designing){
@@ -1257,6 +1304,7 @@ class Studio:ComponentActivity(){
                     while(true){
                         kotlinx.coroutines.yield()
                         sky?.checkLive()
+                        knowledge?.checkCurrent(knowledgeStore)
                         if(guidance?.changed==true){
                             reveal=null
                             guidance.applyTo(history)
@@ -1357,7 +1405,7 @@ class Studio:ComponentActivity(){
                                 continue
                             }
                             deviceTurn?.qualify(name,args)
-                            val card=timeline.startCall(name,if(sky==null)args else JSONObject(),turn,batch,familyBatch=nested && batch==null)
+                            val card=timeline.startCall(name,if(sky==null && name !in knowledgeTools && name !in pythonActions)args else JSONObject(),turn,batch,familyBatch=nested && batch==null)
                             if(chatVisible() && trace=="开"){
                                 toolCues.add(card)
                                 touch?.play(TouchCue.Open)
@@ -1424,7 +1472,8 @@ class Studio:ComponentActivity(){
                             }
                             val interaction = operation==CodexOperation.Chat && (name in nativeInteractions ||
                                 (agent is CodexAgent && name in setOf(askUserTool,codexPlanTool)))
-                            if(!interaction && (name !in turnTools || name !in modelTools(permittedTools(agentContext.available(currentGrants(),skill),mode,skill?.tools),mode))){
+                            val knowledgeCall=name in knowledge?.tools.orEmpty()
+                            if(!knowledgeCall && !interaction && (name !in turnTools || name !in modelTools(permittedTools(agentContext.available(currentGrants(),skill),mode,skill?.tools),mode))){
                                 feedback=ChatSignal.Idle
                                 timeline.finishCall(card,"stopped","当前模式或工具权限未允许此操作");liveCall=null;return@launch
                             }
@@ -1442,7 +1491,7 @@ class Studio:ComponentActivity(){
                                 deny("工具或目标路径已被安全规则禁止。")
                                 continue
                             }
-                            if(!needsPreview){
+                            if(!needsPreview && !knowledgeCall && name !in pythonActions){
                                 if(!reviewCall(name,args,project=projectTitle) ||
                                     (!interaction && name!="checkpoint_goal" && name !in currentGrants())){
                                     deny("工具安全审查未通过，未执行。请勿重复请求此操作。")
@@ -1492,6 +1541,11 @@ class Studio:ComponentActivity(){
                             var publishedId:String?=null
                             val execution=runCatching {
                                 when(name){
+                                    in knowledgeTools -> requireNotNull(knowledge).execute(knowledgeStore,name,args){preview,automatic->
+                                        toolReview.allow(name,args,preview,projectTitle,grants,automaticMemory=automatic){
+                                            TaskAlerts.prompt(this@Studio,if(it)"助手需要操作授权" else null)
+                                        } && guidance?.changed!=true && !controlling && toolReview.permitted(name,args)
+                                    }
                                     publishSchemeTool -> {
                                         check(!publicationClosed && calls.length()==1 && !apkProject && mode==AgentMode.EXECUTE){
                                             "请在执行模式单独发布方案。本轮若已发布或拒绝，请勿重试。"
@@ -1565,6 +1619,11 @@ class Studio:ComponentActivity(){
                                         check(settings.getString("execution.terminal","off")=="on")
                                         check(TermuxRuntime.installed(this@Studio)){"请先在设置中部署内置 Bash"}
                                         TermuxRuntime.execute(ws,args.getString("command")).takeLast(16000)
+                                    }
+                                    in pythonActions -> AgentPython(this@Studio,ws.projectId).dispatch(name,args){preview->
+                                        reviewCall(name,preview,project=projectTitle) &&
+                                            name in currentGrants() && pythonTool in currentGrants() &&
+                                            guidance?.changed!=true && !controlling && toolReview.permitted(name,preview)
                                     }
                                     pythonTool -> AgentPython(this@Studio,ws.projectId).run(args.getString("code"))
                                     "checkpoint_goal" -> {
@@ -1719,7 +1778,11 @@ class Studio:ComponentActivity(){
                             if(local || agent is CodexAgent)receipt.put("aideToolSucceeded",outcome=="ok")
                             history.put(receipt)
                             if(name!="gradle_build" || ws.isRepository || outcome!="ok")
-                                timeline.finishCall(card,outcome,if(name=="read_file" && outcome=="ok")"已读取 "+args.optString("path")+" · "+result.length+" 字符" else result,
+                                timeline.finishCall(card,outcome,when{
+                                    name=="read_file" && outcome=="ok"->"已读取 "+args.optString("path")+" · "+result.length+" 字符"
+                                    name==readSkillTool && outcome=="ok"->"已读取技能 /"+args.optString("name")
+                                    else->result
+                                },
                                     if(name=="read_file" && outcome=="ok")result else "",schemeId=publishedId)
                             liveCall=null
                         }
@@ -2113,7 +2176,7 @@ class Studio:ComponentActivity(){
         fun forkAt(id:String){
             if(busy || !codexSelected)return
             val key=modelSession.key(this@Studio,endpoint)
-            val available=modelTools(permittedTools(allowed,mode,null),mode)
+            val available=modelTools(permittedTools(allowed,mode,null),mode)+defaultKnowledgeTools
             val originalTools=prefs.getStringSet("codex.tools.$id",null) ?: available
             if(!available.containsAll(originalTools)){status="本轮使用的工具权限已改变";return}
             val signature=bindingScope(originalTools,key)
@@ -2647,7 +2710,7 @@ class Studio:ComponentActivity(){
                                 }
                             })
                     }}
-                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,{next->
+                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,knowledgeStore,{next->
                         when {
                             next.isEmpty() && phoneSubpage->{phoneSubpage=false;settingsPage=phonePage}
                             next.isEmpty() && phoneSetup->navigate(0)
@@ -2720,7 +2783,7 @@ class Studio:ComponentActivity(){
                 else null
             } else emptyList()
             val canCompact=codexSelected && !busy && prefs.contains("codex.binding."+timeline.thread) &&
-                ChatBinding(prefs,timeline.thread).load(bindingScope(agentContext.detached(modelTools(permittedTools(allowed,mode,null),mode)),
+                ChatBinding(prefs,timeline.thread).load(bindingScope(agentContext.detached(modelTools(permittedTools(allowed,mode,null),mode))+defaultKnowledgeTools,
                     modelSession.key(this@Studio,endpoint)),timeline.history(dialogue)).isNotEmpty()
             if(!busy)ChatHistory(prefs,dialogue,{headerPanel=null},forkTurns,::forkAt,
                 compact=if(canCompact)({send(compactCurrent=true)})else null,

@@ -33,9 +33,9 @@ import androidx.compose.ui.unit.dp
     keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text){
     AideInput(value,change,modifier,label=title,keyboardType=keyboardType)
 }
-private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPage to reviewPage,pythonGroup to "开发环境","GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
+private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPage to reviewPage,pythonExtensionsPage to pythonGroup,"GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
 
-@Composable fun PrefsPage(settings:SharedPreferences,project:String,page:String,pages:androidx.compose.runtime.saveable.SaveableStateHolder,go:(String)->Unit,modelContent:@Composable ()->Unit,
+@Composable internal fun PrefsPage(settings:SharedPreferences,project:String,page:String,pages:androidx.compose.runtime.saveable.SaveableStateHolder,knowledgeStore:KnowledgeStore,go:(String)->Unit,modelContent:@Composable ()->Unit,
     storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit) {
     val parent=settingsParents[page].orEmpty()
     var gestureDestination by remember {mutableStateOf<String?>(null)}
@@ -46,13 +46,13 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
     CompositionLocalProvider(LocalSettingsUi provides true) {
         Box(Modifier.fillMaxSize()){
             if(previewing)Box(Modifier.fillMaxSize().clearAndSetSemantics {}){
-                SettingsContent(settings,project,parent,{}, {},{}, {},{}, {},{},{})
+                SettingsContent(settings,project,knowledgeStore,parent,{}, {},{}, {},{}, {},{},{})
             }
             Box(Modifier.fillMaxSize().graphicsLayer {translationX=size.width*progress.floatValue}){
                 PanelSwap(page,Modifier.fillMaxSize(),fixedSize=true,direction={from,to->depth(to).compareTo(depth(from))},
                     immediate=page==gestureDestination){shown->
                     pages.SaveableStateProvider(shown){
-                        SettingsContent(settings,project,shown,{next->gestureDestination=null;go(next)},
+                        SettingsContent(settings,project,knowledgeStore,shown,{next->gestureDestination=null;go(next)},
                             {gestureDestination=null;go(settingsParents[shown].orEmpty())},modelContent,storage,gitHub,termux,permissions,cleanup)
                     }
                 }
@@ -61,7 +61,7 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
     }
 }
 
-@Composable private fun SettingsContent(settings:SharedPreferences,project:String,page:String,go:(String)->Unit,back:()->Unit,
+@Composable private fun SettingsContent(settings:SharedPreferences,project:String,knowledgeStore:KnowledgeStore,page:String,go:(String)->Unit,back:()->Unit,
     modelContent:@Composable ()->Unit,storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,
     termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit){
     val ctx=LocalContext.current
@@ -73,13 +73,16 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
     }
     SettingsPageLayout(if(page=="外观")"个性化" else page,back){
         when(page){
-            pythonGroup -> PythonSettings(settings,project)
+            pythonGroup -> PythonSettings(settings,project) { go(pythonExtensionsPage) }
+            pythonExtensionsPage -> PythonExtensionsPage(settings,project)
             phonePage -> PhoneSettings(settings,go)
             "助手权限" -> permissions()
             reviewPage,reviewOverridesPage,reviewLogPage -> ToolReviewSettings(settings,page,go)
             "工作区目录" ->storage()
             "设备增强" ->DeviceSettings(settings)
             "模型服务" -> modelContent()
+            skillsPage -> SkillSettings(knowledgeStore.skills)
+            memoryPage -> MemorySettings(knowledgeStore.memory)
             "GitHub" -> gitHub()
             "Termux" -> termux()
             "语音识别" -> SpeechSettings()
@@ -146,6 +149,9 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
                 Triple("Miuix","Apache 2.0","https://github.com/compose-miuix-ui/miuix/blob/main/LICENSE"),
                 Triple("Jetpack Compose","Apache 2.0","https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt"),
                 Triple("Markwon","Apache 2.0","https://github.com/noties/Markwon"),
+                Triple("CPython","PSF","https://github.com/python/cpython"),
+                Triple("Chaquopy · Android CPython","MIT","https://github.com/chaquo/chaquopy"),
+                Triple("pyfakefs","Apache-2.0","https://github.com/pytest-dev/pyfakefs"),
                 Triple("MicroPython","MIT","https://github.com/micropython/micropython"),
                 Triple("ulab","MIT","https://github.com/v923z/micropython-ulab"),
                 Triple("Vosk Android","Apache 2.0","https://github.com/alphacep/vosk-api/blob/master/COPYING"),

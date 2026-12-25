@@ -1,0 +1,59 @@
+[
+  {
+    "title": "Excel 读写",
+    "wheels": [
+      {
+        "name": "openpyxl",
+        "version": "3.1.5",
+        "size": 250910,
+        "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+        "url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl"
+      },
+      {
+        "name": "et_xmlfile",
+        "version": "2.0.0",
+        "size": 18059,
+        "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+        "url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl"
+      }
+    ]
+  },
+  {
+    "title": "PDF 处理",
+    "wheels": [
+      {
+        "name": "pypdf",
+        "version": "7.4.2",
+        "size": 441183,
+        "sha256": "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7",
+        "url": "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl"
+      }
+    ]
+  },
+  {
+    "title": "HTML 解析",
+    "wheels": [
+      {
+        "name": "beautifulsoup4",
+        "version": "4.15.0",
+        "size": 109924,
+        "sha256": "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9",
+        "url": "https://files.pythonhosted.org/packages/88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl"
+      },
+      {
+        "name": "soupsieve",
+        "version": "4.1.6",
+        "size": 66010,
+        "sha256": "85558f511c7d71e6695637939f3ff5997d54100abeca44df0d02903fe9368808",
+        "url": "https://files.pythonhosted.org/packages/68/61/738a07f9d9db838bb0b81d3c99f3e0c812cbff141863174fcd6d5dea5517/soupsieve-4.1.6-py3-none-any.whl"
+      },
+      {
+        "name": "typing_extensions",
+        "version": "4.16.0",
+        "size": 45571,
+        "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+        "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+      }
+    ]
+  }
+]

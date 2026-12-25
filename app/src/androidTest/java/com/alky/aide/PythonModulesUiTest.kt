@@ -10,6 +10,9 @@ class PythonModulesUiTest {
     @Test fun realIsolateRunsExtensionsAndRestoresFreshModules(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val engine=AgentPython(context,UUID.randomUUID().toString())
+        val prefs=context.getSharedPreferences("studio",0)
+        val previous=prefs.getString("pythonEngine",null)
+        prefs.edit().putString("pythonEngine","MicroPython").commit()
         runBlocking {
             try{
                 engine.installDataTools()
@@ -31,7 +34,10 @@ class PythonModulesUiTest {
                 engine.installDataTools()
                 assertEquals("7",engine.run("import statistics\nprint(statistics.median([7]))"))
                 assertTrue(engine.run(pythonCheck,true).contains("/work 6"))
-            }finally{engine.storage {it.clear(false)}}
+            }finally{
+                prefs.edit().putString("pythonEngine",previous).commit()
+                engine.storage {it.clear(false)}
+            }
         }
     }
 }

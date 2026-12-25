@@ -41,7 +41,7 @@ internal object TermuxPackages {
     )
     val description="Check installed package versions and executability or install missing tools in the external Termux app. "+
         "operation: check or install. packages: 1-8 names separated by spaces or commas, from "+probes.keys.joinToString()+
-        ". Only install dependencies for the user-requested task. No shell commands, URLs or options. This does not change the built-in Bash or MicroPython sandbox."
+        ". Only install dependencies for the user-requested task. No shell commands, URLs or options. This does not change the built-in Bash or Python sandbox."
 
     class Request internal constructor(val install:Boolean,names:List<String>){
         val packages=names.toList()

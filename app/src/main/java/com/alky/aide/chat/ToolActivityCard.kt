@@ -48,7 +48,9 @@ private fun toolGlyph(name:String)=when(name){
     "git_status","git_diff" -> "graph"
     "install_apk","list_artifacts","inspect_release" -> "release"
     "run_project_tests","read_test_results" -> "term"
-    "checkpoint_goal" -> "book"
+    in pythonActions,pythonTool -> "code"
+    readSkillTool,manageSkillTool -> "skill"
+    memoryTool,"checkpoint_goal" -> "book"
     phoneTool -> "device"
     else -> "term"
 }

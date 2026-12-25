@@ -1,0 +1,5 @@
+This component embeds CPython 3.13.16 using Chaquopy's Android target,
+OpenSSL 3.5.9, SQLite (public domain), and pyfakefs 6.3.2.
+See the adjacent license files and py/pyfakefs-6.3.2.dist-info/licenses/COPYING.
+CPython and its bundled modules retain their respective copyright notices.
+OpenSSL is copyright The OpenSSL Project Authors.

@@ -47,6 +47,9 @@ internal val reviewTools=listOf(
     ReviewTool("read_test_results","读取测试结果","项目读取"),
     ReviewTool("write_file","写入文件","文件修改","会创建或覆盖项目文件，请核对变更。"),
     ReviewTool("replace_at","替换源码","文件修改","会修改指定位置的代码，请核对变更。"),
+    ReviewTool(listPythonTools,"查看 Python 工具","脚本与终端"),
+    ReviewTool(registerPythonTool,"维护 Python 工具","脚本与终端","注册或更新前会试运行代码。保存的工具可以在当前项目的后续对话中使用。"),
+    ReviewTool(callPythonTool,"调用 Python 工具","脚本与终端","会执行下面的代码，可能更改项目虚拟文件。"),
     ReviewTool("run_python","运行 Python","脚本与终端","会在隔离解释器中执行代码，可更改项目的 Python 虚拟文件。"),
     ReviewTool(inspectApkTool,"分析 APK","项目读取","APK 的清单、签名摘要、类名、资源信息将提供给助手。",true),
     ReviewTool("inspect_asset","检查文档或媒体","项目读取","会把文件内容预览或媒体信息提供给助手。",true),
@@ -70,6 +73,9 @@ internal val reviewTools=listOf(
     ReviewTool("sandbox_type","输入文字","调试沙箱","会向当前焦点控件输入文字。"),
     ReviewTool("operate_phone","操作手机","手机操作","授权共享后，助手可查看手机画面、切换应用并执行本次任务。"),
     ReviewTool("skydive_open_app","切换应用","手机操作","下一个前台应用的画面也会进入共享范围。"),
+    ReviewTool(readSkillTool,"读取技能",skillsPage),
+    ReviewTool(manageSkillTool,"维护技能",skillsPage,"技能会跨项目使用。请核对修改内容和适用范围。"),
+    ReviewTool(memoryTool,"整理记忆",memoryPage,"会修改跨对话使用的持久记忆，请确认内容。"),
     ReviewTool("checkpoint_goal","保存目标进度","对话交互","会更新当前项目的目标记录。"),
     ReviewTool("ask_user","交互式提问","对话交互"),
     ReviewTool("update_plan","更新任务清单","对话交互")
@@ -108,7 +114,7 @@ internal data class ToolReviewPolicy(
     private fun rule(id:String)=tools[id] ?: ToolRule.Default
 
     fun evaluate(name:String,args:JSONObject,deviceSession:Boolean=false,
-                 access:ExecutionAccess=ExecutionAccess.Restricted,rootVerified:Boolean=false):ReviewResult {
+                 access:ExecutionAccess=ExecutionAccess.Restricted,rootVerified:Boolean=false,automaticMemory:Boolean=false):ReviewResult {
         val baseline=inspect(name,args,deviceSession)
         if(baseline.effect==ReviewEffect.Block)return baseline
         val id=reviewTool(name)?.id ?: return block("未登记的工具。")
@@ -120,6 +126,9 @@ internal data class ToolReviewPolicy(
                 blockedPaths.any {path.contains(it,true)} || blockCredentials && protectedPath(path))
                 return block("目录无效或已受保护。")
         }
+        if(automaticMemory && id==memoryTool && mode==ReviewMode.Standard && !deviceSession &&
+            rule(id)==ToolRule.Default && args.optString("action") in setOf("remember","update"))
+            return ReviewResult(ReviewEffect.Allow,"已开启自动整理，本轮用户明确表达了长期偏好。")
         if(mode!=ReviewMode.Standard || deviceSession || access==ExecutionAccess.Restricted)return baseline
         if(access==ExecutionAccess.Full)return ReviewResult(ReviewEffect.Allow,"完全访问 · 跳过本次审批")
         if(baseline.effect!=ReviewEffect.Ask)return baseline
@@ -149,6 +158,7 @@ internal data class ToolReviewPolicy(
             "inspect_asset" -> setOf("read_file")
             "create_document" -> setOf("write_file")
             "transform_media" -> setOf("read_file","write_file")
+            in pythonActions -> setOf(pythonTool)
             termuxPackagesTool -> setOf("terminal_command")
             "list_root" -> setOf("list_files")
             "git_review" -> setOf("git_diff","read_file")
@@ -187,9 +197,10 @@ internal data class ToolReviewPolicy(
         }
         if((blockedPaths.isNotEmpty() || blockCredentials) && id in setOf("search_source","create_run_kotlin","git_review"))
             return block("此操作涉及多个文件，无法排除受保护路径。")
-        if(id=="terminal_command" || id=="run_python" || id==termuxPackagesTool){
+        val script=id==pythonTool || id==callPythonTool || id==registerPythonTool && args.optString("action")!="delete"
+        if(id=="terminal_command" || script || id==termuxPackagesTool){
             val command=if(id==termuxPackagesTool)runCatching {TermuxPackages.parse(args).script}.getOrNull()
-            else if(id=="run_python")args.opt("code") else args.opt("command") ?: args.opt("cmd")
+            else if(script)args.opt("code") else args.opt("command") ?: args.opt("cmd")
             if(command !is String || command.isBlank() || '\u0000' in command)return block("没有有效的命令或代码。")
             if(blockedCommands.isNotEmpty()){
                 val text=normalizeCommand(command)
@@ -198,7 +209,7 @@ internal data class ToolReviewPolicy(
         }
         if(tool.risk!=null){
             val reusable=mode!=ReviewMode.Strict && rule(id)!=ToolRule.Ask &&
-                linked.none {rule(it)==ToolRule.Ask} && id!=termuxPackagesTool && id!=publishSchemeTool && id!="operate_phone" && !name.startsWith("skydive_")
+                linked.none {rule(it)==ToolRule.Ask} && id !in knowledgeTools && id !in pythonActions && id!=termuxPackagesTool && id!=publishSchemeTool && id!="operate_phone" && !name.startsWith("skydive_")
             return ReviewResult(ReviewEffect.Ask,tool.risk,reusable)
         }
         if(rule(id)==ToolRule.Ask)return ask("单项规则要求每次调用都审批。")

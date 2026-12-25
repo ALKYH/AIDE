@@ -30,6 +30,7 @@ internal data class ToolKind(val turn:String,val family:String,val batch:String=
     val familyBatch:Boolean=false,val hasPrelude:Boolean=false)
 internal fun toolFamily(name:String):String=when(name){
     "",publishSchemeTool,askUserTool,planTool,codexPlanTool->""
+    readSkillTool,manageSkillTool->"技能"
     "list_root"->"文件读取"
     "terminal_command",termuxPackagesTool->"终端操作"
     "git_review"->"Git 检查"
