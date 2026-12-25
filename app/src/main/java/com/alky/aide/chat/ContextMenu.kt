@@ -68,7 +68,7 @@ private data class Entry(val icon:String,val title:String,val detail:String,val 
             Box(Modifier.fillMaxWidth().navigationBarsPadding().heightIn(max=height*.52f)){
                 ContextActions(c,page,::go,"",{command->
                     val keep=draft.isNotBlank() && !draft.trimStart().startsWith("/") &&
-                        (command in setOf("/clarify","/phone-use","/device") || command.startsWith("/review"))
+                        (command in setOf("/clarify","/phone-use","/device") || command.startsWith("/review") || c.skills.any {it.custom && it.command==command})
                     edit(if(keep)command+"\n"+draft else command)
                 },close,sheet=true,picker={pending=it})
             }
@@ -78,7 +78,7 @@ private data class Entry(val icon:String,val title:String,val detail:String,val 
 
 @Composable internal fun ChatActionSuggestions(c:ChatControls,input:String,edit:(String)->Unit,maxHeight:Dp){
     val show=input.startsWith("/") && input.none(Char::isWhitespace) &&
-        studioSkills.none {it.command==input} && input !in listOf("/compact","/review","/clarify","/device","/phone-use","/skydive")
+        c.skills.none {it.command==input} && input !in listOf("/compact","/review","/clarify","/device","/phone-use","/skydive")
     var last by remember {mutableStateOf("")}
     if(show)SideEffect {last=input.drop(1)}
     PanelExpansion(show){
@@ -193,8 +193,13 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                     ContextRow("device","手机操作","打开应用并跨应用执行任务",more=true){close();c.command("/device")}
                     if(c.codex)ContextRow("code","调试应用","观察或操作已连接的调试应用"){choose("/phone-use")}
                 }
-                if(c.skills.isNotEmpty())ContextGroup(true,if(c.global)"可用工具" else "项目工具"){
-                    c.skills.forEach {item->
+                if(c.skills.any {it.custom})ContextGroup(true,"自定义技能"){
+                    c.skills.filter {it.custom}.forEach {item->
+                        ContextRow(item.icon,item.name,item.prompt){choose(item.command)}
+                    }
+                }
+                if(c.skills.any {!it.custom})ContextGroup(true,if(c.global)"可用工具" else "项目工具"){
+                    c.skills.filterNot {it.custom}.forEach {item->
                         ContextRow(item.actionIcon(),item.actionTitle(),command=item.command){choose(item.command)}
                     }
                 }
@@ -232,7 +237,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                         }
                         shortcuts.forEach {item->
                             ActionMatch(matches(item.actionTitle(),item.command,item.name,item.prompt),item.actionIcon(),
-                                item.actionTitle(),command=item.command){choose(item.command)}
+                                item.actionTitle(),detail=if(item.custom)item.prompt else "",command=if(item.custom)"" else item.command){choose(item.command)}
                         }
                     }
                     ContextGroup(sheet,if(c.reviewable)"对话与审查" else "对话"){

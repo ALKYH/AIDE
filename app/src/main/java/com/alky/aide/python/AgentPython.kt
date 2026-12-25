@@ -116,23 +116,43 @@ internal class AgentPython(context: Context, project: String) {
         "已安装 "+PythonModules.names(data).joinToString()
     }
 
-    suspend fun run(code: String, diagnostic: Boolean = false): String = withContext(Dispatchers.IO) {
+    internal fun checkActionAllowed(id: String) {
+        check(pythonAllowed(settings) && id !in settings.getString("agentDeniedTools", "").orEmpty().split(',')) {
+            "Python 工具权限已关闭"
+        }
+    }
+
+    suspend fun run(code: String, diagnostic: Boolean = false, dryRun: Boolean = false,
+                    expected: PythonAction? = null): String = withContext(Dispatchers.IO) {
         require(code.isNotBlank() && code.toByteArray().size <= 48 * 1024) { "脚本须在 48 KiB 以内" }
         pythonLock.withLock {
             check(!diagnostic || code == pythonCheck) { "无效的自检脚本" }
             check(diagnostic || pythonAllowed(settings)) { "请先在设置中开启 Python 沙箱" }
-            check(JavaScriptSandbox.isSupported()) { "当前系统 WebView 不支持隔离引擎，请更新 WebView" }
-            val persist = !diagnostic && settings.getString("pythonPersist", "开") == "开"
+            if (expected != null) {
+                checkActionAllowed(callPythonTool)
+                check(expected.enabled && expected in files.tools()) { "工具已更改或停用" }
+            }
+            val native = CPython.selected(app, settings)
+            check(native || JavaScriptSandbox.isSupported()) { "当前系统 WebView 不支持隔离引擎，请更新 WebView" }
+            val persist = !diagnostic && !dryRun && settings.getString("pythonPersist", "开") == "开"
             val quota = choice("pythonQuota", 128, setOf(64,128,256)) * 1024
             val seconds = choice("pythonTimeout", 10, setOf(3,10,30))
-            val request = JSONObject().put("code", code)
+            val script = if (native && diagnostic) """
+                import os, sys, sqlite3, ssl, statistics, decimal, zlib
+                from pathlib import Path
+                Path('test').write_text('ok')
+                assert Path('test').read_text() == 'ok'
+                print(sys.version.split()[0], os.getcwd(), sqlite3.sqlite_version, ssl.OPENSSL_VERSION)
+            """.trimIndent() else code
+            val request = JSONObject().put("code", script)
                 .put("files", if (persist) files.read() else JSONArray())
                 .put("modules",if(diagnostic)JSONObject() else JSONObject(files.libraries()))
-                .put("env", if (diagnostic) JSONObject() else PythonFiles.parseEnvironment(files.environmentText()))
+                .put("env", if (diagnostic || dryRun) JSONObject() else PythonFiles.parseEnvironment(files.environmentText()))
                 .put("quota", quota).put("persist", persist)
                 .put("heap", choice("pythonHeap", 2, setOf(1,2,4)) * 1024 * 1024)
             val response = withTimeoutOrNull(seconds * 1000L) {
-                JavaScriptSandbox.createConnectedInstanceAsync(app).result { it.close() }.use { sandbox ->
+                if (native) CPython.run(app, request.toString().toByteArray(), PythonExtensions(app).active())
+                else JavaScriptSandbox.createConnectedInstanceAsync(app).result { it.close() }.use { sandbox ->
                     val features = listOf(JavaScriptSandbox.JS_FEATURE_WASM_COMPILATION,
                         JavaScriptSandbox.JS_FEATURE_PROMISE_RETURN, JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE,
                         JavaScriptSandbox.JS_FEATURE_PROVIDE_CONSUME_ARRAY_BUFFER,

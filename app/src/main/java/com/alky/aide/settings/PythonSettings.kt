@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
-@Composable internal fun PythonSettings(settings:SharedPreferences,project:String) {
+@Composable internal fun PythonSettings(settings:SharedPreferences,project:String,extensions:()->Unit) {
     val ctx=LocalContext.current
     val engine=remember(ctx,project){AgentPython(ctx,project)}
     val scope=rememberCoroutineScope()
@@ -36,8 +36,7 @@ import java.io.ByteArrayOutputStream
     var checkResult by remember {mutableStateOf("")}
     var notice by remember {mutableStateOf("")}
     var sizes by remember {mutableStateOf(0L to 0L)}
-    var modules by remember(project){mutableStateOf(emptyList<String>())}
-    var uninstall by remember(project){mutableStateOf<String?>(null)}
+    var choice by pref(settings,"pythonEngine","自动")
     var paths by remember {mutableStateOf(emptyList<String>())}
     var showFiles by rememberSaveable {mutableStateOf(false)}
     var selected by rememberSaveable {mutableStateOf("")}
@@ -46,7 +45,6 @@ import java.io.ByteArrayOutputStream
     var draftEnv by rememberSaveable {mutableStateOf("")}
     var cleanup by remember {mutableStateOf<Boolean?>(null)}
     suspend fun refresh(){
-        modules=engine.storage {PythonModules.names(it.libraries())}
         val data=engine.storage { store->
             Triple(store.projectBytes() to store.usedBytes(),store.environmentText(),runCatching {
                 val saved=store.read()
@@ -99,19 +97,6 @@ import java.io.ByteArrayOutputStream
             }
         }
     }
-    val addLibrary=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-        if(uri!=null)task {
-            val data=withContext(Dispatchers.IO){
-                val resolver=ctx.contentResolver
-                val name=resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {cursor->
-                    if(cursor.moveToFirst())cursor.getString(0) else null
-                } ?: error("文件没有名称")
-                requireNotNull(resolver.openInputStream(uri)).use {PythonModules.parse(name,it)}
-            }
-            engine.storage {it.install(data)}
-            "已安装 "+PythonModules.names(data).joinToString()
-        }
-    }
     val exporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
         if(uri!=null)task {
             val bytes=engine.storage {store->
@@ -124,33 +109,21 @@ import java.io.ByteArrayOutputStream
     }
     SettingsSection("解释器"){
         SettingsSwitch("允许助手运行 Python",pythonGroup in groups.split(',') && pythonTool !in denied.split(','),
-            summary="MicroPython · WebAssembly · ulab 数值计算"){on->
+            summary="授权后，工具调用仍遵循助手审批规则"){on->
             val enabled=groups.split(',').filter(String::isNotBlank).toMutableSet()
             if(on){enabled.add(pythonGroup);denied=denied.split(',').filter {it!=pythonTool}.joinToString(",")}else enabled.remove(pythonGroup)
             groups=enabled.joinToString(",")
         }
+        SettingsChoice("运行引擎",listOf("自动","CPython","MicroPython"),choice,
+            "自动模式优先使用已安装的 CPython，未安装时使用内置 MicroPython。"){choice=it;checkResult=""}
+        SettingsLink("code",pythonExtensionsPage,"安装 CPython · 扩展库 · 项目工具",open=extensions)
         SettingsInfo("运行边界","每次启动独立进程。可用虚拟文件和纯 Python 模块，无法访问网络、系统命令或真实项目目录。")
         SettingsAction("运行隔离环境自检",if(checking)"正在启动隔离进程…" else checkResult.ifEmpty {"验证解释器、虚拟工作目录及数值计算"},!busy){task(true) {engine.run(pythonCheck,diagnostic=true)}}
         SettingsInfo("本地助手用法","/python print(sum(range(10)))")
     }
-    SettingsSection("项目扩展"){
-        SettingsAction("安装数据工具","csv 读写、字典读取 · statistics 均值、中位数、方差和标准差",
-            !busy && ("csv" !in modules || "statistics" !in modules)){task {engine.installDataTools()}}
-        SettingsAction("从文件安装","兼容 MicroPython 的 .py、源码 ZIP 或纯 Python wheel",!busy){
-            addLibrary.launch(arrayOf("*/*"))
-        }
-        SettingsInfo("使用范围","扩展仅在本项目的沙箱内导入，合计最多 256 KiB。请只安装可信源码，扩展运行时可以读取虚拟文件和项目环境变量。")
-        modules.forEach {name->
-            SettingsAction(name,"import $name  ·  点按移除",!busy){uninstall=name}
-        }
-    }
-    DialogRequest(uninstall){name->WorkspaceDialog(onDismissRequest={uninstall=null},title="移除 $name？",
-        text={Text("当前项目将无法再导入此扩展。虚拟工作目录不会改变。")},
-        confirmButton={WorkbenchButton({uninstall=null;task {engine.storage {it.remove(name)};"已移除 $name"}}){Text("移除")}},
-        dismissButton={WorkbenchButton({uninstall=null}){Text("取消")}})}
     SettingsSection("执行限制"){
         SettingsChoice("超时（秒）",listOf("3","10","30"),timeout){timeout=it}
-        SettingsChoice("Python 堆（MiB）",listOf("1","2","4"),heap){heap=it}
+        if(choice!="CPython")SettingsChoice("MicroPython 堆（MiB）",listOf("1","2","4"),heap){heap=it}
         SettingsChoice("持久文件配额（KiB）",listOf("64","128","256"),quota){quota=it}
     }
     SettingsSection("虚拟文件"){
@@ -177,7 +150,7 @@ import java.io.ByteArrayOutputStream
         }}
     },confirmButton={WorkbenchButton({showFiles=false}){Text("关闭")}})}
     DialogRequest(cleanup){all->WorkspaceDialog(onDismissRequest={cleanup=null},title=if(all)"清理所有 Python 环境？" else "清理当前项目的 Python 环境？",
-        text={Text("所选范围内保留的虚拟文件、已安装的项目扩展和环境变量将被删除。")},
+        text={Text("所选范围内保留的虚拟文件、项目模块、自定义工具和环境变量将被删除。")},
         confirmButton={WorkbenchButton({cleanup=null;task {engine.storage {it.clear(all)};"已清理虚拟文件"}}){Text("清理")}},
         dismissButton={WorkbenchButton({cleanup=null}){Text("取消")}})}
 }

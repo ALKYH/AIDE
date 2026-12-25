@@ -17,10 +17,11 @@ internal class PythonFiles(private val directory: File, project: String) {
     private val snapshot = File(directory, (if (project == "default") project else UUID.fromString(project).toString()) + ".gz")
     private val variables = File(directory, snapshot.nameWithoutExtension + ".env")
     private val modules = File(directory, snapshot.nameWithoutExtension + ".modules")
+    private val registry = File(directory, snapshot.nameWithoutExtension + ".tools")
     private val pending = File(directory, ".pending")
 
     fun usedBytes() = directory.listFiles()?.sumOf { it.length() } ?: 0L
-    fun projectBytes() = snapshot.length() + variables.length() + modules.length()
+    fun projectBytes() = snapshot.length() + variables.length() + modules.length() + registry.length()
 
     fun environmentText(): String {
         if (!variables.exists()) return ""
@@ -55,6 +56,24 @@ internal class PythonFiles(private val directory: File, project: String) {
         if(!modules.isFile)return emptyMap()
         val data=JSONObject(unpack(modules))
         return PythonModules.validate(data.keys().asSequence().associateWith {data.getString(it)})
+    }
+
+    fun tools(): List<PythonAction> {
+        if (!registry.isFile) return emptyList()
+        val items = JSONArray(unpack(registry))
+        return List(items.length()) { PythonAction.parse(items.getJSONObject(it)) }
+    }
+
+    fun replace(old: PythonAction?, next: PythonAction?) {
+        val name = requireNotNull(old ?: next).name
+        val items = tools()
+        check(items.find { it.name == name } == old && (next == null || next.name == name)) {
+            "工具已变更，请刷新后再试"
+        }
+        val updated = (items.filterNot { it.name == name } + listOfNotNull(next)).sortedBy { it.name }
+        check(updated.size <= 32) { "每个项目最多注册 32 个工具" }
+        if (updated.isEmpty()) Files.deleteIfExists(registry.toPath())
+        else pack(registry, JSONArray(updated.map { it.json() }).toString().toByteArray())
     }
 
     fun install(added:Map<String,String>){
@@ -108,6 +127,7 @@ internal class PythonFiles(private val directory: File, project: String) {
             Files.deleteIfExists(snapshot.toPath())
             Files.deleteIfExists(variables.toPath())
             Files.deleteIfExists(modules.toPath())
+            Files.deleteIfExists(registry.toPath())
             Files.deleteIfExists(pending.toPath())
         }
     }

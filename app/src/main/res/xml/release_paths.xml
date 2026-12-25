@@ -1,1 +1,1 @@
-<paths><files-path name="releases" path="releases/" /><files-path name="termux" path="optional-tools/termux/" /><cache-path name="phone-clips" path="phone-clips/" /></paths>
+<paths><cache-path name="python" path="python-installer/" /><files-path name="releases" path="releases/" /><files-path name="termux" path="optional-tools/termux/" /><cache-path name="phone-clips" path="phone-clips/" /></paths>

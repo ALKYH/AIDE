@@ -4,11 +4,11 @@ const val kotlinRunPrompt = "创建并运行一个 Kotlin 应用"
 
 val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","read_lines","search_source"),"文件修改" to setOf("write_file","replace_at"),
     "文档与媒体" to WorkspaceAssets.tools,
-    pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts",inspectApkTool),
+    pythonGroup to (pythonActions + pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts",inspectApkTool),
     "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
     "沙箱会话" to setOf("sandbox_open","sandbox_close","sandbox_build"),
     "构建" to setOf(publishSchemeTool,"build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))
-data class StudioSkill(val command:String,val name:String,val prompt:String,val icon:String,val tools:Set<String>,val instruction:String,val localAction:String?=null)
+data class StudioSkill(val command:String,val name:String,val prompt:String,val icon:String,val tools:Set<String>,val instruction:String,val localAction:String?=null,val custom:Boolean=false)
 private val scaffoldTools=setOf("list_files","read_file","write_file","build_apk")
 val studioSkills=listOf(
     StudioSkill("/overview","工作区概览",overviewPrompt,"files",setOf("list_files"),"按实际文件列表简述工作区的内容和文件分布，空目录如实说明。只读。"),

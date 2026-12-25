@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 internal const val schemeFormat = "aide://schemas/toolchain/v1"
 internal enum class SchemeEngine(val wire:String,val title:String) {
-    Android("android","Android"), Python("micropython","MicroPython 沙箱"), Termux("termux","Termux")
+    Android("android","Android"), Python("micropython","Python 沙箱"), Termux("termux","Termux")
 }
 
 internal data class SchemeStep(val title:String,val args:List<String>)
@@ -38,7 +38,7 @@ internal data class ToolchainScheme(val id:String,val name:String,val engine:Sch
                 val args=step.getJSONArray("args").strings(32,1024)
                 require(args.isNotEmpty() && args.first().isNotBlank()){"步骤缺少入口或程序"}
                 if(engine==SchemeEngine.Python){
-                    require(args.size==1 && args.first().endsWith(".py")){"MicroPython 步骤需要一个 .py 入口文件"}
+                    require(args.size==1 && args.first().endsWith(".py")){"Python 步骤需要一个 .py 入口文件"}
                     schemePath(args.first())
                 }
                 SchemeStep(step.text("name",64),args)

@@ -6,8 +6,8 @@
 
 在 Android 上跨目录处理文件、核对助手的每次修改，或从克隆仓库一路做到签名安装。在 iPhone 上编辑本机文件，或连接自己的开发主机运行项目。
 
-[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-3.0.0_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.0.0/AIDE-v3.0.0-release.apk)
-[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-3.0.0_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.0.0/AIDE-v3.0.0-ios-arm64-resign.ipa)
+[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-3.1.0_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.1.0/AIDE-v3.1.0-release.apk)
+[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-3.1.0_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.1.0/AIDE-v3.1.0-ios-arm64-resign.ipa)
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-6745B9?style=flat-square&logo=kotlin&logoColor=white)](https://github.com/ALKYH/AIDE/tree/port/ios-kmp/shared)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
@@ -22,7 +22,9 @@
 
 <p align="center"><a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">下载 64 秒演示视频</a> · MP4 · 1080p · 20.6 MiB · 部分画面来自早期版本</p>
 
-## 3.0.0 · 先选你的工作方式
+## 3.1.0 · 让助手复用你的工作方法
+
+Android 的 Native 和 Codex 助手现在可以维护[技能与持久记忆](#skills-memory)，也可以在当前项目中创建并测试可复用的 [Python 工具](#python-tools)。在「设置 → Python 沙箱 → 扩展管理」按需安装 [CPython 3.13 组件](https://github.com/ALKYH/AIDE/releases/tag/python-3.13.16-1)，或继续使用内置 MicroPython。iOS 为同步版本的开发预览，以上能力目前仅在 Android 提供。
 
 Android 顶栏可以切换「项目 / 全局」。维护一个仓库时选**项目**，保留 Git、预览和构建。资料散在多个目录时选**全局**，把常用文件放进[监控文件](#global)，每次只选需要的内容加入对话。第一次打开也可以用[离线清单示例](#hello)试试助手。
 
@@ -31,7 +33,7 @@ Android 顶栏可以切换「项目 / 全局」。维护一个仓库时选**项�
 | 跨目录选取文件、追踪助手写入 | 全局工作区，支持授权目录、变更监控和按次撤销 | 暂未提供 Android 全局模式 |
 | 写代码、查找替换、引用选区 | 本机工作区，可选存储目录 | 本机文本文件或远程工作树 |
 | 查看差异、提交、切换分支 | 在手机上操作 Git 仓库 | 连接开发主机，使用主机的 Git 身份 |
-| 执行命令和构建 | 内置 Bash、轻量打包、MicroPython 或外部 Termux | 运行主机预设任务，单独授权后可用交互式 Bash |
+| 执行命令和构建 | 内置 Bash、轻量打包、MicroPython、可选 CPython 或外部 Termux | 运行主机预设任务，单独授权后可用交互式 Bash |
 | 与模型对话 | 本地工作流、Chat Completions 或 Codex Responses | 直连 Chat Completions，或使用主机提供的模型 |
 | 处理 APK、操作手机界面 | APK 分析与回编译、phone-use 手机操作 | 暂未提供 |
 
@@ -40,9 +42,9 @@ Android 顶栏可以切换「项目 / 全局」。维护一个仓库时选**项�
 <a id="install"></a>
 ## 安装与升级
 
-- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v3.0.0/AIDE-v3.0.0-release.apk)（构建号 14）。普通设备可用，安装自己构建的应用时按系统提示确认。
-- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v3.0.0/AIDE-v3.0.0-ios-arm64-resign.ipa)（构建号 6）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
-- **校验下载**　[3.0.0 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.0.0) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v3.0.0/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.0.0/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
+- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v3.1.0/AIDE-v3.1.0-release.apk)（构建号 15）。普通设备可用，安装自己构建的应用时按系统提示确认。
+- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v3.1.0/AIDE-v3.1.0-ios-arm64-resign.ipa)（构建号 7）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
+- **校验下载**　[3.1.0 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.1.0) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v3.1.0/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.1.0/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
 
 > [!WARNING]
 > **旧版用户请先核对签名。** 覆盖升级前，请核对已安装应用和新 APK 的签名证书。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
@@ -53,7 +55,7 @@ Android 顶栏可以切换「项目 / 全局」。维护一个仓库时选**项�
 使用 Android SDK Build Tools 中的 `apksigner` 查看证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v3.0.0-release.apk
+apksigner verify --print-certs AIDE-v3.1.0-release.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。这个值用于比对签名身份。校验 APK 文件本身时，请对照发布页里的 `SHA256SUMS.txt`。
@@ -163,7 +165,7 @@ XML 支持常见原生控件、ConstraintLayout、include、样式继承、部�
 | 工具链 | 在哪里执行 | 默认行为与前提 |
 | --- | --- | --- |
 | Android | AIDE 或外部 Termux | 轻量打包或 Gradle 构建，查看日志、签名、安装和导出 APK |
-| Python 脚本 | 应用内 MicroPython 沙箱 | 执行 `main.py`。可管理虚拟文件、环境变量、内存和超时。依赖完整 CPython 或原生扩展的项目需另配环境。 |
+| Python 脚本 | Python 沙箱 | 执行 `main.py`。使用设置中选定的解释器、虚拟文件、环境变量和超时。 |
 | Node.js | 外部 Termux | 需要 Node.js、npm、unzip、锁文件和 build 脚本，依次运行 `npm ci` 和 `npm run build` |
 | Rust / Cargo | 外部 Termux | 需要 Rust、Cargo 和 unzip，依次运行 `cargo test` 和 `cargo build --release` |
 
@@ -181,17 +183,17 @@ XML 支持常见原生控件、ConstraintLayout、include、样式继承、部�
 
 </details>
 
+<a id="python-tools"></a>
+
 ### 给项目安装 Python 扩展
 
-在「设置 → 开发环境 → Python 沙箱 → 项目扩展」点「安装数据工具」，可在当前项目使用轻量版 `csv` 和 `statistics`。试试在对话里发送下面的命令。
+进入「设置 → Python 沙箱 → 扩展管理」。主 APK 自带 MicroPython 与 ulab。在 Android 上可另装同签名的 [CPython 3.13 组件](python-runtime/README.md)，无需 Termux 或 Root。自动模式优先使用已安装的组件，卸载后恢复内置解释器。脚本失败不会换引擎重跑。
 
-~~~python
-/python import statistics; print(statistics.median([4, 8, 6]))
-~~~
+- **设备共享库**　按需安装 Excel、PDF 或 HTML 扩展，包含依赖。可随时停用或移除，下一次运行生效。
+- **项目工具**　在 Native 或 Codex 对话里说「创建一个可复用的翻倍工具，然后算出 21 的两倍」。助手提交源码和样例，按审批规则试运行，通过后可在同一轮调用。打开「查看与编辑」可检查代码、修改参数、重新测试或移除。工具只在所属项目内可见。
+- **项目模块**　用系统选择器安装 UTF-8 `.py`、源码 ZIP 或纯 Python wheel。模块放在压缩包顶层，包目录需有 `__init__.py`。每个项目最多 128 个源码文件，共 256 KiB。仅装有 MicroPython 时，可点「安装轻量数据工具」获取 `csv` 和 `statistics`。
 
-也可从文件选择器安装单个 UTF-8 `.py` 文件、包含源码的 ZIP 或纯 Python wheel。把可导入的模块放在压缩包顶层，包目录需要 `__init__.py`。每个项目最多 128 个源码文件，解压后总计 256 KiB。扩展需要兼容 MicroPython。依赖 CPython、原生库或安装脚本的包无法直接使用。
-
-扩展按项目存储，运行时加载到隔离进程的 `/packages`，每次执行都会重新挂载。关闭「跨次保留虚拟文件」只会影响 `/work`。请只安装可信的模块，导入的代码可以读取本项目的虚拟文件和环境变量。点模块名可以移除，清理项目 Python 环境也会移除扩展。
+在本地助手中输入 `/python import sys; print(sys.version)` 可检查当前解释器。项目模块挂载到 `/packages`，能读取虚拟目录和项目环境变量，请只安装可信代码。`/work` 可跨次保存，`/tmp` 每次释放。清理项目环境会删除该项目的工具、模块、虚拟文件和环境变量。共享库和独立组件需在扩展管理中另行移除。
 
 ### 该用哪个终端？
 
@@ -224,6 +226,18 @@ Codex 首次使用优先从 GitHub 下载，失败后尝试镜像。当前引擎
 
 > [!IMPORTANT]
 > **输入联想也会请求模型。** 在线模型默认开启联想，输入停顿或任务完成后，可能将尚未发送的短草稿和最近一轮的请求、回复片段发送给当前模型服务，可能产生费用。处理私有代码前，可在「设置 → 模型服务 → 输入联想」关闭。点灰色建议文字会清除建议并唤起输入法，已输入的草稿会保留。点建议右侧的回车图标、按 Tab 或右方向键才会填入建议，仍需手动发送。本地助手不会发送联想请求。
+
+<a id="skills-memory"></a>
+
+### 自定义技能与持久记忆（Android）
+
+AIDE Native 和 Codex Rust 使用同一个本机技能库和记忆库。需要支持工具调用的在线模型。在 **设置 → 技能** 导入和维护技能，在 **设置 → 记忆** 编辑长期偏好。两个入口各自保存条目、开关和自动维护权限。可以先试用[周报整理示例 SKILL.md](docs/examples/weekly-notes/SKILL.md)。
+
+- **使用技能**　新建技能或通过系统文件选择器导入单个 `SKILL.md`。文件头需含 `name` 和 `description`，下方 Markdown 正文写具体步骤。导入后先核对指令再启用。AIDE 仅读取这三项，不安装脚本或授予设备权限。
+- **指定或自动选用**　从「＋ → 工具 → 自定义技能」选择，或发送 `/weekly-notes 整理这些会议记录`，也支持 `$weekly-notes`。普通请求只提供已启用技能的名称和简介，模型可按需读取正文。
+- **交给助手维护**　如「把这套周报整理流程保存为 weekly-notes 技能」。助手可创建、读取、更新或删除技能，修改已有技能前先读取。维护操作遵循工具审批设置，计划模式不写入。
+- **跨对话记忆**　持久记忆默认关闭。开启后，已启用的记忆会随对话发给当前模型，在不同项目中共享。开启自动整理后，告诉助手「记住，以后周报末尾用三行总结」。模型可提议保存或纠正偏好，能直接对应原话的单条偏好可自动写入，其他修改和遗忘遵循审批设置。可单独关闭自动整理，继续使用已有记忆。
+- **数据范围**　技能和记忆保存在应用私有目录，不随项目提交或导出。关闭功能会保留本机记录。删除记录不会撤回已发送的信息，也不会删除原对话。请勿保存密码、密钥或个人敏感信息。
 
 ### 常用操作
 
@@ -306,7 +320,7 @@ Android 原生对话的执行模式可以根据编译报错修改源码、重新
 <a id="iphone"></a>
 ## 在 iPhone 上工作 · 开发预览
 
-iOS 3.0.0 支持本机文本编辑、直连模型和远程工作区。上文的 Android 全局工作区、监控文件集合和目录提权入口暂未移植到 iOS。
+iOS 3.1.0 支持本机文本编辑、直连模型和远程工作区。上文的 Android 全局工作区、监控文件集合和目录提权入口暂未移植到 iOS。
 
 <p align="center">
   <img src="docs/images/ios-230-chat.png" width="30%" alt="iPhone 对话首页，可配置模型服务或连接远程工作区">
@@ -321,7 +335,7 @@ iOS 3.0.0 支持本机文本编辑、直连模型和远程工作区。上文的 
 
 iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材质。在对话偏好中可开启本地通知。应用退到后台时会申请额外执行时间，长任务仍可能被系统暂停。
 
-[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v3.0.0/iosApp) · [模拟器工作流](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [IPA 打包工作流](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml)
+[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v3.1.0/iosApp) · [模拟器工作流](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [IPA 打包工作流](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml)
 
 <a id="settings"></a>
 ## Android 设置与空间管理
@@ -339,8 +353,8 @@ iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.0.0](https://github.com/ALKYH/AIDE/tree/v3.0.0) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
-| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v3.0.0](https://github.com/ALKYH/AIDE/tree/ios-v3.0.0) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.1.0](https://github.com/ALKYH/AIDE/tree/v3.1.0) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v3.1.0](https://github.com/ALKYH/AIDE/tree/ios-v3.1.0) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 ### 编译 Android 客户端
 

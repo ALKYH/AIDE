@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
     var sheetOpen by rememberSaveable {mutableStateOf(false)}
     val c=LocalChatControls.current
     val guide=c?.schemeGuide
-    val skill=if(guide!=null)null else (c?.skills ?: studioSkills).firstOrNull {it.command==input.trim()}
+    val skill=if(guide!=null)null else (c?.skills ?: studioSkills).activeShortcut(input)
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
     if(c!=null)ChatProgress(c,main=true)
     ChatSlot(goal.takeIf {mode==AgentMode.GOAL && it.isNotEmpty()}){title->
@@ -133,7 +133,7 @@ import androidx.compose.ui.unit.dp
                             ChatActionSuggestions(c,if(busy)"" else input,pick,168.dp)
                         }
                         ChatSlot(skill){entry->
-                            ChatSwap(entry){action->ChatChip(action.icon,action.name,"移除"+action.name){edit("")}}
+                            ChatSwap(entry){action->ChatChip(action.icon,action.name,"移除"+action.name){edit(action.removeFrom(input))}}
                         }
                         PanelExpansion(c?.reviewable==true && input.substringBefore('\n').substringBefore(' ')=="/review"){
                             Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

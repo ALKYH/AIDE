@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.alky.aide.python.RUN" android:protectionLevel="signature"/>
+    <application android:label="AIDE · CPython" android:allowBackup="false" android:hasCode="true">
+        <service android:name=".PythonService" android:exported="true"
+            android:permission="com.alky.aide.python.RUN" android:isolatedProcess="true"
+            android:process=":isolated" />
+    </application>
+</manifest>

@@ -186,14 +186,14 @@ internal class ToolReviewGate(val settings:SharedPreferences){
     }
 
     suspend fun allow(name:String,args:JSONObject,details:String="",project:String="",
-        grants:ConversationGrants?=null,scheme:ToolchainScheme?=null,exactScope:Boolean=false,waiting:(Boolean)->Unit={}):Boolean =
+        grants:ConversationGrants?=null,scheme:ToolchainScheme?=null,exactScope:Boolean=false,automaticMemory:Boolean=false,waiting:(Boolean)->Unit={}):Boolean =
         withContext(Dispatchers.Main.immediate){
             requests.withLock {
                 ensureActive()
                 if(grants?.active==false)return@withLock false
                 val initial=policy()
                 val version=revision
-                val result=initial.evaluate(name,args,access=access,rootVerified=rootVerified)
+                val result=initial.evaluate(name,args,access=access,rootVerified=rootVerified,automaticMemory=automaticMemory)
                 when(result.effect){
                     ReviewEffect.Block -> {
                         log(name,ReviewOutcome.Blocked)
