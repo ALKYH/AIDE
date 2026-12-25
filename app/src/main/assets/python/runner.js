@@ -49,7 +49,21 @@ async function runAgentPython() {
     const fs = mp.FS;
     fs.mkdir("/work");
     const hex = Array.from({length: 256}, (_, i) => i.toString(16).padStart(2, "0"));
-    const fromHex = s => Uint8Array.from(s.match(/../g) || [], pair => parseInt(pair,16));
+    function fromHex(s) {
+        const bytes = new Uint8Array(s.length / 2);
+        const nibble = code => code <= 57 ? code - 48 : code - 87;
+        for (let i = 0; i < bytes.length; i++) {
+            bytes[i] = nibble(s.charCodeAt(2*i)) * 16 + nibble(s.charCodeAt(2*i+1));
+        }
+        return bytes;
+    }
+    // Install into a disposable directory outside the writable snapshot.
+    fs.mkdir("/packages");
+    for (const [name, code] of Object.entries(request.modules || {})) {
+        const path = "/packages/" + name;
+        fs.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+        fs.writeFile(path, code);
+    }
     for (const entry of request.files) {
         const path = "/work/" + entry.p;
         if (entry.b === undefined) fs.mkdir(path);
@@ -81,9 +95,10 @@ async function runAgentPython() {
     let error = "";
     try {
         mp.runPython("import os, sys\nos.chdir('/work')\nsys.path.insert(0, '/work/lib')");
-        const env = {...request.env, HOME: "/work", TMPDIR: "/tmp", PYTHONPATH: "/work/lib"};
+        const env = {...request.env, HOME: "/work", TMPDIR: "/tmp", PYTHONPATH: "/work/lib:/packages"};
         mp.globals.set("_aide_env_json", JSON.stringify(env));
         mp.runPython("import json\nos.environ = json.loads(_aide_env_json)\nos.getenv = os.environ.get\ndel _aide_env_json");
+        mp.runPython("sys.path.append('/packages')");
         mp.runPython(request.code);
         if (request.persist) save("");
     } catch (reason) {

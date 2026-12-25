@@ -12,12 +12,21 @@ import java.security.cert.X509Certificate
 import java.util.zip.*
 import kotlin.concurrent.write
 
-internal data class OpenProject(val workspace:Workspace,val path:String,val source:String)
+internal data class OpenProject(val workspace:Workspace,val path:String,val source:String,val draft:DeviceDraft?=null)
 
 // Called on the IO dispatcher. Prefer the stored file and root Gradle scripts before searching a nested checkout.
 internal fun openProject(context:Context,id:String):OpenProject {
     val ws=Workspace(context,id)
     ChatTimeline(ws.preferences).interruptOrphans()
+    if(ws.isDeviceProject){
+        val journal=DeviceJournal(DeviceFiles(ws))
+        journal.recover()
+        val draft=DeviceDraftStore(ws).load()
+        if(draft!=null)return OpenProject(ws,draft.path,draft.text,draft)
+        val path=ws.preferences.getString("lastFile","").orEmpty().takeUnless {it.startsWith("home/")}.orEmpty()
+        val text=if(path.isEmpty())null else runCatching {journal.text(path)}.getOrNull()
+        return OpenProject(ws,if(text==null)"" else path,text.orEmpty())
+    }
     val saved=ws.preferences.getString("lastFile",null)?.takeIf {
         it.isEmpty() || runCatching {ws.file(it).isFile}.getOrDefault(false)
     }
@@ -25,7 +34,12 @@ internal fun openProject(context:Context,id:String):OpenProject {
         val scripts=listOf("settings.gradle.kts","settings.gradle")
         scripts.firstOrNull {ws.file(it).isFile} ?: ws.entries()
             .firstOrNull {it.name in scripts && it.isFile}?.relativeTo(ws.root)?.invariantSeparatorsPath ?: "README.md"
-    }else "index.html"
+    }else when {
+        ws.file("README.md").isFile && ws.isGeneral->"README.md"
+        ws.file("index.html").isFile->"index.html"
+        ws.file("README.md").isFile->"README.md"
+        else->""
+    }
     return OpenProject(ws,path,if(path.isEmpty())"" else runCatching {ws.readSource(path)}.getOrDefault(""))
 }
 
@@ -34,7 +48,10 @@ class Workspace(val context: Context, val projectId:String = "default") {
     val preferences = context.getSharedPreferences(projectPrefs(projectId), Context.MODE_PRIVATE)
     internal val checkoutLock=java.util.concurrent.locks.ReentrantReadWriteLock()
     private val buildCache = File(context.cacheDir,"builds/$projectId").apply { mkdirs() }
+    private val unopened = !WorkspaceStorage.prefs(context).getBoolean("opened.$projectId",false)
     val root = WorkspaceStorage.open(context,projectId)
+    internal val isHello get() = preferences.getString("projectType","")=="hello"
+    internal val isGeneral get() = isHello || preferences.getString("projectType","")=="general"
     val artifact = File(File(context.filesDir,if(projectId=="default") "releases" else "releases/$projectId").apply { mkdirs() }, "作品.apk")
     private val currentBuild = File(projectDir,"current-build")
     val readyToInstall get() = artifact.isFile && currentBuild.isFile
@@ -47,7 +64,18 @@ class Workspace(val context: Context, val projectId:String = "default") {
     val hasPreviousBuild get() = artifact.isFile || (projectId=="default" && File(context.filesDir,"作品.apk").isFile)
     val isRepository get() = File(root,".git").isDirectory
     init {
-        val web = !isRepository && preferences.getString("projectType","")!="apk"
+        val type=preferences.getString("projectType","").orEmpty()
+        val fresh=unopened && !isRepository && type!="apk" && root.list()?.isEmpty()==true
+        if(fresh && projectId=="default" && type.isEmpty()){
+            check(preferences.edit().putString("projectType","hello").putString("scheme.selection",unboundScheme)
+                .putString("lastFile","README.md").commit())
+            context.getSharedPreferences("projects",Context.MODE_PRIVATE).edit()
+                .putString("label.default","Hello World").apply()
+            write("README.md",helloReadme)
+            write("tasks.md",helloTasks)
+        }
+        // Templates are seeded once. Reopening a workspace must never resurrect a deleted file.
+        val web=fresh && type=="web"
         if (web && !File(root,"index.html").exists()) write("index.html", """<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"><main><h1>我的第一个应用</h1><p id="count">今天的灵感，从这里开始。</p><button onclick="document.querySelector('#count').textContent='已记录 ' + ++n + ' 次灵感'">记录灵感</button></main><script>let n=0</script></html>""")
         if (web && !File(root,"style.css").exists()) write("style.css","body{background:#f3f1fa;color:#282533;font:17px sans-serif;margin:24px}main{margin-top:18vh}button{background:#62528c;color:white;border:0;border-radius:28px;padding:16px 24px;font-size:16px}")
     }
@@ -64,9 +92,9 @@ class Workspace(val context: Context, val projectId:String = "default") {
     fun names()=entries().filter {it.isFile}.map {it.relativeTo(root).invariantSeparatorsPath}.sorted().toList()
     fun readSource(path:String):String {
         val f=file(path)
-        require(f.isFile && f.length()<=2*1024*1024){"请选择 2 MB 以内的源码文件"}
+        require(f.isFile && f.length()<=2*1024*1024){"请选择 2 MB 以内的文本文件"}
         val bytes=f.readBytes()
-        require(bytes.none {it==0.toByte()}){"二进制文件保留在工程中，请选择源码文件"}
+        require(bytes.none {it==0.toByte()}){"该文件是二进制文件，请使用对应的文件工具"}
         return Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
     }
     @Synchronized fun write(name:String, data:String) {

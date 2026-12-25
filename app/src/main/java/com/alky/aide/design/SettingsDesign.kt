@@ -51,38 +51,23 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
     }
 }
 
-private val LocalPageTerminal=staticCompositionLocalOf<MutableState<State<TerminalSource>?>?> {null}
-
-// Settings whose task is owned by a child provide its live output to the page toolbar.
-@Composable internal fun PageTerminalOutput(source:TerminalSource){
-    val slot=LocalPageTerminal.current ?: return
-    val current=rememberUpdatedState(source)
-    DisposableEffect(slot){
-        slot.value=current
-        onDispose {if(slot.value===current)slot.value=null}
-    }
-}
-
-@Composable internal fun SettingsPageLayout(title:String,back:(()->Unit)?,terminal:TerminalSource=TerminalSource(title),
+@Composable internal fun SettingsPageLayout(title:String,back:(()->Unit)?,
     actions:@Composable RowScope.()->Unit={},content:@Composable ColumnScope.()->Unit){
-    SettingsPageFrame(title,back,terminal,actions){area->
+    SettingsPageFrame(title,back,actions){area->
         Column(area.verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp),
             verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
     }
 }
 
-@Composable internal fun SettingsPageFrame(title:String,back:(()->Unit)?,terminal:TerminalSource,
+@Composable internal fun SettingsPageFrame(title:String,back:(()->Unit)?,
     actions:@Composable RowScope.()->Unit={},body:@Composable (Modifier)->Unit){
     val bar=MiuixScrollBehavior()
-    val output=remember(title){mutableStateOf<State<TerminalSource>?>(null)}
     MiuixPanelStyle {
-        CompositionLocalProvider(LocalPageTerminal provides output){
-            Column(Modifier.fillMaxSize()){
-                TopAppBar(title=title,color=androidx.compose.ui.graphics.Color.Transparent,scrollBehavior=bar,
-                    defaultWindowInsetsPadding=false,actions={actions();TerminalAction(output.value?.value ?: terminal)},
-                    navigationIcon={if(back!=null)ActionIcon("back","返回",onClick=back)})
-                body(Modifier.fillMaxWidth().weight(1f).nestedScroll(bar.nestedScrollConnection))
-            }
+        Column(Modifier.fillMaxSize()){
+            TopAppBar(title=title,color=androidx.compose.ui.graphics.Color.Transparent,scrollBehavior=bar,
+                defaultWindowInsetsPadding=false,actions=actions,
+                navigationIcon={if(back!=null)ActionIcon("back","返回",onClick=back)})
+            body(Modifier.fillMaxWidth().weight(1f).nestedScroll(bar.nestedScrollConnection))
         }
     }
 }

@@ -50,7 +50,7 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
         if(payload=="[DONE]"){done=true;return}
         val json=JSONObject(payload)
         check(!json.has("error")){"模型返回流错误"}
-        nativeUsage(json)?.let(onUsage)
+        nativeUsage(json)?.let {pulses?.observeCache(it);onUsage(it)}
         val choices=json.optJSONArray("choices") ?: return
         val choice=(0 until choices.length()).map {choices.getJSONObject(it)}.firstOrNull {it.optInt("index",0)==0} ?: return
         val delta=choice.optJSONObject("delta")

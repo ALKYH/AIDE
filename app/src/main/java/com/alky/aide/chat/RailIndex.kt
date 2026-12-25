@@ -79,6 +79,7 @@ internal class RailIndex(val rows:List<ConversationRow>,height:(ConversationRow)
     }
     private val points=FloatArray(count){starts[anchors[it]]}
     fun point(turn:Int)=points[turn]
+    fun rowHeight(row:Int)=(starts[row+1]-starts[row])*documentHeight
     fun turn(position:Float):Int {
         val found=points.binarySearch(position)
         return if(found>=0)found else (-found-2).coerceAtLeast(0)

@@ -30,6 +30,7 @@ val studioDark = darkColorScheme(primary=Color(0xff8bd7b5), primaryContainer=Col
 
 internal val glyphs=mapOf(
     "tools" to "M4 3 H9 Q10 3 10 4 V9 Q10 10 9 10 H4 Q3 10 3 9 V4 Q3 3 4 3 Z M15 3 H20 Q21 3 21 4 V9 Q21 10 20 10 H15 Q14 10 14 9 V4 Q14 3 15 3 Z M4 14 H9 Q10 14 10 15 V20 Q10 21 9 21 H4 Q3 21 3 20 V15 Q3 14 4 14 Z M14 17.5 H21 M17.5 14 V21",
+    "fillDraft" to "M20 5 V12 Q20 15 17 15 H4 M9 10 L4 15 L9 20",
     "keyboard" to "M4 5 H20 Q22 5 22 7 V17 Q22 19 20 19 H4 Q2 19 2 17 V7 Q2 5 4 5 Z M6 9 h.25 M10 9 h.25 M14 9 h.25 M18 9 h.25 M6 12 h.25 M10 12 h.25 M14 12 h.25 M18 12 h.25 M8 15.5 H16",
     "returnApp" to "M10 4 H5 Q3 4 3 6 V18 Q3 20 5 20 H19 Q21 20 21 18 V16 M8 11 H15 Q20 11 20 6 V4 M12 7 L8 11 L12 15",
     "refresh" to "M20 10 A8 8 0 1 0 20 15 M20 4 V10 H14",
@@ -69,6 +70,7 @@ internal val glyphs=mapOf(
     "diff" to "M4 5 H14 M9 2 V8 M10 16 H20 M4 21 L20 5",
     "history" to "M3 10 Q4 3 12 3 Q21 3 21 12 Q21 21 12 21 Q7 21 4 17 M2 5 V11 H8 M12 7 V12 L16 15",
     "skill" to "M12 2 L14.8 9.2 L22 12 L14.8 14.8 L12 22 L9.2 14.8 L2 12 L9.2 9.2 Z",
+    "picture" to "M6 3 H18 Q21 3 21 6 V18 Q21 21 18 21 H6 Q3 21 3 18 V6 Q3 3 6 3 Z M3 16 L8 11 L13 16 L16 13 L21 18 M16 7 A1.5 1.5 0 1 0 16 10 A1.5 1.5 0 1 0 16 7",
     "clip" to "M20 11 L11.5 19.5 A6 6 0 0 1 3 11 L12 2 A4 4 0 0 1 17.66 7.66 L8.6 16.72 A2 2 0 0 1 5.77 13.89 L14 5.66",
     "file" to "M5 2 H14 L19 7 V22 H5 Z M14 2 V8 H19 M8 13 H16 M8 17 H14",
     "check" to "M3 12 L9 18 L21 5", "term" to "M6 4 H18 Q22 4 22 8 V16 Q22 20 18 20 H6 Q2 20 2 16 V8 Q2 4 6 4 Z M6.5 9 L9.5 12 L6.5 15 M12.5 15 H17",

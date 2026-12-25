@@ -4,14 +4,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-private const val localHelp = """这是离线模拟助手。可以列出文件、查看 index.html、把标题改为“日记”、创建原生计数器、网页计数器或待办清单，再构建 APK。也可以输入“写入 notes.txt：正文”，或“把 index.html 中的「旧文字」替换为「新文字」”。
-需要自定义框架或新的功能类型时，请切换模型服务。"""
+private const val localHelp = """本地助手可以直接处理这些任务
 
-const val kotlinRunPrompt = "创建并运行一个 Kotlin 应用"
-private val kotlinRunCommand = Regex("""(?:请)?(?:帮我)?(?:创建|新建)(?:并|然后|并且)?(?:运行|启动)(?:一个)?kotlin(?:应用|程序|app)[。！!]?""",RegexOption.IGNORE_CASE)
-fun isKotlinRunCommand(prompt:String) = kotlinRunCommand.matches(prompt.filterNot { it.isWhitespace() })
+- 概览当前工作区
+- 读取 notes.txt
+- 写入 notes.txt：Hello World
+- 把 notes.txt 中的「Hello」替换为「你好」
+- 搜索项目内容：关键词
+- /python print(sum([1, 2, 3]))
 
-private fun reply(text: String) = msg("assistant", text)
+更多操作见输入框的「＋」。使用附件、自由规划或复杂任务时，请切换到在线模型。"""
+
+internal fun reply(text: String) = msg("assistant", text)
 internal fun call(name: String, args: JSONObject = JSONObject()): JSONObject {
     val function = JSONObject().put("name", name).put("arguments", args.toString())
     val request = JSONObject().put("id", "local-" + UUID.randomUUID()).put("type", "function").put("function", function)
@@ -20,65 +24,49 @@ internal fun call(name: String, args: JSONObject = JSONObject()): JSONObject {
 }
 
 private val filePattern = Regex("""[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]+""")
-private val writePattern = Regex("""(?:写入|创建文件|新建文件|将文件|把文件)\s*[`「“"]?([A-Za-z0-9_./-]+)[`」”"]?\s*(?:的?内容(?:设为|改为|为)?|写为)?\s*[:：]\s?([\s\S]*)""")
+private val writePattern = Regex("""(?:写入|创建文件|新建文件|将文件|把文件)\s*[`「“"]?([A-Za-z0-9_./\p{L}-]+)[`」”"]?\s*(?:的?内容(?:设为|改为|为)?|写为)?\s*[:：]\s?([\s\S]*)""")
 private val replacePattern = Regex("""[「“"]([^」”"]+)[」”"]\s*(?:替换|修改|改|换)(?:成|为)\s*[「“"]([^」”"]*)[」”"]""")
-private val titlePattern = Regex("""(?:标题|名字|名称)\s*(?:改成|修改为|改为|设为|叫做|叫|为)\s*[「“"]?([^」”"，,。\n]+)""")
-private val buildPattern = Regex("""构建|打包|生成\s*apk|build\s*apk""", RegexOption.IGNORE_CASE)
-
-private fun htmlText(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-private fun examplePage(todo: Boolean): String {
-    val content = if (todo) """
-        <h1>待办清单</h1>
-        <form id="add"><label for="task">新事项</label><input id="task" required maxlength="160"><button>添加</button></form>
-        <ul id="tasks"></ul>
-        <script>
-        document.querySelector('#add').onsubmit = event => {
-          event.preventDefault();
-          const input = document.querySelector('#task');
-          if (!input.value.trim()) return;
-          const item = document.createElement('li'), label = document.createElement('label'), box = document.createElement('input');
-          box.type = 'checkbox'; label.append(box, document.createTextNode(input.value.trim()));
-          item.append(label); document.querySelector('#tasks').append(item); input.value = ''; input.focus();
-        };
-        </script>
-    """ else """
-        <h1>计数器</h1><output aria-live="polite" id="value">0</output>
-        <div><button onclick="change(-1)">减一</button><button onclick="change(1)">加一</button>
-        <button onclick="n=0;change(0)">归零</button></div>
-        <script>let n = 0; function change(step) { n += step; document.querySelector('#value').textContent = n; }</script>
-    """
-    return """<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="style.css"><style>
-main{max-width:38rem;margin:12vh auto;padding:0 1rem}output{display:block;font-size:4rem;margin:1rem 0}
-button{min-height:48px;margin:.25rem}input:not([type=checkbox]){box-sizing:border-box;width:100%;font:inherit;padding:.75rem}
-li{padding:.65rem}label:has(input:checked){text-decoration:line-through}
-</style><main>
-${content.trimIndent()}
-</main></html>"""
+private fun editPath(prompt:String,match:MatchResult):String?{
+    val prefix=prompt.take(match.range.first).trim().removePrefix("请").removePrefix("帮我")
+        .removePrefix("把").removePrefix("将").trim().removeSuffix("中的").removeSuffix("里").trim()
+    return Regex("""[A-Za-z0-9_./\p{L}-]+\.[A-Za-z0-9]+""").find(prefix)?.value
 }
 
 /** Offline protocol simulator. It returns tool calls and never accesses files itself. */
-fun localStep(history: JSONArray, editorPath:String?=null, kotlinTemplate: () -> String): JSONObject {
+fun localStep(history: JSONArray, editorPath:String?=null, available:Set<String>?=null, kotlinTemplate:(()->String)?=null): JSONObject {
+    val answer=localRequest(history,editorPath,available,kotlinTemplate)
+    val tool=answer.optJSONArray("tool_calls")?.optJSONObject(0)?.optJSONObject("function")?.optString("name")
+    if(available!=null && tool!=null && tool !in available)
+        return reply("当前工作区或权限未启用此工具："+(reviewTool(tool)?.title ?: tool)+"。请检查助手权限或所选工具链。")
+    return answer
+}
+
+private fun localRequest(history:JSONArray,editorPath:String?,available:Set<String>?,kotlinTemplate:(()->String)?):JSONObject {
     val turns = (0 until history.length()).map { history.getJSONObject(it) }
     val questionAt = turns.indexOfLast { it.optString("role") == "user" }
     if (questionAt < 0) return reply(localHelp)
     val prompt = turns[questionAt].optString("content").trim()
+    val paths=mutableMapOf<String,String>()
+    val reads=mutableMapOf<String,String>()
     val calls = mutableMapOf<String, String>()
     val results = mutableMapOf<String, String>()
     for (turn in turns.drop(questionAt + 1)) {
         turn.optJSONArray("tool_calls")?.let { pending ->
             for (i in 0 until pending.length()) {
                 val tool = pending.getJSONObject(i)
-                calls[tool.getString("id")] = tool.getJSONObject("function").getString("name")
+                val id=tool.getString("id")
+                val fn=tool.getJSONObject("function")
+                calls[id]=fn.getString("name")
+                if(calls[id]=="read_file")paths[id]=JSONObject(fn.getString("arguments")).getString("path")
             }
         }
         if (turn.optString("role") == "tool") {
             val name = calls[turn.optString("tool_call_id")] ?: continue
             val result = turn.optString("content")
-            if (result == "用户已拒绝") return reply("已停止。本次操作未执行。")
-            if (result.startsWith("失败：")) return reply(result)
+            if (!turn.optBoolean("aideToolSucceeded",true) || !turn.has("aideToolSucceeded") &&
+                (result=="用户已拒绝" || result.startsWith("失败：")))
+                return reply(if(result=="用户已拒绝")"已停止。本次操作未执行。" else result)
+            paths[turn.optString("tool_call_id")]?.let {reads[it]=result}
             results[name] = result
         }
     }
@@ -87,7 +75,27 @@ fun localStep(history: JSONArray, editorPath:String?=null, kotlinTemplate: () ->
         val code=prompt.drop(pythonPrefix.length).trim().removePrefix("```python\n").removeSuffix("\n```")
         return results[pythonTool]?.let(::reply) ?: call(pythonTool,JSONObject().put("code",code))
     }
-    if (isKotlinRunCommand(prompt)) return results["create_run_kotlin"]?.let(::reply) ?: call("create_run_kotlin")
+    if(prompt==helloPrompt)return reportStep(results,reads)
+    if(prompt==overviewPrompt)return results["list_files"]?.let {reply(localOverview(it))} ?: call("list_files")
+    if(prompt in setOf("查看助手能力","你能做什么","你能做什么？","/help")){
+        val groups=toolGroups.filterValues {group->group.any {available==null || it in available}}
+        return reply(localHelp+"\n\n本轮可用工具组（部分工具可能需要授权）\n"+groups.keys.joinToString(" · ").ifEmpty {"未开启"})
+    }
+    if(prompt==kotlinRunPrompt)return results["create_run_kotlin"]?.let(::reply) ?: call("create_run_kotlin")
+    // File contents are opaque. Words like "install", "build" or "待办" inside a note are never commands.
+    val explicit=writePattern.matchEntire(prompt)
+    if(explicit!=null){
+        results["write_file"]?.let {return reply(it)}
+        val path=explicit.groupValues[1]
+        val names=results["list_files"] ?: return call("list_files")
+        if(path in names.lines() && path !in reads)return call("read_file",JSONObject().put("path",path))
+        return call("write_file",JSONObject().put("path",path).put("content",explicit.groupValues[2]))
+    }
+    val readRequest=Regex("""(?:请|帮我|请帮我)?(?:查看|读取|打开|显示)\s*[「“"]?([A-Za-z0-9_./\p{L}-]+\.[A-Za-z0-9]+)[」”"]?[。]?""").matchEntire(prompt)
+    if(readRequest!=null){
+        val path=readRequest.groupValues[1]
+        return reads[path]?.let(::reply) ?: call("read_file",JSONObject().put("path",path))
+    }
     val verifyTap=Regex("""^(?:在)?沙箱点击[「“"](.+?)[」”"]并验证$""").matchEntire(prompt)
     if(verifyTap!=null){
         val tree=results["sandbox_inspect"] ?: return call("sandbox_inspect")
@@ -118,8 +126,9 @@ fun localStep(history: JSONArray, editorPath:String?=null, kotlinTemplate: () ->
     val search=Regex("""^(?:请)?(?:在项目中搜索|搜索项目内容|搜索源码|search)\s*[:：]?\s*(.+)$""",RegexOption.IGNORE_CASE).matchEntire(prompt)
     if(search!=null)return results["search_source"]?.let(::reply) ?: call("search_source",JSONObject().put("query",search.groupValues[1].trim().trim('「','」','“','”','"')))
     val editAndTest=replacePattern.find(prompt)
-    if(editAndTest!=null && "运行项目测试" in prompt){
-        val path=filePattern.find(prompt.substringBefore('「').substringBefore('“'))?.value ?: editorPath
+    if(editAndTest!=null && "运行项目测试" in prompt.substring(editAndTest.range.last+1)){
+        if(available!=null && "run_project_tests" !in available)return reply("当前工具链不支持项目测试，未修改文件。")
+        val path=editPath(prompt,editAndTest) ?: editorPath
             ?: return reply("请指定源码路径，或打开文件后从工作区浮窗发送。")
         results["run_project_tests"]?.let{return reply(results["replace_at"].orEmpty()+"\n"+it)}
         if("replace_at" in results)return call("run_project_tests")
@@ -129,60 +138,28 @@ fun localStep(history: JSONArray, editorPath:String?=null, kotlinTemplate: () ->
         return call("replace_at",JSONObject().put("path",path).put("line",hit.line).put("column",hit.column)
             .put("before",before).put("after",editAndTest.groupValues[2]))
     }
-    if(Regex("^(?:请|帮我|请帮我)?(?:运行|执行|跑|重试|查看|读取|检查|上次|最近|run|read|show).*(?:测试|\\btests?\\b)",RegexOption.IGNORE_CASE).containsMatchIn(prompt)){
+    if(editAndTest==null && Regex("^(?:请|帮我|请帮我)?(?:运行|执行|跑|重试|查看|读取|检查|上次|最近|run|read|show).*(?:测试|\\btests?\\b)",RegexOption.IGNORE_CASE).containsMatchIn(prompt)){
         val tool=if(Regex("运行|执行|跑|重试|\\brun\\b",RegexOption.IGNORE_CASE).containsMatchIn(prompt))"run_project_tests" else "read_test_results"
         return results[tool]?.let(::reply) ?: call(tool)
     }
-    if (listOf("发布配置","构建日志","构建状态","发布设置").any { it in prompt }) {
+    if (editAndTest==null && listOf("发布配置","构建日志","构建状态","发布设置").any { it in prompt }) {
         return results["inspect_release"]?.let { reply(it) } ?: call("inspect_release")
     }
-    results["install_apk"]?.let { return reply(it) }
-    results["gradle_build"]?.let { return reply(it) }
-    val wantsInstall = Regex("安装|试运行|install", RegexOption.IGNORE_CASE).containsMatchIn(prompt) &&
-        !Regex("不要安装|无需安装|安装包").containsMatchIn(prompt)
-    val builder = if (Regex("Gradle|Kotlin", RegexOption.IGNORE_CASE).containsMatchIn(prompt)) "gradle_build" else "build_apk"
-    val written = results["write_file"]
-    val built = results["build_apk"]
-    if (built != null && wantsInstall) return call("install_apk")
-    if (built != null) return reply(built + "。可到产出页导出安装包。")
-    val explicit = writePattern.find(prompt)
-    val kotlinCounter = prompt.contains("Kotlin",true) && ("计数器" in prompt || prompt.contains("counter",true))
-    val nativeCounter = "原生" in prompt && "计数器" in prompt
-    val path = explicit?.groupValues?.get(1) ?: filePattern.find(prompt)?.value ?: if(kotlinCounter) kotlinEntry else if(nativeCounter) "Preview.java" else "index.html"
-    val wantsBuild = buildPattern.containsMatchIn(prompt) && !Regex("不要(构建|打包)|无需(构建|打包)").containsMatchIn(prompt)
-    if (written != null) return if (wantsBuild || wantsInstall) call(builder) else reply(written + "。")
-    val replacement = replacePattern.find(prompt)
-    val title = titlePattern.find(prompt)?.groupValues?.get(1)?.trim()
-    val todo = "待办" in prompt || "todo" in prompt.lowercase()
-    val counter = "计数器" in prompt
-    val edit = explicit != null || replacement != null || title != null || todo || counter || kotlinCounter
-    if (edit) {
-        val listing = results["list_files"] ?: return call("list_files")
-        val exists = path in listing.lines()
-        val pathArgs = JSONObject().put("path", path)
-        val previous = if (exists) results["read_file"] ?: return call("read_file", pathArgs) else ""
-        val next = when {
-            explicit != null -> explicit.groupValues[2]
-            replacement != null -> {
-                val from = replacement.groupValues[1]
-                if (!previous.contains(from)) return reply("文件中没有找到「" + from + "」。请核对要替换的文字。")
-                previous.replace(from, replacement.groupValues[2])
-            }
-            kotlinCounter -> kotlinTemplate().replace("Kotlin 手记","掌上计数器").replace("记录灵感","加一")
-            nativeCounter -> nativeStarter
-            todo || counter -> examplePage(todo)
-            title != null -> {
-                val heading = Regex("""(<h1\b[^>]*>).*?(</h1>)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                if (!heading.containsMatchIn(previous)) return reply("页面中没有找到一级标题，请指定要替换的文字。")
-                heading.replace(previous) { it.groupValues[1] + htmlText(title) + it.groupValues[2] }
-            }
-            else -> return reply(localHelp)
+    val command=replacePattern.replace(prompt,"")
+    val path=if(editAndTest==null)filePattern.find(command)?.value else editPath(prompt,editAndTest)
+    if(editAndTest!=null){
+        val target=path ?: editorPath ?: return reply("请指定需要修改的文件。")
+        val written=results["write_file"]
+        if(written==null){
+            val args=JSONObject().put("path",target)
+            val contents=reads[target] ?: return call("read_file",args)
+            val before=editAndTest.groupValues[1]
+            if(!contents.contains(before))return reply("文件中没有找到「"+before+"」。请核对要替换的文字。")
+            return call("write_file",args.put("content",contents.replace(before,editAndTest.groupValues[2])))
         }
-        return call("write_file", pathArgs.put("content", next))
     }
-    if (wantsBuild) return call(builder)
-    if (wantsInstall) return call("install_apk")
-    if (Regex("查看|读取|打开|显示").containsMatchIn(prompt) && filePattern.containsMatchIn(prompt)) {
+    localPreviewStep(command,path,results,available,kotlinTemplate)?.let {return it}
+    if (Regex("查看|读取|打开|显示").containsMatchIn(prompt) && path!=null) {
         return results["read_file"]?.let { reply(it) } ?: call("read_file", JSONObject().put("path", path))
     }
     if (Regex("列出|文件列表|项目文件|有哪些文件|目录").containsMatchIn(prompt)) {

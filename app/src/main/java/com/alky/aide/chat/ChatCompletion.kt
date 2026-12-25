@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -50,8 +52,10 @@ internal class CompletionSession(private val predict:suspend (CompletionQuery)->
     private var followUp by mutableStateOf(false)
     private var last:CompletionQuery?=null
     private var predicted=""
+    private var rejected by mutableStateOf<CompletionQuery?>(null)
 
     fun reset(){
+        rejected=null
         turn=null
         followUp=false
         last=null
@@ -70,6 +74,11 @@ internal class CompletionSession(private val predict:suspend (CompletionQuery)->
 
     fun edited(){followUp=false}
 
+    fun dismissInline(prefix:String){
+        rejected=CompletionQuery(prefix,turn)
+        last=null
+        predicted=""
+    }
     fun dismissFollowUp(){
         followUp=false
         if(last?.prefix==""){
@@ -81,7 +90,7 @@ internal class CompletionSession(private val predict:suspend (CompletionQuery)->
     fun query(value:TextFieldValue,focused:Boolean):CompletionQuery?{
         if(!value.selection.collapsed || value.selection.end!=value.text.length || value.composition!=null)return null
         if(value.text.isEmpty())return if(followUp)CompletionQuery("",turn) else null
-        return if(focused && canSuggest(value.text))CompletionQuery(value.text,turn) else null
+        return if(focused && canSuggest(value.text))CompletionQuery(value.text,turn).takeUnless {it==rejected} else null
     }
 
     fun cached(query:CompletionQuery):String?{
@@ -161,6 +170,12 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     val session=LocalCompletions.current
     var focused by remember {mutableStateOf(false)}
     val value=draft.field
+    val focus=remember {FocusRequester()}
+    val keyboard=LocalSoftwareKeyboardController.current
+    fun typeHere(){
+        focus.requestFocus()
+        keyboard?.show()
+    }
     RecoverDraftIme(focused,value.text)
     val suffix=inlineSuggestion(session,value,focused)
     val colors=MaterialTheme.colorScheme
@@ -177,11 +192,12 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     val touch=LocalTouch.current
     val sweep=if(fill.request==null)Modifier else promptFillEffect(fill,value.text,layout,colors.primary,grey)
     val accept by rememberUpdatedState {
-        if(suffix.isNotEmpty() && fill.request==null){
+        if(suffix.isNotEmpty() && draft.field==value && fill.request==null){
             val next=(value.text+suffix).take(draft.limit)
             if(next.length>value.text.length){
                 fill.start(next,from=value.text.length)
                 touch?.play(TouchCue.SelectText)
+                session?.edited()
                 draft.change(TextFieldValue(next,TextRange(next.length)))
             }
         }
@@ -206,7 +222,11 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
                 }
                 if(hit){
                     down.consume()
-                    waitForUpOrCancellation(PointerEventPass.Initial)?.let {it.consume();accept()}
+                    waitForUpOrCancellation(PointerEventPass.Initial)?.let {
+                        it.consume()
+                        session?.dismissInline(value.text)
+                        typeHere()
+                    }
                 }
             }
         }
@@ -214,12 +234,15 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     val selection=if(folded || movingQueueDraft())TextSelectionColors(Color.Transparent,Color.Transparent)
         else LocalTextSelectionColors.current
     CompositionLocalProvider(LocalTextSelectionColors provides selection){
-        BasicTextField(value,draft.change,modifier.queueDraftMotion().onFocusChanged {focused=it.isFocused}
+        BasicTextField(value,draft.change,modifier.queueDraftMotion().focusRequester(focus).onFocusChanged {focused=it.isFocused}
             .semantics {contentDescription=label}.then(interaction),
             maxLines=maxLines,textStyle=chatBody().copy(color=colors.onSurface),cursorBrush=SolidColor(colors.primary),
             visualTransformation=transformation,onTextLayout={layout=it},
             decorationBox={inner->Box(Modifier.sendField().then(sweep)){
-                inner()
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.weight(1f)){inner()}
+                    if(inline.isNotEmpty())FillDraftButton(true){accept()}
+                }
                 val empty=value.text.isEmpty()
                 AnimatedVisibility(empty,enter=fadeIn(tween(145))+slideInVertically(tween(180)){it/6},
                     exit=if(fill.request!=null)ExitTransition.None else fadeOut(tween(70))+slideOutVertically(tween(85)){-it/3}){
@@ -231,9 +254,12 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
                             fadeOut(tween(105)) using SizeTransform(clip=false){_,_->tween(190)}
                     },label="后续联想"){suggestion->
                         if(suggestion.isEmpty())ChatSwap(hint){text->Text(text,style=chatBody(),color=colors.onSurfaceVariant,maxLines=1)}
-                        else FollowUp(suggestion,grey,maxLines,empty && suggestion==suffix,{accept()}){
-                            touch?.play(TouchCue.Close)
+                        else FollowUp(suggestion,grey,maxLines,empty && suggestion==suffix,{
+                            accept()
+                        }){
+                            touch?.play(TouchCue.Open)
                             session?.dismissFollowUp()
+                            typeHere()
                         }
                     }
                 }
@@ -241,37 +267,43 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     }
 }
 
-// Put the dismiss button after the last line. Reserving a column beside
+@Composable private fun FillDraftButton(active:Boolean,accept:()->Unit){
+    Box(Modifier.size(36.dp,28.dp).clickable(enabled=active,role=Role.Button,onClick=accept),
+        contentAlignment=Alignment.Center){
+        Glyph("fillDraft",18,"填入建议",MaterialTheme.colorScheme.primary)
+    }
+}
+
+// Put the insert button after the last line. Reserving a column beside
 // every line makes wrapped words jump when the suggestion is accepted.
 @Composable private fun FollowUp(text:String,grey:Color,maxLines:Int,active:Boolean,
-    accept:()->Unit,dismiss:()->Unit){
+    accept:()->Unit,type:()->Unit){
     val style=chatBody()
     val measure=rememberTextMeasurer(cacheSize=1)
     Layout(content={
-        Text(text,Modifier.clickable(enabled=active,interactionSource=null,indication=null,onClick=accept),
+        Text(text,Modifier.clickable(enabled=active,interactionSource=null,indication=null,onClickLabel="清除建议并输入",onClick=type),
             style=style,color=grey,maxLines=maxLines,overflow=TextOverflow.Ellipsis)
-        Box(Modifier.size(32.dp,22.dp).clickable(enabled=active,onClick=dismiss),
-            contentAlignment=Alignment.Center){Glyph("close",15,"清除本次联想",grey)}
+        FillDraftButton(active,accept)
     }){items,limits->
         val loose=limits.copy(minWidth=0,minHeight=0)
-        val close=items[1].measure(loose)
+        val insert=items[1].measure(loose)
         val natural=measure.measure(text,style=style,maxLines=maxLines,constraints=loose)
         val last=natural.lineCount-1
         val rtl=natural.getParagraphDirection(natural.getLineStart(last))==ResolvedTextDirection.Rtl
         val edge=if(rtl)natural.getLineLeft(last) else natural.getLineRight(last)
         val free=if(rtl)edge else limits.maxWidth-edge
-        val reserve=natural.didOverflowHeight || free<close.width
-        val label=items[0].measure(if(reserve)loose.copy(maxWidth=(limits.maxWidth-close.width).coerceAtLeast(0)) else loose)
+        val reserve=natural.didOverflowHeight || free<insert.width
+        val label=items[0].measure(if(reserve)loose.copy(maxWidth=(limits.maxWidth-insert.width).coerceAtLeast(0)) else loose)
         val x=when {
             reserve -> if(rtl)0 else label.width
-            rtl -> edge.roundToInt()-close.width
+            rtl -> edge.roundToInt()-insert.width
             else -> edge.roundToInt()
         }
-        val height=maxOf(label.height,close.height,limits.minHeight)
-        val width=maxOf(label.width+(if(reserve)close.width else 0),x+close.width,limits.minWidth)
+        val height=maxOf(label.height,insert.height,limits.minHeight)
+        val width=maxOf(label.width+(if(reserve)insert.width else 0),x+insert.width,limits.minWidth)
         layout(width.coerceAtMost(limits.maxWidth),height){
-            label.place(if(reserve && rtl)close.width else 0,(height-label.height)/2)
-            close.place(x,height-close.height)
+            label.place(if(reserve && rtl)insert.width else 0,(height-label.height)/2)
+            insert.place(x,height-insert.height)
         }
     }
 }

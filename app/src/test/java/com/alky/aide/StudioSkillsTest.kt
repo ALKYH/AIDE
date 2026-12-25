@@ -8,6 +8,8 @@ import org.junit.Test
 class StudioSkillsTest {
     @Test fun offlineSkillsRequestTheirDeclaredOperations() {
         val expected=mapOf(
+            "/overview" to listOf("list_files"),
+            "/hello" to listOf("list_files","read_file","write_file","read_file"),
             "/sandbox-inspect" to listOf("sandbox_inspect"),
             "/sandbox-frame" to listOf("sandbox_frame"),
             "/test" to listOf("run_project_tests"),
@@ -28,8 +30,8 @@ class StudioSkillsTest {
                 assertTrue(function in skill.tools)
                 actions+=function
                 val output=when(function) {
-                    "list_files" -> "index.html\nstyle.css"
-                    "read_file" -> "<h1>My app</h1>"
+                    "list_files" -> "index.html\nstyle.css\ntasks.md"
+                    "read_file" -> if(skill.command=="/hello")helloTasks else "<h1>My app</h1>"
                     else -> "完成"
                 }
                 history.put(msg("tool",output).put("tool_call_id",call.getString("id")))

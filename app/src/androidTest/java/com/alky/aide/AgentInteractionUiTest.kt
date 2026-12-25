@@ -211,16 +211,16 @@ class AgentInteractionUiTest {
                 assertEquals("全部通过",requests.last().turn?.reply)
                 assertEquals("",input)
             }
-            ui.onNodeWithContentDescription("清除本次联想").performTouchInput {click()}
+            ui.onNodeWithText("展示测试结果",useUnmergedTree=true).performTouchInput {click()}
             ui.mainClock.advanceTimeBy(1300)
-            ui.onNodeWithContentDescription("清除本次联想").assertDoesNotExist()
+            ui.onNodeWithContentDescription("填入建议").assertDoesNotExist()
             ui.runOnIdle {
                 assertEquals("",input)
                 assertEquals(2,requests.size)
                 session.completed("执行测试","复测通过")
             }
             ui.mainClock.advanceTimeBy(900)
-            field.performTouchInput {click(androidx.compose.ui.geometry.Offset(20f,centerY))}
+            ui.onNodeWithContentDescription("填入建议",useUnmergedTree=true).performTouchInput {click()}
             ui.runOnIdle {assertEquals("展示测试结果",input)}
         }
     }
@@ -914,8 +914,22 @@ class AgentInteractionUiTest {
             ui.onNodeWithContentDescription("语音输入").assertIsDisplayed()
             ui.onNodeWithText("网格").performClick()
             assertFalse(question.answer.isCompleted)
-            ui.onNode(hasSetTextAction()).performTextReplacement("grid with labels")
-            ui.onNodeWithText("提交回答").performClick()
+            val field=ui.onNode(hasSetTextAction())
+            field.assertTextContains("网格").performTextReplacement("grid with labels")
+            field.assertTextContains("grid with labels")
+            // The system IME resizes the sheet outside Compose's test clock.
+            // Click once, after the button stops moving in window coordinates.
+            val submit=ui.onNodeWithText("提交回答")
+            var position=submit.fetchSemanticsNode().boundsInWindow
+            var since=android.os.SystemClock.uptimeMillis()
+            ui.waitUntil(5000){
+                val current=submit.fetchSemanticsNode().boundsInWindow
+                val now=android.os.SystemClock.uptimeMillis()
+                if(position!=current){position=current;since=now}
+                now-since>=350L
+            }
+            submit.assertIsEnabled().assertIsDisplayed().performClick()
+            ui.waitForIdle()
             assertTrue(question.answer.isCompleted)
             assertEquals("grid with labels",runBlocking { question.answer.await() })
         }

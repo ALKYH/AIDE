@@ -81,7 +81,7 @@ class ToolchainPanelTest {
             scenario.onActivity {activity->activity.setContent {
                 AideTheme(context.getSharedPreferences("test-toolchain",0),false){
                     Box(Modifier.height(460.dp)){
-                        PipelinePage(BuildTemplate.Debug,true,true,{},TerminalSource("构建"),
+                        PipelinePage(BuildTemplate.Debug,true,true,{},"",
                             picker={SettingsInfo("工具链","Android")},
                             identity={Spacer(Modifier.height(360.dp))},selectSdk={SettingsInfo("编译 SDK","37.2")},
                             configure={Field(version,{version=it},"版本号")},

@@ -42,8 +42,10 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositing
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -54,6 +56,58 @@ internal val dockLensInset = 5.dp
 private data class Destination(val tab: Int, val label: String, val icon: String)
 private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"产出","release"),
     Destination(0,"对话","chat"), Destination(3,"设置","settings"))
+
+// Use the larger row as the coordinate system until the transition finishes.
+// There is no per-frame text remeasure or shader resize. Both project trees
+// derive the same positions from the owner's clock at the handoff.
+private class DockTransfer(clock:WorkspaceMotion,items:List<Destination>,rtl:Boolean){
+    private val from=clock.fromOutput
+    private val to=clock.toOutput
+    private val direction=if(rtl)-1f else 1f
+    private val output=items.indexOfFirst {it.tab==2}
+    private val ratio=items.size.toFloat()/(items.size-1)
+    private val progress=derivedStateOf {clock.fraction.value.coerceIn(0f,1f).ease()}
+    private val collapsed=derivedStateOf {
+        when {from==to->0f;from->progress.value;else->1f-progress.value}
+    }
+    // The second slot closes towards the seam between workspace and chat.
+    private fun shift(index:Int):Float {
+        val center=index+.5f
+        val compact=when {index<output->center;index==output->index.toFloat();else->center-1f}
+        return compact*ratio-center
+    }
+    private fun slot(items:List<Destination>,tab:Int,hasOutput:Boolean):Float{
+        val i=items.indexOfFirst {it.tab==tab}.coerceAtLeast(0)
+        return if(hasOutput || output<0)i.toFloat() else i+shift(i)
+    }
+    private val first=slot(items,clock.fromTab,from)
+    private val travel=slot(items,clock.toTab,to)-first
+    private val idle=mutableFloatStateOf(0f)
+    val selected=derivedStateOf(structuralEqualityPolicy()) {
+        if(clock.fromTab==clock.toTab || progress.value<.45f)clock.fromTab else clock.toTab
+    }
+    val lens=DockMotion(derivedStateOf {first+travel*progress.value},derivedStateOf {
+        val p=progress.value
+        direction*travel.coerceIn(-.65f,.65f)*4f*p*(1f-p)
+    },idle,idle,rtl,derivedStateOf {1f+(ratio-1f)*collapsed.value})
+
+    fun item(index:Int,material:Boolean=false):Modifier {
+        if(from==to)return Modifier
+        val offset=shift(index)*direction
+        return Modifier.graphicsLayer {
+            val amount=collapsed.value
+            // Material NavigationBar has an 8 dp gap between its weighted items.
+            translationX=offset*amount*(size.width+if(material)8.dp.toPx() else 0f)
+            if(index==output){
+                val visible=(1f-amount*1.55f).coerceIn(0f,1f)
+                alpha=visible.ease()
+                scaleX=.46f+.54f*visible
+                scaleY=scaleX
+                translationY=(1f-visible)*size.height*.32f
+            }
+        }
+    }
+}
 
 @Composable private fun dockHeight():androidx.compose.ui.unit.Dp {
     val display=LocalDisplay.current
@@ -78,14 +132,18 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     val navBars=WindowInsets.navigationBars
     val keyboard = WindowInsets.ime.getBottom(density) > navBars.getBottom(density)
     val touch=LocalTouch.current
+    val clock=LocalWorkspaceMotion.current?.takeIf {it.active}
     fun pick(index:Int){
-        if(index==tab)return
+        if(index==tab || clock!=null)return
         touch?.play(TouchCue.Detent)
         navigate(index)
     }
     val display=LocalDisplay.current
     val glass=display.style==VisualStyle.GLASS
-    val items=remember(showOutput){destinations.filter {showOutput || it.tab!=2}}
+    val withOutput=if(clock==null)showOutput else clock.fromOutput || clock.toOutput
+    val items=remember(withOutput){destinations.filter {withOutput || it.tab!=2}}
+    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+    val transfer=if(clock==null)null else remember(clock,items,rtl){DockTransfer(clock,items,rtl)}
     val height=dockHeight()
     val inset=dockInset(height)
     // A single progress value keeps the composer and all three dock styles together.
@@ -145,11 +203,16 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
             CompositionLocalProvider(LocalContentColor provides scheme.onSurface,
                 LocalDockInset provides if (keyboard || hideDock) 0.dp else inset*reveal.value) { page() }
         }
-        val selectedIndex=items.indexOfFirst {it.tab==tab}.coerceAtLeast(0)
-        val lens=if(glass && liveDock)rememberDockMotion(selectedIndex,items.size,dockLensInset){i->pick(items[i].tab)} else null
+        val highlighted=transfer?.selected?.value ?: tab
+        val selectedIndex=items.indexOfFirst {it.tab==highlighted}.coerceAtLeast(0)
+        val lens=when {
+            !glass || !liveDock->null
+            transfer!=null->transfer.lens to Modifier
+            else->rememberDockMotion(selectedIndex,items.size,dockLensInset){i->pick(items[i].tab)}
+        }
         val tracked=lens?.first
         val resting=remember(tracked,selectedIndex){derivedStateOf {
-            tracked!=null && tracked.held.value==0f && tracked.bend.value==0f &&
+            transfer==null && tracked!=null && tracked.held.value==0f && tracked.bend.value==0f &&
                 tracked.position.value==selectedIndex.toFloat()
         }}
         val dockMotion=Modifier.align(Alignment.BottomCenter)
@@ -165,8 +228,9 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
             if(display.style==VisualStyle.MATERIAL3){
                 CompositionLocalProvider(LocalRippleConfiguration provides null){
                     NavigationBar(modifier=bar,windowInsets=WindowInsets(0,0,0,0)){
-                        items.forEach {item->
-                            NavigationBarItem(selected=item.tab==tab,onClick={pick(item.tab)},
+                        items.forEachIndexed {i,item->
+                            NavigationBarItem(selected=item.tab==highlighted,onClick={pick(item.tab)},
+                                modifier=transfer?.item(i,material=true) ?: Modifier,
                                 icon={Glyph(item.icon,23,description=if(display.navLabels)null else item.label)},
                                 label=if(display.navLabels){{Text(item.label,maxLines=1)}} else null)
                         }
@@ -174,11 +238,12 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                 }
             } else {
                 Row(bar.shadow(6.dp,RectangleShape).background(scheme.surface).selectableGroup()){
-                    items.forEach {item->
-                        val selected=item.tab==tab
+                    items.forEachIndexed {i,item->
+                        val selected=item.tab==highlighted
                         val ink by animateColorAsState(if(selected)scheme.primary else scheme.onSurfaceVariant,tween(170),label="导航颜色")
                         val underline=animateFloatAsState(if(selected)1f else 0f,tween(180),label="导航选中")
-                        Box(Modifier.weight(1f).fillMaxHeight().selectable(selected,interactionSource=null,indication=null,role=Role.Tab){pick(item.tab)}){
+                        Box(Modifier.weight(1f).fillMaxHeight().then(transfer?.item(i) ?: Modifier)
+                            .selectable(selected,interactionSource=null,indication=null,role=Role.Tab){pick(item.tab)}){
                             Spacer(Modifier.align(Alignment.TopCenter).width(32.dp).height(2.dp)
                                 .graphicsLayer {scaleX=underline.value;alpha=underline.value}.background(scheme.primary))
                             Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally){
@@ -247,7 +312,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                     }
                     Row(Modifier.fillMaxSize().selectableGroup().recordDockIcons(icons,motion,items.size)) {
                         items.forEachIndexed { i,item ->
-                            val selected = item.tab == tab
+                            val selected = item.tab == highlighted
                             val leading=if(i==0)dockLensInset else 0.dp
                             val trailing=if(i==items.lastIndex)dockLensInset else 0.dp
                             val ink by animateColorAsState(if(selected)scheme.onSurface else scheme.onSurfaceVariant,tween(170),label="玻璃导航颜色")
@@ -255,7 +320,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                             // Only the visible lens has a pill-shaped clip.
                             Column(Modifier.width(cell+leading+trailing).fillMaxHeight()
                                 .selectable(selected=selected, interactionSource=null, indication=null, role=Role.Tab, onClick={pick(item.tab)})
-                                .padding(start=leading,end=trailing),
+                                .padding(start=leading,end=trailing).then(transfer?.item(i) ?: Modifier),
                                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                                 Glyph(item.icon,if(display.navLabels)21 else 24,description=if(display.navLabels)null else item.label,tint=ink)
                                 if(display.navLabels)Text(item.label,style=MaterialTheme.typography.labelMedium,color=ink,maxLines=1)
@@ -326,9 +391,9 @@ internal fun DockBackdrop(scene:GraphicsLayer,optics:BackdropOptics,originOfScen
             val inset=dockLensInset.roundToPx().toFloat()
             Offset(-inset-motion.left(scene.size.width-2*inset,size.width),-inset)
         }
-        translate(offset.x,offset.y) {
-            drawLayer(scene)
-        }
+        val ratio=motion?.widthRatio ?: 1f
+        if(ratio==1f)translate(offset.x,offset.y){drawLayer(scene)}
+        else scale(1f/ratio,1f){translate(offset.x,offset.y){drawLayer(scene)}}
     })
 }
 

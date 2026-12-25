@@ -76,6 +76,9 @@ internal fun schemePath(path:String) {
     require(path.length in 1..256 && '\\' !in path && path.none(Char::isISOControl) &&
         path.split('/').none {it.isBlank() || it=="." || it==".." || it.equals(".git",true)}){"需要项目内相对文件路径："+path}
 }
+// A picker state, never an executable or a valid user scheme id.
+internal const val unboundScheme=":none"
+internal const val unboundTitle="按需选择"
 internal val builtinSchemes=listOf(
     ToolchainScheme("android","Android",SchemeEngine.Android,emptyList()),
     ToolchainScheme("python","Python 脚本",SchemeEngine.Python,listOf(SchemeStep("运行脚本",listOf("main.py")))),

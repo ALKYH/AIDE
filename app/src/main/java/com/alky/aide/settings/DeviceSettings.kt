@@ -15,61 +15,65 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.*
 import rikka.shizuku.Shizuku
 import java.io.File
 
+// Migrate the old browser choice once. Further installation/debugging changes
+// must not change the access mode of the file browser, or vice versa.
+@Composable private fun directoryPreference(settings:SharedPreferences):MutableState<String>{
+    val initial=remember(settings){DeviceMode.from(settings.getString("deviceMode",null)).name}
+    val selected=pref(settings,directoryModeKey,initial)
+    SideEffect {
+        if(!settings.contains(directoryModeKey))settings.edit().putString(directoryModeKey,initial).apply()
+    }
+    return selected
+}
+
+@Composable internal fun rememberDirectoryMode():DeviceMode {
+    val settings=LocalContext.current.getSharedPreferences("studio",0)
+    return DeviceMode.from(directoryPreference(settings).value)
+}
+
+@Composable internal fun DirectoryAccessSettings(settings:SharedPreferences){
+    var selected by directoryPreference(settings)
+    val mode=DeviceMode.from(selected)
+    var browsing by remember(mode){mutableStateOf(false)}
+    SettingsSection("目录提权"){
+        SettingsChoice("访问方式",DeviceMode.entries.map {it.title},mode.title,
+            summary="仅用于手动浏览目录，不会授予助手权限或更改安装方式"){title->
+            selected=DeviceMode.entries.first {it.title==title}.name
+        }
+        PanelSwap(mode){shown->Column {
+            if(shown==DeviceMode.STANDARD)SettingsInfo("标准访问","使用系统文件选择器或系统已授权的共享存储")
+            else{
+                DeviceAuthorization(shown,directory=true)
+                SettingsLink("files","浏览根目录",if(shown==DeviceMode.SHIZUKU)
+                    "只读 · 仅显示 ADB 用户可访问的目录" else "只读 · 使用 Root 授权查看目录列表"){browsing=true}
+            }
+        }}
+    }
+    if(browsing && mode!=DeviceMode.STANDARD)RootBrowser(mode){browsing=false}
+}
+
 @Composable internal fun DeviceSettings(settings:SharedPreferences) {
-    val context=LocalContext.current
-    val scope=rememberCoroutineScope()
+    directoryPreference(settings)
     var selected by pref(settings,"deviceMode",DeviceMode.STANDARD.name)
     val mode=DeviceMode.from(selected)
     var quick by pref(settings,"quickInstall","开")
     var launch by pref(settings,"launchInstalled","开")
     var logs by pref(settings,"deviceLogs","开")
-    var feedback by remember(mode){mutableStateOf("")}
-    var probing by remember(mode){mutableStateOf(false)}
-    var state by remember {mutableStateOf("")}
-    if(mode==DeviceMode.SHIZUKU)DisposableEffect(Unit) {
-        fun refresh(){state=DeviceAccess.brokerStatus()}
-        val received=Shizuku.OnBinderReceivedListener {refresh()}
-        val dead=Shizuku.OnBinderDeadListener {refresh()}
-        val permission=Shizuku.OnRequestPermissionResultListener {code,grant->
-            if(code==4201){refresh();feedback=if(grant==0)"授权成功" else "授权被拒绝"}
-        }
-        Shizuku.addBinderReceivedListenerSticky(received)
-        Shizuku.addBinderDeadListener(dead);Shizuku.addRequestPermissionResultListener(permission);refresh()
-        onDispose {Shizuku.removeBinderReceivedListener(received);Shizuku.removeBinderDeadListener(dead);Shizuku.removeRequestPermissionResultListener(permission)}
-    }
     SettingsSection("安装方式"){
-    SettingsChoice("运行方式",DeviceMode.entries.map {it.title},mode.title){title->selected=DeviceMode.entries.first {it.title==title}.name}
-    PanelSwap(mode){shown->Column {when(shown){
-        DeviceMode.STANDARD->SettingsInfo("安装确认","由 Android 系统显示安装提示")
-        DeviceMode.SHIZUKU->{
-            SettingsInfo("Shizuku 状态",state)
-            Column {
-                SettingsAction("请求授权",enabled=!state.startsWith("已授权")){runCatching {
-                    check(Shizuku.pingBinder() && !Shizuku.isPreV11()){"请先启动 Shizuku"}
-                    if(Shizuku.shouldShowRequestPermissionRationale())error("请在 Shizuku 的授权管理中允许 AIDE")
-                    Shizuku.requestPermission(4201)
-                }.onFailure {feedback=it.localizedMessage.orEmpty()}}
-                SettingsLink("device","打开 Shizuku"){runCatching {
-                    val manager=context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                    context.startActivity(manager ?: Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/download/")))
-                }.onFailure {feedback=it.localizedMessage.orEmpty()}}
-            }
+        SettingsChoice("运行方式",DeviceMode.entries.map {it.title},mode.title){title->
+            selected=DeviceMode.entries.first {it.title==title}.name
         }
-        DeviceMode.ROOT->{
-            var showRoot by remember {mutableStateOf(false)}
-            if(showRoot)RootBrowser {showRoot=false}
-            SettingsAction("浏览根目录","只读 · 不会将系统文件加入项目或发送给助手"){showRoot=true}
-            SettingsInfo("授权服务","Root Shizuku、Sui 或设备的 su 管理器")
-            SettingsAction(if(probing)"正在检测…" else "检测 Root 授权",enabled=!probing){probing=true;scope.launch {
-                try {feedback=DeviceAccess.verifyRoot(context)}catch(e:Exception){feedback="Root 不可用 · "+e.localizedMessage}
-                finally {probing=false}
-            }}
-        }
-    }}}
+        PanelSwap(mode){shown->Column {
+            if(shown==DeviceMode.STANDARD)SettingsInfo("安装确认","由 Android 系统显示安装提示")
+            else DeviceAuthorization(shown,directory=false)
+        }}
     }
     PanelExpansion(mode!=DeviceMode.STANDARD){
         SettingsSection("项目调试"){
@@ -78,7 +82,77 @@ import java.io.File
             ToggleRow("项目运行日志",logs=="开"){logs=if(it)"开" else "关"}
         }
     }
-    if(feedback.isNotEmpty())SettingsCard {SettingsInfo("检测结果",feedback)}
+}
+
+@Composable private fun DeviceAuthorization(mode:DeviceMode,directory:Boolean){
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    val requestCode=if(directory)4202 else 4201
+    var feedback by remember(mode){mutableStateOf("")}
+    var probing by remember(mode){mutableStateOf(false)}
+    var status by remember {mutableStateOf("")}
+    var linked by remember {mutableStateOf(false)}
+    var authorized by remember {mutableStateOf(false)}
+    DisposableEffect(lifecycle,mode,requestCode) {
+        fun refresh(){
+            linked=runCatching {Shizuku.pingBinder()}.getOrDefault(false)
+            authorized=runCatching {DeviceAccess.brokerReady()}.getOrDefault(false)
+            status=DeviceAccess.brokerStatus()
+        }
+        val received=Shizuku.OnBinderReceivedListener {refresh();feedback=""}
+        val dead=Shizuku.OnBinderDeadListener {
+            refresh()
+            feedback="服务已断开。重新启动 Shizuku 后若仍未连接，请重新打开 AIDE。"
+        }
+        val permission=Shizuku.OnRequestPermissionResultListener {code,grant->
+            if(code==requestCode){refresh();feedback=if(grant==0)"" else "授权被拒绝，请在 Shizuku 中允许 AIDE"}
+        }
+        val observer=LifecycleEventObserver {_,event->if(event==Lifecycle.Event.ON_RESUME)refresh()}
+        lifecycle.addObserver(observer)
+        Shizuku.addBinderReceivedListenerSticky(received)
+        Shizuku.addBinderDeadListener(dead)
+        Shizuku.addRequestPermissionResultListener(permission)
+        refresh()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            Shizuku.removeBinderReceivedListener(received)
+            Shizuku.removeBinderDeadListener(dead)
+            Shizuku.removeRequestPermissionResultListener(permission)
+        }
+    }
+    if(mode==DeviceMode.SHIZUKU || linked){
+        SettingsInfo("Shizuku 状态",if(!linked && directory)"未连接。请启动 Shizuku，若已重启服务请重新打开 AIDE。" else status)
+        if(!authorized)SettingsAction("请求 Shizuku 授权"){
+            runCatching {
+                check(Shizuku.pingBinder() && !Shizuku.isPreV11()){"请先启动 Shizuku"}
+                if(Shizuku.shouldShowRequestPermissionRationale())error("请在 Shizuku 的授权管理中允许 AIDE")
+                Shizuku.requestPermission(requestCode)
+            }.onFailure {feedback=it.localizedMessage.orEmpty()}
+        }
+    }
+    if(mode==DeviceMode.SHIZUKU){
+        if(directory && authorized && DeviceAccess.rootBroker())
+            SettingsInfo("当前为 Root 服务","请在访问方式中明确选择 Root，或将 Shizuku 切换为 ADB 模式")
+        SettingsLink("device","打开 Shizuku"){runCatching {
+            val manager=context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            context.startActivity(manager ?: Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/download/")))
+        }.onFailure {feedback=it.localizedMessage.orEmpty()}}
+    }else{
+        SettingsAction(if(probing)"正在检测…" else "请求并验证 Root 授权",
+            "通过已授权的 Root Shizuku、Sui 或设备的 su 管理器验证 UID 0",enabled=!probing){
+            probing=true
+            feedback=""
+            scope.launch {
+                try {feedback=DeviceAccess.verifyRoot(context)}
+                catch(e:CancellationException){throw e}
+                catch(e:java.io.IOException){feedback="未找到可用的 su。请检查 Root 管理器，或在启动 Root Shizuku 后重新打开 AIDE。"}
+                catch(e:Exception){feedback="Root 不可用 · "+e.localizedMessage}
+                finally {probing=false}
+            }
+        }
+    }
+    if(feedback.isNotEmpty())SettingsInfo("授权结果",feedback)
 }
 
 @Composable internal fun ProjectLogButton(ws:Workspace,file:File,mode:DeviceMode){

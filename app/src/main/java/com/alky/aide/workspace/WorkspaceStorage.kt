@@ -45,7 +45,10 @@ internal object WorkspaceStorage {
         val legacy=File(privateProjectDir(ctx,id),"workspace")
         val store=prefs(ctx)
         store.getString("root.$id",null)?.let {return File(it)}
-        val mode=if(legacy.isDirectory) internal else default(ctx)
+        // Global mode needs private bookkeeping only. Never create an empty
+        // checkout in the user's custom project directory for it.
+        val device=ctx.getSharedPreferences(projectPrefs(id),0).getString("projectType","")==deviceType
+        val mode=if(legacy.isDirectory || device) internal else default(ctx)
         val target=if(legacy.isDirectory)legacy else File(base(ctx,mode),"$id/workspace")
         check(store.edit().putString("root.$id",target.path).putString("mode.$id",mode).commit())
         return target

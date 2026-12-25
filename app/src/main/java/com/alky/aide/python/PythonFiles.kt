@@ -16,10 +16,11 @@ import java.util.zip.GZIPOutputStream
 internal class PythonFiles(private val directory: File, project: String) {
     private val snapshot = File(directory, (if (project == "default") project else UUID.fromString(project).toString()) + ".gz")
     private val variables = File(directory, snapshot.nameWithoutExtension + ".env")
+    private val modules = File(directory, snapshot.nameWithoutExtension + ".modules")
     private val pending = File(directory, ".pending")
 
     fun usedBytes() = directory.listFiles()?.sumOf { it.length() } ?: 0L
-    fun projectBytes() = snapshot.length() + variables.length()
+    fun projectBytes() = snapshot.length() + variables.length() + modules.length()
 
     fun environmentText(): String {
         if (!variables.exists()) return ""
@@ -33,11 +34,10 @@ internal class PythonFiles(private val directory: File, project: String) {
         else commit(variables, text.toByteArray())
     }
 
-    fun read(): JSONArray {
-        if (!snapshot.isFile) return JSONArray()
-        check(snapshot.length() <= MAX_RECORD) { "Python 快照过大" }
+    private fun unpack(file:File):String {
+        check(file.length() <= MAX_RECORD) { "Python 快照过大" }
         val json = ByteArrayOutputStream()
-        GZIPInputStream(snapshot.inputStream()).use { input ->
+        GZIPInputStream(file.inputStream()).use { input ->
             val buffer = ByteArray(8192)
             while (true) {
                 val n = input.read(buffer)
@@ -46,7 +46,26 @@ internal class PythonFiles(private val directory: File, project: String) {
                 json.write(buffer, 0, n)
             }
         }
-        return validated(JSONArray(json.toString("UTF-8")), MAX_QUOTA)
+        return json.toString("UTF-8")
+    }
+
+    fun read(): JSONArray = if(snapshot.isFile)validated(JSONArray(unpack(snapshot)),MAX_QUOTA) else JSONArray()
+
+    fun libraries():Map<String,String>{
+        if(!modules.isFile)return emptyMap()
+        val data=JSONObject(unpack(modules))
+        return PythonModules.validate(data.keys().asSequence().associateWith {data.getString(it)})
+    }
+
+    fun install(added:Map<String,String>){
+        val merged=PythonModules.merge(libraries(),added)
+        pack(modules,JSONObject(merged).toString().toByteArray())
+    }
+
+    fun remove(name:String){
+        val next=PythonModules.without(libraries(),name)
+        if(next.isEmpty()) Files.deleteIfExists(modules.toPath())
+        else pack(modules,JSONObject(next).toString().toByteArray())
     }
 
     fun write(files: JSONArray, quota: Int) {
@@ -57,11 +76,14 @@ internal class PythonFiles(private val directory: File, project: String) {
             Files.deleteIfExists(snapshot.toPath())
             return
         }
-        val bytes = clean.toString().toByteArray()
+        pack(snapshot,clean.toString().toByteArray())
+    }
+
+    private fun pack(file:File,bytes:ByteArray){
         check(bytes.size <= MAX_RECORD)
         val packed = ByteArrayOutputStream()
         GZIPOutputStream(packed).use { it.write(bytes) }
-        commit(snapshot, packed.toByteArray())
+        commit(file, packed.toByteArray())
     }
 
     private fun commit(target: File, bytes: ByteArray) {
@@ -85,6 +107,7 @@ internal class PythonFiles(private val directory: File, project: String) {
         else {
             Files.deleteIfExists(snapshot.toPath())
             Files.deleteIfExists(variables.toPath())
+            Files.deleteIfExists(modules.toPath())
             Files.deleteIfExists(pending.toPath())
         }
     }

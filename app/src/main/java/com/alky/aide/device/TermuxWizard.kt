@@ -94,8 +94,6 @@ fun TermuxWizard(ws:Workspace,sdk:String,actionLabel:String="安装 SDK 和工�
         else->"等待检测"
     }
     val current=details.takeIf {allowed && checkedSdk==sdk}.orEmpty()
-    val source=TerminalSource("构建环境",listOf(summary,current).filter(String::isNotBlank).joinToString("\n"),job)
-    PageTerminalOutput(source)
     TermuxInstallation(context)
     SettingsSection("完整 Termux · 编译与包管理"){
         SettingsInfo("Termux",version?.let {"已安装 $it"} ?: if(largePages)"请安装支持 16 KB 内存页的 Google Play 版" else "可从 F-Droid 下载稳定版")

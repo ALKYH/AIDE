@@ -85,7 +85,7 @@ class TokenFlowUiTest {
                 capture("tokens-settings")
                 ui.onNodeWithText("流量与速度").performClick()
                 ui.mainClock.advanceTimeBy(1100)
-                ui.onNodeWithContentDescription("计量方式",useUnmergedTree=true).performTouchInput {
+                ui.onNodeWithContentDescription("流量刻度",useUnmergedTree=true).performTouchInput {
                     swipe(androidx.compose.ui.geometry.Offset(width*.1f,height*.70f),
                         androidx.compose.ui.geometry.Offset(width*.52f,height*.70f),330)
                 }
@@ -140,13 +140,12 @@ class TokenFlowUiTest {
             ui.onNodeWithText("流量与速度").performClick()
             ui.mainClock.advanceTimeBy(850)
             change("流动速度")
-            change("Token 流倍率")
-            change("计量方式")
+            change("流量刻度")
             capture("rate")
         }
         val style=TokenStyle.decode(prefs.getString(tokenStyleKey,null))
         assertTrue("settings $style",style.pitch>5 && style.opacity>6 && style.tail!=12 &&
-            style.rate>10 && style.gain>4 && style.bitShare>0)
+            style.rate>10 && style.bitShare>0)
         scene(settings=true).use {
             ui.onNodeWithContentDescription("重置可视化参数").performScrollTo().performClick()
             ui.mainClock.advanceTimeBy(320)
@@ -166,7 +165,11 @@ class TokenFlowUiTest {
             try {
                 pulse.up("请检查项目。".repeat(300))
                 pulse.down("测试结果".repeat(80))
-                ui.mainClock.advanceTimeBy(192)
+                // Simulate an in-stream report arriving after the upload.
+                ui.mainClock.advanceTimeBy(64)
+                pulse.observeCache(nativeUsage(org.json.JSONObject(
+                    """{"usage":{"prompt_tokens":1800,"prompt_tokens_details":{"cached_tokens":900}}}"""))!!)
+                ui.mainClock.advanceTimeBy(128)
                 pulse.up("工具回执".repeat(30))
                 repeat(8){
                     pulse.down("测试结果")

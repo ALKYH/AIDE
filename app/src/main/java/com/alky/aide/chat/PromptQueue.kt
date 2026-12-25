@@ -6,12 +6,12 @@ import androidx.lifecycle.ViewModel
 internal data class PromptTarget(val endpoint:String,val model:String,val engine:ModelEngine,val mode:AgentMode)
 internal data class PendingPrompt(val text:String,val target:PromptTarget,val path:String="",
     val files:List<ChatAttachment> = emptyList(),val devices:List<DeviceChatFile> = emptyList(),
-    val workspace:WorkspaceView?=null){
+    val workspace:WorkspaceView?=null,val directory:String?=null,val folder:DeviceChatFolder?=null){
     // Stable for the life of this row, even if two prompts have identical text.
     val rowKey=Any()
     val queueable get()=ready && text.trimStart().takeWhile {!it.isWhitespace()}!="/device"
-    val label get()=text.trim().ifEmpty {(devices.map {it.name}+files.map {it.displayLabel}).joinToString()}
-    val ready get()=text.isNotBlank() || devices.isNotEmpty() || files.isNotEmpty()
+    val label get()=text.trim().ifEmpty {(listOfNotNull(folder?.name)+devices.map {it.name}+files.map {it.displayLabel}).joinToString()}
+    val ready get()=text.isNotBlank() || devices.isNotEmpty() || files.isNotEmpty() || folder!=null
 }
 
 // Waiting prompts are not part of the transcript until send accepts them. Keep

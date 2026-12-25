@@ -30,7 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.TabRowWithContour
 
-data class WorkspaceDiffRequest(val path:String,val layer:String,val commit:String?=null,val both:Boolean=false,val indexFrom:String?=null,val worktreeFrom:String?=null,val chatThread:String?=null,val chatTurn:String?=null):java.io.Serializable
+data class WorkspaceDiffRequest(val path:String,val layer:String,val commit:String?=null,val both:Boolean=false,val indexFrom:String?=null,val worktreeFrom:String?=null,val chatThread:String?=null,val chatTurn:String?=null,val event:Long?=null,val baselineEvent:Long?=null):java.io.Serializable
 
 internal fun GitChange.diffRequest(layer:String)=WorkspaceDiffRequest(path,layer,both=index!=null && worktree!=null,
     indexFrom=indexFrom,worktreeFrom=worktreeFrom)
@@ -65,7 +65,8 @@ internal fun diffLines(patch:String):List<DiffLine> = buildList {
     val oldPath=if(layer=="工作区")request.worktreeFrom else request.indexFrom
     LaunchedEffect(ws,request,layer,revision){
         try {lines=withContext(Dispatchers.IO){
-            val patch=if(request.chatThread!=null && request.chatTurn!=null)
+            val patch=if(ws.isDeviceProject)DeviceJournal(DeviceFiles(ws)).patch(request)
+            else if(request.chatThread!=null && request.chatTurn!=null)
                 TurnSnapshots(java.io.File(ws.projectDir,"chat-snapshots.git"),ws::file).diff(request.chatThread,request.chatTurn,request.path)
             else ProjectGit(ws).diff(request.path,request.commit,layer,oldPath)
             diffLines(patch)
@@ -97,7 +98,7 @@ internal fun diffLines(patch:String):List<DiffLine> = buildList {
     val gutterStyle=MaterialTheme.typography.labelSmall.copy(fontFamily=FontFamily.Monospace)
     Column(Modifier.fillMaxSize()){
         GroupCard {
-            val comparison=if(request.chatTurn!=null)"本轮修改前 → 修改后" else request.commit?.let {"提交 "+it.take(10)} ?: if(layer=="暂存区")"HEAD → 暂存区" else "暂存区 → 工作区"
+            val comparison=if(request.baselineEvent!=null)"项目净变更 · 基线 → 最新记录" else if(request.event!=null)"项目增量 · 操作前 → 操作后" else if(request.chatTurn!=null)"本轮修改前 → 修改后" else request.commit?.let {"提交 "+it.take(10)} ?: if(layer=="暂存区")"HEAD → 暂存区" else "暂存区 → 工作区"
             WorkspacePanelHeader(request.path.substringAfterLast('/'),comparison){
                 if(fileAvailable)ActionIcon("code","编辑工作区文件"){
                     edit(rows.asSequence().drop(list.firstVisibleItemIndex).firstNotNullOfOrNull {it.new} ?: 1)

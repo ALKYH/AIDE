@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -70,6 +71,7 @@ internal fun tokenHues(primary:Color,tertiary:Color,dark:Boolean):Pair<Color,Col
             val batch=TokenInbox.Batch()
             val trails=TokenTrails()
             if(flow==null){
+                batch.cache=CacheSignal(.4f) // Example contrast for the settings preview only.
                 val motion=ValueAnimator.areAnimatorsEnabled() && !access.isTouchExplorationEnabled
                 active=trails
                 var next=0L
@@ -82,7 +84,7 @@ internal fun tokenHues(primary:Color,tertiary:Color,dark:Boolean):Pair<Color,Col
                         batch.down=(48L*(10-mix)+96L*32*mix)/10
                         next=now+310_000_000L
                     }else {batch.up=0;batch.down=0}
-                    trails.advance(now,batch,liveStyle.rate,liveStyle.gain)
+                    trails.advance(now,batch,liveStyle.rate)
                     frame.longValue=now
                 }while(motion && isActive)
                 return@repeatOnLifecycle
@@ -113,7 +115,7 @@ internal fun tokenHues(primary:Color,tertiary:Color,dark:Boolean):Pair<Color,Col
                             continue
                         }
                         inbox.drain(batch)
-                        trails.advance(now,batch,liveStyle.rate,liveStyle.gain)
+                        trails.advance(now,batch,liveStyle.rate)
                         frame.longValue=now
                     }while(trails.moving)
                 }
@@ -141,12 +143,15 @@ internal fun tokenHues(primary:Color,tertiary:Color,dark:Boolean):Pair<Color,Col
     Spacer(Modifier.fillMaxSize().graphicsLayer().drawWithCache {
         val step=pitch(size.width,size.height,spacing.roundToPx())
         val pixels=TokenPixels(ceil(size.width/step).toInt(),ceil(size.height/step).toInt(),step)
-        val strength=intArrayOf(255,144,67)
-        val paints=Array(6){i->Paint().apply {
-            color=if(i<3)primary.toArgb() else secondary.toArgb()
+        // Keep the six existing brushes exact. Increase contrast for misses
+        // even when the opacity slider is already at its upper limit.
+        val accent=lerp(primary,if(dark)Color.White else Color.Black,.2f)
+        val strength=intArrayOf(255,144,67,255,144,67,465,246)
+        val paints=Array(strength.size){i->Paint().apply {
+            color=when {i<3->primary; i<6->secondary; else->accent}.toArgb()
             strokeCap=Paint.Cap.SQUARE
             strokeWidth=(step-2*gap(step)).toFloat()
-            alpha=(strength[i%3]*opacity+10)/20
+            alpha=((strength[i]*opacity+10)/20).coerceAtMost(255)
             isAntiAlias=false
         }}
         onDrawBehind {

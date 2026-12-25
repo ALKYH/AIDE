@@ -57,7 +57,7 @@ private fun toolTitle(name:String)=when(name){
     "create_run_kotlin" -> "运行 Kotlin"
     "run_project_tests" -> "项目测试"
     "read_test_results" -> "测试结果"
-    "inspect_release" -> "发布配置"
+    "inspect_release" -> "工具链状态"
     "list_artifacts" -> "构建产物"
     "gradle_build" -> "Gradle 构建"
     "git_status" -> "Git 状态"
@@ -74,7 +74,7 @@ private fun toolTitle(name:String)=when(name){
     else -> reviewTool(name)?.title ?: name.replace('_',' ')
 }
 
-private fun toolStateLabel(record:JSONObject,pending:Boolean)=when(record.optString("state")){
+private fun toolStateLabel(state:String,pending:Boolean)=when(state){
     "running"->if(pending)"待审批" else "执行中"
     "ok"->"已完成"
     "failed"->"失败"
@@ -91,14 +91,21 @@ internal fun resultTint(progress:Float):Float {
 @Composable internal fun ToolActivityCard(id:String,timeline:ChatTimeline,record:JSONObject,pending:Boolean,
     expanded:Boolean=false,viewport:Dp=LocalConfiguration.current.screenHeightDp.dp,nested:Boolean=false,stagger:Int=0,bottomInset:Dp=0.dp,open:()->Unit){
     val touch=LocalTouch.current
-    val state=record.optString("state")
+    // A local tool can return before Compose even measures its row. Only stage
+    // presentation: the receipt, follow-up calls and history remain immediate.
+    val motion=remember(timeline,id){timeline.arrival(id)}
+    val fresh=motion!=null
+    val entry=remember(timeline,id){Animatable(motion?.progress ?: 1f)}
+    val arriving by remember(entry){derivedStateOf {entry.value<1f}}
+    val outcome=record.optString("state")
+    val state=if(arriving)"running" else outcome
     val name=record.optString("name")
     val title=remember(name){toolTitle(name)}
     val running=state=="running"
-    val label=toolStateLabel(record,pending)
+    val label=toolStateLabel(state,pending && outcome=="running")
     val colors=MaterialTheme.colorScheme
     val accent by androidx.compose.animation.animateColorAsState(when(state){
-        "running"->colors.primary
+        "running"->colors.onSurfaceVariant
         "ok"->if(colors.surface.luminance()>.5f)Color(0xff19734b) else Color(0xff80dfa7)
         "failed"->colors.error
         else->colors.outline
@@ -115,11 +122,6 @@ internal fun resultTint(progress:Float):Float {
     val full=maxOf(compact,viewport*2/3)
     val previewHeight=(headHeight+line*(if(nested)2 else 5)+18.dp).coerceAtMost(full)
 
-    // A fast file read may already be finished by the first composition.
-    // A restored row or a past call must not replay a completion flash.
-    val motion=remember(timeline,id){timeline.arrival(id)}
-    val fresh=motion!=null
-    val entry=remember(id){Animatable(motion?.progress ?: 1f)}
     var placed by remember(id){mutableStateOf(false)}
     val view=androidx.compose.ui.platform.LocalView.current
     val density=LocalDensity.current
@@ -143,7 +145,6 @@ internal fun resultTint(progress:Float):Float {
     }
     LaunchedEffect(id,state){
         if(!running && preview){
-            snapshotFlow {entry.value}.first {it>=1f}
             if(state=="ok" || state=="failed"){
                 result.animateTo(1f,tween(620,easing=LinearEasing)){
                     if(value>=.46f)preview=false
@@ -153,7 +154,11 @@ internal fun resultTint(progress:Float):Float {
     }
     val detail=animateFloatAsState(if(expanded)1f else 0f,tween(if(expanded)360 else 290),label="工具详情")
     val showingDetail by remember {derivedStateOf {detail.value>.12f}}
-    val output=if(running || expanded || showingDetail)toolOutput(timeline,id,record) else record.optString("detail")
+    val output=when {
+        arriving && outcome!="running"->record.optString("arguments").ifBlank {"正在执行 $name"}
+        running || expanded || showingDetail->toolOutput(timeline,id,record)
+        else->record.optString("detail")
+    }
     // Keep the last live lines steady through the flash, even if the final
     // receipt replaces the entire log in the same frame.
     var lastLines by remember(id){mutableStateOf("")}

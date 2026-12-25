@@ -106,6 +106,12 @@ class ThoughtFlowUiTest {
                         ui.waitUntil(15000){server.requestCount>0}
                         val request=JSONObject(checkNotNull(server.takeRequest(2,TimeUnit.SECONDS)).body.readUtf8())
                         assertEquals("high",request.getString("reasoning_effort"))
+                        assertTrue(request.getJSONArray("messages").toString().contains("general-purpose personal agent"))
+                        if(prefs.getString("scheme.selection",null)==unboundScheme){
+                            val tools=request.getJSONArray("tools").toString()
+                            assertTrue(tools.contains("read_file") && tools.contains("create_document"))
+                            assertFalse(tools.contains("gradle_build") || tools.contains("build_apk") || tools.contains("install_apk"))
+                        }
                         waitFor("正在思考")
                         SystemClock.sleep(800)
                         ui.mainClock.advanceTimeBy(450)

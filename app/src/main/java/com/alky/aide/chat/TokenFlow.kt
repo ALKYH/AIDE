@@ -8,26 +8,41 @@ import org.json.JSONObject
 // Producers never queue text or replay traffic from a hidden page.
 internal class TokenFlow {
     @Volatile var inbox:TokenInbox?=null
+    // Scoped to this thread, endpoint and model. Never retain prompt text.
+    @Volatile var previousMiss:Float=0f
     // UI thread only. Read the active list only while a burst is moving.
     var scrolling:(()->Boolean)?=null
 }
 
+// Shared by one request and its visible trails. A late usage event can correct
+// the estimate without replaying traffic or reclassifying the preceding request.
+internal class CacheSignal(@Volatile var miss:Float)
+
 internal class TokenInbox(val bitShare:Int=0) {
-    class Batch(var up:Long=0,var down:Long=0)
+    class Batch(var up:Long=0,var down:Long=0,var cache:CacheSignal?=null)
+    private var cache:CacheSignal?=null
     private val wake=Channel<Unit>(Channel.CONFLATED)
     private var input=0L
     private var output=0L
+    private var upRemainder=0L
+    private var downRemainder=0L
+    init { require(bitShare in TokenStyle.blend) }
 
-    fun add(up:Long,down:Long){
+    fun add(up:Long,down:Long,signal:CacheSignal?=null){
         val weight=10-bitShare
-        if(weight>0)accumulate(up*weight,down*weight)
+        if(weight>0)accumulate(up*weight,down*weight,signal)
     }
-    fun bytes(sent:Int,received:Int){
-        if(bitShare>0)accumulate(sent*32L*bitShare,received*32L*bitShare)
+    fun bytes(sent:Int,received:Int,signal:CacheSignal?=null){
+        if(bitShare>0)accumulate(sent*32L*bitShare,received*32L*bitShare,signal)
     }
-    @Synchronized private fun accumulate(up:Long,down:Long){
+    @Synchronized private fun accumulate(up:Long,down:Long,signal:CacheSignal?){
         if(up==0L && down==0L)return
         val idle=input==0L && output==0L
+        if(up>0 && signal!==cache){
+            // Multiple requests can coalesce before a single vsync.
+            cache=if(input==0L)signal else CacheSignal(
+                ((cache?.miss ?: 0f)*input+(signal?.miss ?: 0f)*up)/(input+up))
+        }
         input+=up
         output+=down
         if(idle)wake.trySend(Unit)
@@ -35,8 +50,14 @@ internal class TokenInbox(val bitShare:Int=0) {
     suspend fun awaitData(){wake.receive()}
 
     @Synchronized fun drain(batch:Batch){
-        batch.up=(input+9)/10
-        batch.down=(output+9)/10
+        val up=input+upRemainder
+        val down=output+downRemainder
+        batch.cache=cache
+        cache=null
+        batch.up=up/10
+        batch.down=down/10
+        upRemainder=up%10
+        downRemainder=down%10
         if(input!=0L || output!=0L)wake.tryReceive()
         input=0
         output=0
@@ -83,7 +104,17 @@ internal class TokenPulse(private val flow:TokenFlow) {
     private var sent=0L
     private var received=0L
 
-    fun bytesSent(count:Int){flow.inbox?.bytes(count,0)}
+    @Volatile private var signal=CacheSignal(flow.previousMiss)
+    private var observed:Float?=null
+
+    // Some streams report cache counts before the final usage packet.
+    @Synchronized fun observeCache(value:ContextUsage){
+        val miss=value.missShare ?: return
+        observed=miss
+        signal.miss=miss
+    }
+
+    fun bytesSent(count:Int){flow.inbox?.bytes(count,0,signal)}
     fun bytesReceived(count:Int){flow.inbox?.bytes(0,count)}
     private fun tokenSink()=flow.inbox?.takeIf {it.bitShare<10}
 
@@ -102,18 +133,26 @@ internal class TokenPulse(private val flow:TokenFlow) {
     @Synchronized private fun emit(inbox:TokenInbox,up:Long,down:Long){
         sent+=up
         received+=down
-        inbox.add(up,down)
+        inbox.add(up,down,signal)
     }
 
     // Apply only the missing part of a cumulative report. Never replay the whole
     // prompt on completion, or backfill an interval spent on another page.
     @Synchronized fun calibrate(usage:TurnUsage){
-        val inbox=tokenSink() ?: return
-        if(inbox!==initial || usage.estimated)return
-        val p=usage.parts
-        val up=(p.input+p.cached).coerceIn(0,Long.MAX_VALUE/80)*4
-        val down=(p.output+p.reasoning).coerceIn(0,Long.MAX_VALUE/80)*4
-        emit(inbox,(up-sent).coerceAtLeast(0),(down-received).coerceAtLeast(0))
+        // Use only the latest request for color, even at the 100% bit setting.
+        // The accumulated totals below are exclusively for particle counts.
+        val miss=usage.last.missShare ?: observed ?: 0f
+        signal.miss=miss
+        flow.previousMiss=miss
+        val inbox=tokenSink()
+        if(inbox!=null && inbox===initial && !usage.estimated){
+            val p=usage.parts
+            val up=(p.input+p.cached).coerceIn(0,Long.MAX_VALUE/80)*4
+            val down=(p.output+p.reasoning).coerceIn(0,Long.MAX_VALUE/80)*4
+            emit(inbox,(up-sent).coerceAtLeast(0),(down-received).coerceAtLeast(0))
+        }
+        observed=null
+        signal=CacheSignal(miss)
     }
 }
 

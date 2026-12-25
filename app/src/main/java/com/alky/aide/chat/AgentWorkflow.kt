@@ -85,11 +85,10 @@ internal fun localPlan(history: JSONArray, permitted: Set<String>): JSONObject {
     val files = if (last.optString("role") == "tool") last.optString("content").lines() else emptyList()
     val request = (history.length()-1 downTo 0).map {history.getJSONObject(it)}
         .first {it.optString("role") == "user"}.getString("content")
-    val entry = files.firstOrNull {it.endsWith("Activity.kt") || it.endsWith("Preview.kt") || it.endsWith("index.html")}
-    val gradle = files.any {it.endsWith("build.gradle.kts") || it.endsWith("build.gradle")}
-    val steps = listOf("核对需求「${request.take(240)}」与${entry ?: "项目入口"}。",
-        "修改相关实现，检查 Git 差异。",
-        if (gradle) "运行项目单元测试并构建 Debug APK。" else "构建应用并验证主要操作。")
+    val sample=files.filter(String::isNotBlank).take(3).joinToString("、")
+    val steps = listOf("明确「"+request.take(240)+"」需要的结果和验收条件。",
+        if(sample.isEmpty())"确认可用的资料与工具，列出还缺少的信息。" else "从现有文件中确认所需资料，例如 "+sample+"。",
+        "按目标分步处理，核对结果并列出尚未完成的事项。")
     return msg("assistant", steps.mapIndexed { i, step -> "${i+1}. $step" }.joinToString("\n"))
 }
 

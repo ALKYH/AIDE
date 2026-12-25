@@ -136,6 +136,7 @@ class UiFrameBenchmark {
             if("index" in scenes)index()
             if("effects" in scenes)effects()
             if("tokens" in scenes)tokens()
+            if("rail" in scenes)rail()
             if("tools" in scenes)tools()
         }finally{thread.quitSafely()}
     }
@@ -220,12 +221,12 @@ class UiFrameBenchmark {
         }
     }
 
-    private fun fixture(run:()->Unit,content:@Composable ()->Unit){
+    private fun fixture(run:()->Unit,dark:Boolean=false,content:@Composable ()->Unit){
         val key="frame-probe-"+UUID.randomUUID()
         try{
             val prefs=context.getSharedPreferences(key,0)
             activity().use {scene->
-                scene.onActivity {it.setContent {AideTheme(prefs,false,content)}}
+                scene.onActivity {it.setContent {AideTheme(prefs,dark,content)}}
                 sleep(900)
                 scene.onActivity {setup(it)}
                 run()
@@ -278,6 +279,39 @@ class UiFrameBenchmark {
                         ChatPage(transcript,"",{},{},false,false,"本地",listOf("本地"),{},{},true,null,
                             mode=AgentMode.EXECUTE,chooseMode={},goal="",continueGoal={},finishGoal={},stop=null)
                     }
+                }
+            }
+        }
+    }
+
+    private fun rail(){
+        val sample=history()
+        val complex=sample.replace("建议先运行","**先核对** `app/src/Main.kt` 的输出。建议先运行")
+        fixture({
+            sleep(850)
+            drag(true,340)
+            sleep(600)
+            capture("dark-md")
+            repeat(passes){i->
+                measure("rail-$i"){
+                    repeat(2){
+                        gesture(.952f,.64f,.952f,.16f,665,60)
+                        gesture(.952f,.16f,.952f,.64f,665,60)
+                    }
+                    sleep(270)
+                }
+                measure("md-$i"){
+                    repeat(3){drag(true,340)}
+                    repeat(3){drag(false,340)}
+                    sleep(250)
+                }
+            }
+        },dark=true){
+            GlassNavigationLayout(0,{},pageBackground=Modifier.background(MaterialTheme.colorScheme.surface),
+                dockOverBackground=true){
+                Column(Modifier.fillMaxSize().padding(horizontal=chatGutter()).padding(bottom=dockInset())){
+                    ChatPage(complex,"",{},{},false,false,"本地",listOf("本地"),{},{},true,null,
+                        mode=AgentMode.EXECUTE,chooseMode={},goal="",continueGoal={},finishGoal={},stop=null)
                 }
             }
         }

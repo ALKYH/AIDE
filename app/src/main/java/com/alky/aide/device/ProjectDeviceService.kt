@@ -81,7 +81,9 @@ internal object ProjectCommands {
 class ProjectDeviceService : IProjectDevice.Stub() {
     override fun destroy() = kotlin.system.exitProcess(0)
     override fun listRoot(path:String):String {
-        check(identity()==0)
+        // Execute under the broker's own identity, with no su fallback.
+        val uid=identity()
+        check(uid==0 || uid==2000){"不支持当前服务身份"}
         return ProjectCommands.listRoot(path,false)
     }
     override fun identity()=android.os.Process.myUid()

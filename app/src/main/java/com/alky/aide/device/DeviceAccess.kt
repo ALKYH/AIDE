@@ -18,6 +18,19 @@ internal enum class DeviceMode(val title:String) {
     companion object {fun from(value:String?)=entries.firstOrNull {it.name==value} ?: STANDARD}
 }
 
+internal const val directoryModeKey="directoryMode"
+
+// A change of Shizuku backend must never silently turn shell access into Root.
+internal fun DeviceMode.checkDirectoryUid(uid:Int){
+    when(this){
+        DeviceMode.SHIZUKU->check(uid==2000){
+            if(uid==0)"Shizuku 正以 Root 运行，请在工作区目录中明确选择 Root" else "Shizuku 身份已改变，请重新授权"
+        }
+        DeviceMode.ROOT->check(uid==0){"未获得 Root 授权"}
+        DeviceMode.STANDARD->error("请在设置 → 工作区目录中选择访问方式")
+    }
+}
+
 internal object DeviceAccess {
     private val serviceLock=Mutex()
     fun brokerReady()=Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED
@@ -34,7 +47,7 @@ internal object DeviceAccess {
     internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
         check(brokerReady()){brokerStatus()}
         val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))
-            .processNameSuffix("project_device").daemon(false).version(7)
+            .processNameSuffix("project_device").daemon(false).version(8)
         var connection:ServiceConnection?=null
         try {
             val binder=withContext(Dispatchers.Main.immediate) {
@@ -64,14 +77,28 @@ internal object DeviceAccess {
         }
     }
 
-    suspend fun listRoot(context:Context,path:String,session:ToolReviewGate?=null)=withContext(Dispatchers.IO){
-        if(session==null)check(context.getSharedPreferences("studio",0).getString("deviceMode","")==DeviceMode.ROOT.name)
-        else check(session.access==ExecutionAccess.Full && session.rootVerified){"当前会话未授权 Root 目录访问"}
-        if(rootBroker())broker(context,true){it.listRoot(path)}
-        else {
-            check(ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
-            ProjectCommands.listRoot(path,true)
+    /** The workspace browser has no effect on the agent's execution policy. */
+    suspend fun listDirectory(context:Context,path:String,mode:DeviceMode)=withContext(Dispatchers.IO){
+        val settings=context.getSharedPreferences("studio",0)
+        check(mode!=DeviceMode.STANDARD && settings.getString(directoryModeKey,null)==mode.name){
+            "目录访问方式已改变，请重新打开"
         }
+        if(mode==DeviceMode.SHIZUKU){
+            check(brokerReady()){"请在设置 → 工作区目录中授权 Shizuku。若服务刚重启，请重新打开 AIDE。"}
+            broker(context){service->
+                mode.checkDirectoryUid(service.identity())
+                service.listRoot(path)
+            }
+        }else rootListing(context,path)
+    }
+    suspend fun listRoot(context:Context,path:String,session:ToolReviewGate)=withContext(Dispatchers.IO){
+        check(session.access==ExecutionAccess.Full && session.rootVerified){"当前会话未授权 Root 目录访问"}
+        rootListing(context,path)
+    }
+    private suspend fun rootListing(context:Context,path:String):String{
+        if(rootBroker())return broker(context,true){it.listRoot(path)}
+        check(ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
+        return ProjectCommands.listRoot(path,true)
     }
     suspend fun verifyRoot(context:Context)=withContext(Dispatchers.IO){
         if(rootBroker())return@withContext broker(context,true){"已授权 · UID "+it.identity()+" · Shizuku/Sui"}

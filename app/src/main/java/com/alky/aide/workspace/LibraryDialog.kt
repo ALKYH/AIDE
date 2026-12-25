@@ -25,7 +25,7 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
     val scope=rememberCoroutineScope()
     var page by rememberSaveable {mutableStateOf(initialPage)}
     var name by rememberSaveable {mutableStateOf("")}
-    var template by rememberSaveable {mutableStateOf("Kotlin")}
+    var template by rememberSaveable {mutableStateOf("通用")}
     var address by rememberSaveable {mutableStateOf("")}
     var branch by rememberSaveable {mutableStateOf("")}
     var filter by rememberSaveable {mutableStateOf("")}
@@ -80,7 +80,8 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
                 }
                 "新建项目" -> {
                     item {Field(name,{name=it.take(60)},"新项目名称")}
-                    item {SettingsChoice("项目类型",listOf("Kotlin","网页"),template){template=it}}
+                    item {SettingsChoice("项目类型",listOf("通用",deviceLabel,"Kotlin","网页"),template){template=it}}
+                    if(template==deviceLabel)item {SettingsInfo("全局模式","跨目录记录主动修改。对话不绑定项目目录，可从加号添加附件。","files")}
                 }
                 "克隆 Git 仓库" -> {
                     item {Field(address,{address=it},"HTTPS 仓库地址或 owner/repo")}
@@ -111,8 +112,14 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
                     cloneRemoteProject(context,url,ref,token,progress={cloneProgress=it})}
             },enabled=!busy && address.isNotBlank(),emphasis=WorkbenchEmphasis.Primary){Text("克隆并打开")}
             if(page=="新建项目")WorkbenchButton({
-                val label=name.trim();val kotlin=template=="Kotlin"
-                open {if(kotlin)createKotlinProject(context,label) else UUID.randomUUID().toString().also {prefs.edit().putString("label.$it",label).apply()}}
+                val label=name.trim();val kind=template
+                open {if(kind==deviceLabel)createDeviceProject(context,prefs,label) else if(kind=="Kotlin")createKotlinProject(context,label) else UUID.randomUUID().toString().also {id->
+                    val general=kind=="通用"
+                    val project=context.getSharedPreferences(projectPrefs(id),0)
+                    check(project.edit().putString("projectType",if(general)"general" else "web")
+                        .putString("scheme.selection",if(general)unboundScheme else "android").commit())
+                    prefs.edit().putString("label.$id",label).apply()
+                }}
             },enabled=!busy && name.isNotBlank() && projects.none {it.second==name.trim()},emphasis=WorkbenchEmphasis.Primary){Text("创建项目")}
         }
     },dismissButton={WorkbenchButton({if(page=="项目")close() else {page="项目";error=""}},enabled=!busy){Text(if(page=="项目")"关闭" else "返回")}})

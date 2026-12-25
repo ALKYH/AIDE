@@ -87,12 +87,12 @@ class PromptAndDockUiTest {
         }.use {
             ui.waitForIdle()
             ui.mainClock.autoAdvance=false
-            ui.onNodeWithText(kotlinRunPrompt).performTouchInput {click()}
+            ui.onNodeWithText(overviewPrompt).performTouchInput {click()}
             ui.mainClock.advanceTimeBy(105)
             val field=ui.onNodeWithContentDescription("消息")
-            field.assertTextContains(kotlinRunPrompt)
+            field.assertTextContains(overviewPrompt)
             capture("quick")
-            ui.runOnUiThread {assertEquals(listOf(kotlinRunPrompt),edits)}
+            ui.runOnUiThread {assertEquals(listOf(overviewPrompt),edits)}
             field.performTextReplacement("换个思路")
             ui.mainClock.advanceTimeBy(700)
             ui.runOnIdle {assertEquals("换个思路",input);assertEquals(0,sent)}
@@ -120,7 +120,7 @@ class PromptAndDockUiTest {
             ui.waitForIdle()
             capture("suggestion")
             ui.mainClock.autoAdvance=false
-            ui.onNodeWithText(text).performTouchInput {click(Offset(14f,14f))}
+            ui.onNodeWithContentDescription("填入建议",useUnmergedTree=true).performTouchInput {click()}
             ui.mainClock.advanceTimeBy(125)
             ui.runOnUiThread {assertEquals(text,input);assertNotNull(fill.request)}
             val field=ui.onNodeWithContentDescription("消息")
@@ -161,11 +161,11 @@ class PromptAndDockUiTest {
             }
             capture("filled")
             ui.runOnIdle {assertEquals(text,input);assertNull(fill.request)}
-            ui.onNodeWithContentDescription("清除本次联想").assertDoesNotExist()
+            ui.onNodeWithContentDescription("填入建议").assertDoesNotExist()
         }
     }
 
-    @Test fun tappingInlineTextOnlyHighlightsTheSuffix(){
+    @Test fun tappingInlineTextPreservesPrefixAndInsertButtonOnlyHighlightsTheSuffix(){
         val typed="检查依赖"
         val suffix="并列出需要更新的版本"
         val session=CompletionSession {typed+suffix}
@@ -190,6 +190,12 @@ class PromptAndDockUiTest {
             assertEquals(typed+suffix,layout.layoutInput.text.text)
             ui.mainClock.autoAdvance=false
             field.performTouchInput {click(layout.getBoundingBox(typed.length+1).center)}
+            ui.mainClock.advanceTimeBy(950)
+            ui.runOnUiThread {assertEquals(typed,input);assertNull(fill.request)}
+            ui.onNodeWithContentDescription("填入建议",useUnmergedTree=true).assertDoesNotExist()
+            ui.runOnUiThread {session.reset()}
+            ui.mainClock.advanceTimeBy(1300)
+            ui.onNodeWithContentDescription("填入建议",useUnmergedTree=true).performTouchInput {click()}
             ui.mainClock.advanceTimeBy(112)
             capture("inline")
             ui.runOnUiThread {

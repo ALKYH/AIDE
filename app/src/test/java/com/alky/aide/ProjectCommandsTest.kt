@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectCommandsTest {
+    @Test fun browserIdentityMustMatchTheExplicitAccessMode(){
+        DeviceMode.SHIZUKU.checkDirectoryUid(2000)
+        DeviceMode.ROOT.checkDirectoryUid(0)
+        for(mode in DeviceMode.entries)for(uid in listOf(0,1000,2000,10140)){
+            if(mode==DeviceMode.SHIZUKU && uid==2000 || mode==DeviceMode.ROOT && uid==0)continue
+            assertThrows(IllegalStateException::class.java){mode.checkDirectoryUid(uid)}
+        }
+    }
     @Test fun rootBrowsingOnlyAcceptsAbsoluteDirectoryPaths(){
         assertEquals(listOf("/system/bin/ls","-1Ap","/"),ProjectCommands.directoryArgs("/"))
         assertEquals("/a b",ProjectCommands.directoryArgs("/a b").last())

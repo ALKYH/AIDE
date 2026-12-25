@@ -10,20 +10,26 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 
-@Composable internal fun RootBrowser(close:()->Unit){
+@Composable internal fun RootBrowser(mode:DeviceMode,close:()->Unit){
     val context=LocalContext.current
-    var path by remember {mutableStateOf("/")}
+    var path by remember(mode) {mutableStateOf("/")}
     var revision by remember {mutableIntStateOf(0)}
-    var entries by remember(path,revision){mutableStateOf<List<String>?>(null)}
-    var error by remember(path,revision){mutableStateOf("")}
-    LaunchedEffect(path,revision){
+    var entries by remember(mode,path,revision){mutableStateOf<List<String>?>(null)}
+    var error by remember(mode,path,revision){mutableStateOf("")}
+    LaunchedEffect(mode,path,revision){
         try {
-            entries=DeviceAccess.listRoot(context,path).lineSequence().filter {it.isNotEmpty()}
+            entries=DeviceAccess.listDirectory(context,path,mode).lineSequence().filter {it.isNotEmpty()}
                 .sortedByDescending {it.endsWith("/")}.toList()
         }catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.localizedMessage ?: "无法读取目录"}
+        catch(e:Exception){
+            error=when{
+                e is java.io.IOException && mode==DeviceMode.ROOT->"未找到可用的 Root 服务，请到设置 → 工作区目录检查授权"
+                e.message?.contains("Permission denied",ignoreCase=true)==true->mode.title+" 无权访问此目录"
+                else->e.localizedMessage ?: "无法读取目录，请检查授权"
+            }
+        }
     }
-    WorkspaceDialog(close,"根目录 · 只读",text={
+    WorkspaceDialog(close,mode.title+" · 只读目录",text={
         key(path){
             LazyColumn(Modifier.heightIn(max=420.dp)){
                 item {Text(path)}

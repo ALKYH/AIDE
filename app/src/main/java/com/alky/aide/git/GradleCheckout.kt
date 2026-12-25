@@ -110,6 +110,7 @@ internal fun cloneRemoteProject(context:Context,address:String,branch:String,tok
         val settings=ws.preferences.edit().putString("gradleRoot",roots.firstOrNull().orEmpty()).putBoolean("importedWithoutGradle",roots.isEmpty())
         if(github)settings.putString("githubRepo",slug)
         if(roots.isEmpty()){
+            settings.putString("scheme.selection",unboundScheme)
             val files=ws.names()
             val first=files.asSequence().filter {it.startsWith("README",true)}.plus(files.asSequence())
                 .firstOrNull {runCatching {ws.file(it).length()<=262144 && ws.readSource(it).isNotBlank()}.getOrDefault(false)}

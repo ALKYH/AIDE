@@ -56,4 +56,42 @@ class PythonFilesTest {
         assertEquals("print(42)",JSONObject(call.getString("arguments")).getString("code"))
         assertFalse(pythonTool in permittedTools(setOf(pythonTool),AgentMode.PLAN,null))
     }
+
+    private fun archive(vararg pairs:Pair<String,String>):ByteArray{
+        val data=java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(data).use {zip->
+            pairs.forEach {(name,body)->
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(body.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        return data.toByteArray()
+    }
+    @Test fun purePackagesAreProjectLocalAndUpdatesAreAtomic(){
+        val store=PythonFiles(tmp.root,"default")
+        val module=archive("demo/__init__.py" to "x=1","demo/core.py" to "x=2","demo.dist-info/METADATA" to "demo")
+        store.install(PythonModules.parse("test.whl",module.inputStream()))
+        assertEquals(listOf("demo"),PythonModules.names(store.libraries()))
+        assertEquals("x=2",store.libraries()["demo/core.py"])
+        assertTrue(PythonFiles(tmp.root,UUID.randomUUID().toString()).libraries().isEmpty())
+        assertThrows(IllegalArgumentException::class.java){store.install(mapOf("demo.py" to "x=0"))}
+        assertEquals("x=1",store.libraries()["demo/__init__.py"])
+        assertEquals(0,store.read().length())
+        store.remove("demo")
+        assertEquals(0L,store.usedBytes())
+        store.install(mapOf("main.py" to "x=2"))
+        store.clear(false)
+        assertEquals(0L,store.usedBytes())
+    }
+
+    @Test fun invalidOrOversizedModuleArchivesAreRejected(){
+        for((path,body) in listOf("../evil.py" to "", "/abs.py" to "", "foo/bar.py" to "",
+            "foo.so" to "not a source","a.dist-info/RECORD" to "0".repeat(PythonModules.LIMIT+1))){
+            val blob=archive("good.py" to "x=1",path to body)
+            assertThrows(IllegalArgumentException::class.java){
+                PythonModules.parse("test.zip",blob.inputStream())
+            }
+        }
+    }
 }

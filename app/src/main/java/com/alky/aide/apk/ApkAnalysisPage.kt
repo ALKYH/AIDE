@@ -128,14 +128,6 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
                 if(path.isNotEmpty())ActionIcon("back","返回文件列表"){path=""}
                 Text(if(path.isEmpty())"APK 工作区" else path.substringAfterLast('/'),Modifier.weight(1f),maxLines=1,
                     overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleLarge)
-                val analysisJob by pref(prefs,"analysisJob","")
-                if(analysisJob.isNotBlank() && tab!="包内文件"){
-                    val running=state=="running"
-                    val task=if(kind=="smali")"baksmali" else "JADX"
-                    TerminalAction(TerminalSource(task,if(running)"$task 正在分析" else message,analysisJob,running){
-                        if(running)java.io.File(ws.transferDir(analysisJob),"jadx.log") else ws.analysisLog(kind=="smali")
-                    })
-                }
             }
             if(path.isNotEmpty()){
                 Text(path,maxLines=2,style=MaterialTheme.typography.labelSmall)
@@ -150,13 +142,17 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
                     else->message
                 }
                 if(feedback.isNotBlank() && state!="running")Text(feedback,maxLines=5,style=MaterialTheme.typography.bodySmall)
+                val analysisJob by pref(prefs,"analysisJob","")
+                if(analysisJob.isNotBlank() && state=="running" && !raw){
+                    TaskLog("分析日志",analysisJob,"",true){java.io.File(ws.transferDir(analysisJob),"jadx.log")}
+                }
                 if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
                 if(error.contains("Termux"))WorkbenchButton(settings){Text("前往环境设置")}
                 if(tab=="包信息"){
                     WorkbenchButton(edit,emphasis=WorkbenchEmphasis.Secondary){Text("编辑与回编译")}
                     if(!preparing && state!="running")Row{
                         WorkbenchButton({run()}){Text(if(files.isEmpty())"生成反编译文件" else "重新分析")}
-                        if(state in listOf("partial","failed"))WorkbenchButton({path=if(kind=="smali")"/baksmali.log" else "/jadx.log"}){Text("分析日志")}
+                        if(state in listOf("done","partial","failed"))WorkbenchButton({path=if(kind=="smali")"/baksmali.log" else "/jadx.log"}){Text("分析日志")}
                     }
                     SelectionContainer {Text(report,Modifier.verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodySmall)}
                 }else{

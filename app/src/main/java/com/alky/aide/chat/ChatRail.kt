@@ -105,13 +105,14 @@ private val trackInset=14.dp
     LaunchedEffect(cache,list,rows){
         var dirty=false
         snapshotFlow {list.layoutInfo to (!dragging && !pinned && !list.isScrollInProgress)}.collect {(layout,idle)->
-            if(cache.observe(rows,layout))dirty=true
+            if(!dragging && cache.observe(rows,layout))dirty=true
             if(dirty && idle){version++;dirty=false}
         }
     }
     var position by remember {mutableFloatStateOf(1f)}
     var seek by remember {mutableStateOf<Float?>(null)}
     val currentIndex by rememberUpdatedState(index)
+    val lastSeek=remember(list){mutableStateOf<Pair<Int,Float>?>(null)}
     val seekCallback by rememberUpdatedState(onSeek)
     val touch=LocalTouch.current
     val active=dragging || pinned
@@ -126,6 +127,7 @@ private val trackInset=14.dp
     val rendering by remember(open){derivedStateOf {open.value>.001f}}
     val pressed=animateFloatAsState(if(active)1f else 0f,tween(175),label="交互节点")
     val chosen by remember(index){derivedStateOf {index.turn(position)}}
+    val finger=remember(index,motion){derivedStateOf {if(dragging || pinned)position else null}}
     val colors=rememberRailColors()
     fun close(){
         if(pinned)touch?.play(TouchCue.Close)
@@ -154,20 +156,35 @@ private val trackInset=14.dp
             val mapped=map.target(p)
             val row=mapped.toInt().coerceIn(0,map.rows.lastIndex)
             seekCallback(p>=1f)
-            if(p<1f){
-                val known=list.layoutInfo.visibleItemsInfo.firstOrNull {it.index==row}
-                if(known!=null){
-                    list.requestScrollToItem(row,((mapped-row)*known.size).roundToInt())
-                }else{
-                    list.scrollToItem(row)
-                    val measured=list.layoutInfo.visibleItemsInfo.firstOrNull {it.index==row}
-                    if(measured!=null && list.firstVisibleItemIndex==row){
-                        list.requestScrollToItem(row,((mapped-row)*measured.size).roundToInt())
-                    }
-                }
-            }else list.requestScrollToItem(row)
+            // Never force a synchronous measure in the gesture frame.
+            // Use the frozen height map until the target has actually laid out.
+            val portion=if(p>=1f)0f else mapped-row
+            lastSeek.value=if(dragging && portion>0f)row to portion else null
+            val visible=list.layoutInfo.visibleItemsInfo.firstOrNull {it.index==row}
+            val pixels=visible?.size ?: map.rowHeight(row).roundToInt()
+            val targetOffset=(portion*pixels).roundToInt().coerceIn(0,(pixels-1).coerceAtLeast(0))
+            if(list.firstVisibleItemIndex!=row || list.firstVisibleItemScrollOffset!=targetOffset || p>=1f)
+                list.requestScrollToItem(row,targetOffset)
             if(seek==p)seek=null
         }
+    }
+    // Refine a fractional destination once when the asynchronous Markdown
+    // layout is ready. Stop immediately if the user starts a different gesture.
+    LaunchedEffect(list,dragging){
+        if(dragging || lastSeek.value==null)return@LaunchedEffect
+        repeat(2){withFrameNanos {}}
+        val (row,portion)=lastSeek.value ?: return@LaunchedEffect
+        lastSeek.value=null
+        if(list.firstVisibleItemIndex!=row || list.isScrollInProgress || seek!=null)return@LaunchedEffect
+        val initial=list.firstVisibleItemScrollOffset
+        repeat(4){
+            withFrameNanos {}
+            if(list.isScrollInProgress || list.firstVisibleItemIndex!=row ||
+                list.firstVisibleItemScrollOffset!=initial || seek!=null)return@LaunchedEffect
+        }
+        val size=list.layoutInfo.visibleItemsInfo.firstOrNull {it.index==row}?.size ?: return@LaunchedEffect
+        val exact=(size*portion).roundToInt()
+        if(abs(initial-exact)>1)list.requestScrollToItem(row,exact)
     }
     var origin by remember {mutableStateOf(Offset.Zero)}
     val originOfScene=remember { {origin} }
@@ -175,7 +192,7 @@ private val trackInset=14.dp
         origin=it.positionOnScreen()
     }){
         val railBounds=Modifier.align(AbsoluteAlignment.CenterRight).absoluteOffset(x=12.dp).padding(vertical=5.dp).fillMaxHeight()
-        val appear=pinned || pull>.01f
+        val appear by remember(motion){derivedStateOf {pinned || pull>.01f}}
         val report=if(appear || rendering)railReport(index,timeline,thread) else null
         if(appear || rendering){
             Box(Modifier.align(AbsoluteAlignment.TopLeft).padding(top=3.dp).fillMaxWidth()
@@ -191,13 +208,13 @@ private val trackInset=14.dp
                 UsagePanel(report,chosen,usage,colors,scene,originOfScene,bounds){close()}
             }
         }
-        AnimatedVisibility(dragging && !pinned && pull<.08f,
+        val preview by remember(motion){derivedStateOf {dragging && !pinned && pull<.08f}}
+        AnimatedVisibility(preview,
             Modifier.align(AbsoluteAlignment.TopRight).padding(top=5.dp,end=29.dp).widthIn(max=296.dp),
             enter=fadeIn(tween(105))+slideInHorizontally(panelSpring()){it/5},
             exit=fadeOut(tween(105))+slideOutHorizontally(tween(145)){it/6}){
             RailPreview(chosen,index.title(chosen),scene,originOfScene)
         }
-        val finger=rememberUpdatedState(if(active)position else null)
         RailChart(railBounds.width(bounds.chart),index,list,bounds,colors,report,open.asState(),pressed,finger,trackInset)
         val progress by remember(index){derivedStateOf {
             if(dragging || pinned)chosen else index.turn(index.progress(list))

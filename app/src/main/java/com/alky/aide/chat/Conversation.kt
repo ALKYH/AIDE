@@ -182,6 +182,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
         }
     }
     val renderer=rememberChatMarkdown()
+    val documents=remember(renderer,thread){ReplyDocuments()}
     var follow by rememberSaveable(thread){mutableStateOf(true)}
     LaunchedEffect(list,thread){
         var wasMoving=false
@@ -301,11 +302,11 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                     if(actions!=null && thread!=null)AttachmentReceipt.read(actions.data.prefs,thread,offset,body) else null
                                 }
                                 if(receipt==null){
-                                    Box(Modifier.padding(horizontal=16.dp,vertical=11.dp)){AssistantReply(body,renderer,compact=true,rail=rail)}
+                                    Box(Modifier.padding(horizontal=16.dp,vertical=11.dp)){AssistantReply(body,renderer,compact=true,rail=rail,documents=documents,offset=offset)}
                                 }else Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                                     receipt.files.forEach {file->AttachmentCard(file)}
                                     if(!receipt.onlyFiles)Box(Modifier.padding(horizontal=8.dp,vertical=3.dp)){
-                                        AssistantReply(body.removeSuffix(receipt.suffix),renderer,compact=true,rail=rail)
+                                        AssistantReply(body.removeSuffix(receipt.suffix),renderer,compact=true,rail=rail,documents=documents,offset=offset)
                                     }
                                 }
                             }
@@ -319,6 +320,10 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                     }
                     "工具" -> if(body.startsWith("@") && actions!=null) {
                         val id=body.drop(1)
+                        val prelude=remember(actions.data,id){actions.data.prelude(id)}
+                        if(prelude.isNotEmpty())key(id){
+                            ThoughtParts(prelude,false,false,actions.data.preludeTime(id))
+                        }
                         val batch=grouped.batches[offset]
                         if(batch!=null)ToolBatch(batch,actions.data,actions.pendingCall,toolDetails,viewport,bottomInset,::toggleTool)
                         else key(id){
@@ -335,9 +340,6 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                 }
                                 askUserTool -> PanelExpansion(state!="running"){
                                     QuestionReceipt(record.optString("prompt"),record.optString("detail"))
-                                }
-                                planTool,codexPlanTool -> PanelExpansion(showTools && state!="ok" && state!="running"){
-                                    ToolActivityCard(id,actions.data,record,false,toolDetails==id,viewport){toggleTool(id)}
                                 }
                                 else -> PanelExpansion(showTools || actions.pendingCall==id){
                                     ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
@@ -380,7 +382,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             else -> body
                         }
                         if(content.isNotEmpty())AssistantReply(ResearchFiles.display(content),renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset,
-                            resume=restored!=null && marker===restored && restored.offset==offset,rail=rail)
+                            resume=restored!=null && marker===restored && restored.offset==offset,rail=rail,documents=documents,offset=offset)
                         ChatSlot(ResearchFiles.id(content)){noteId->
                             val ctx=androidx.compose.ui.platform.LocalContext.current
                             MenuRow("file","打开资料笔记","离线阅读 · 查看来源 · 导出"){ResearchFiles.open(ctx,noteId)}
@@ -408,7 +410,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                         // repository. A deleted or unreadable object affects this turn only.
                         var retry by remember(thread,id){mutableIntStateOf(0)}
                         var unavailable by remember(thread,id){mutableStateOf(false)}
-                        val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry){
+                        val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry,actions.data.changeRevision.intValue){
                             if(!actions.busy){
                                 try {
                                     value=actions.changes(id)
