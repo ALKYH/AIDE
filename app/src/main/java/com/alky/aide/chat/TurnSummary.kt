@@ -6,6 +6,18 @@ import org.json.JSONObject
 
 private const val summaryLimit=8192
 
+// A preamble belongs to the following call, not to the last tool of a turn.
+// Keep it out of the transcript, undo offsets and future model context.
+internal data class SummaryPart(val progress:Boolean,val body:String)
+internal fun encodeParts(parts:List<SummaryPart>)=JSONArray().apply {
+    for(part in parts)put(JSONArray().put(part.progress).put(part.body))
+}.toString()
+
+internal fun decodeParts(raw:String):List<SummaryPart> = runCatching {
+    val array=JSONArray(raw)
+    List(array.length()){i->array.getJSONArray(i).let {SummaryPart(it.getBoolean(0),it.getString(1))}}
+}.getOrDefault(emptyList())
+
 /** The model's public summary is separate from the answer, tool arguments and prompt history. */
 internal class TurnSummary(val thread:String,val offset:Int,val turn:String){
     val text=MutableStateFlow("")
@@ -14,6 +26,34 @@ internal class TurnSummary(val thread:String,val offset:Int,val turn:String){
     val progressAt=MutableStateFlow(0L)
     private val buffer=StringBuilder()
     private var itemStart=0
+    private val sections=ArrayList<Pair<Int,Boolean>>()
+    val parts=MutableStateFlow<List<SummaryPart>>(emptyList())
+
+    private fun publish(){
+        val value=buffer.toString().trim()
+        text.value=value
+        parts.value=if(value.isEmpty())emptyList()
+            else if(sections.size==1)listOf(SummaryPart(sections.first().second,value))
+            else sections.mapIndexedNotNull {i,(start,progress)->
+            val end=sections.getOrNull(i+1)?.first ?: buffer.length
+            buffer.substring(start,end).trim().takeIf {it.isNotBlank()}?.let {SummaryPart(progress,it)}
+        }
+    }
+
+    @Synchronized fun takePrelude():List<SummaryPart>{
+        if(waiting.value || buffer.isEmpty())return emptyList()
+        val captured=parts.value
+        buffer.clear()
+        sections.clear()
+        item=null
+        itemStart=0
+        lastPart=-1
+        published=0L
+        progressAt.value=0L
+        text.value=""
+        parts.value=emptyList()
+        return captured
+    }
     private var item:String?=null
     private var lastPart=-1
     private var published=0L
@@ -29,6 +69,11 @@ internal class TurnSummary(val thread:String,val offset:Int,val turn:String){
         if(item!=id){
             if(buffer.isNotEmpty())buffer.append('\n')
             itemStart=buffer.length
+            val isProgress=id=="progress" || id.startsWith("progress:")
+            if(sections.lastOrNull()?.second!=isProgress){
+                if(sections.size==32)sections.removeAt(1)
+                sections.add(itemStart to isProgress)
+            }
             item=id
             lastPart=-1
         }
@@ -40,6 +85,8 @@ internal class TurnSummary(val thread:String,val offset:Int,val turn:String){
             var drop=buffer.length-summaryLimit
             if(buffer[drop].isLowSurrogate())drop++
             buffer.delete(0,drop)
+            while(sections.size>1 && sections[1].first<=drop)sections.removeAt(0)
+            for(i in sections.indices)sections[i]=(sections[i].first-drop).coerceAtLeast(0) to sections[i].second
             itemStart=(itemStart-drop).coerceAtLeast(0)
         }
         val now=System.nanoTime()
@@ -47,14 +94,14 @@ internal class TurnSummary(val thread:String,val offset:Int,val turn:String){
         // frame. Let the UI briefly show it even after the tool takes over.
         if(complete && (id=="progress" || id.startsWith("progress:")))progressAt.value=now
         if(complete || published==0L || now-published>=60_000_000L){
-            text.value=buffer.toString().trim()
+            publish()
             published=now
             waiting.value=true
             streaming.value=true
         }
     }
     @Synchronized fun flush():String {
-        text.value=buffer.toString().trim()
+        publish()
         waiting.value=false
         streaming.value=false
         return text.value

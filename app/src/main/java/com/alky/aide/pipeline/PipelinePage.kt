@@ -33,14 +33,14 @@ internal enum class BuildTemplate(val title:String){
 }
 
 @Composable internal fun PipelinePage(selected:BuildTemplate,canLight:Boolean,enabled:Boolean,
-    select:(BuildTemplate)->Unit,terminal:TerminalSource,picker:@Composable ()->Unit,
+    select:(BuildTemplate)->Unit,receipt:String,picker:@Composable ()->Unit,
     identity:@Composable ColumnScope.(BuildTemplate)->Unit,selectSdk:@Composable ColumnScope.()->Unit,
     configure:@Composable ColumnScope.()->Unit,build:@Composable ColumnScope.(BuildTemplate)->Unit,
     sign:@Composable ColumnScope.(BuildTemplate)->Unit,distribute:@Composable ColumnScope.(BuildTemplate)->Unit){
     // The SDK selector can peek out behind the dock. Keep it separate
     // from the five editable fields so this does not initialize their IME,
     // focus and selection state before those rows are visible.
-    SettingsPageFrame("构建",null,terminal){area->
+    SettingsPageFrame("构建",null){area->
         val padding=PaddingValues(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp)
         LazyColumn(area,contentPadding=padding){
             item(key="build"){
@@ -53,7 +53,7 @@ internal enum class BuildTemplate(val title:String){
                         PanelSwap(selected){shown->SettingsForm {identity(shown);build(shown)}}
                     }
                     SettingsSection("签名与分发"){
-                        if(selected==BuildTemplate.Light)PreviewCheckRow(terminal.status)
+                        if(selected==BuildTemplate.Light)PreviewCheckRow(receipt)
                         PanelSwap(selected){shown->SettingsForm {sign(shown);distribute(shown)}}
                     }
                     PanelExpansion(selected!=BuildTemplate.Light){SettingsSection("版本与工具链",selectSdk)}

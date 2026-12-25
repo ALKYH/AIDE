@@ -25,10 +25,12 @@ internal data class TokenParts(
 internal fun codexUsage(usage:JSONObject):ContextUsage? {
     val last=usage.optJSONObject("last") ?: return null
     val total=last.optLong("totalTokens",-1).takeIf {it>=0} ?: return null
-    val parts=TokenParts.split(total,last.optLong("inputTokens"),last.optLong("outputTokens"),
-        last.optLong("cachedInputTokens"),last.optLong("reasoningOutputTokens"))
+    val input=last.optLong("inputTokens")
+    val cached=last.optLong("cachedInputTokens",-1)
+    val parts=TokenParts.split(total,input,last.optLong("outputTokens"),cached,last.optLong("reasoningOutputTokens"))
     return ContextUsage(total,usage.windowTokens(),parts=parts.takeIf {it.other!=total},
-        counter=usage.optJSONObject("total")?.optLong("totalTokens",-1)?.takeIf {it>=0})
+        counter=usage.optJSONObject("total")?.optLong("totalTokens",-1)?.takeIf {it>=0},
+        cacheReported=cached in 0..input && input<=total)
 }
 
 internal data class TurnUsage(val parts:TokenParts, val last:ContextUsage, val estimated:Boolean) {

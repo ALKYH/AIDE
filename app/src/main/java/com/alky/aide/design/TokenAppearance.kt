@@ -32,7 +32,7 @@ internal val LocalTokenPrefs=staticCompositionLocalOf<SharedPreferences?> {null}
     var enabled by pref(store,"chatTokenFlow","关")
     var reveal by remember {mutableStateOf(false)}
     SettingsSection("可视化"){
-        SettingsSwitch("对话 Token 流",enabled=="开",summary="背景像素随输入和输出流动，用量为实时估算。"){
+        SettingsSwitch("对话 Token 流",enabled=="开",summary="上行亮点表示预估未命中的输入，命中缓存的像素保持原亮度。"){
             reveal=it
             enabled=if(it)"开" else "关"
         }
@@ -92,15 +92,14 @@ internal val LocalTokenPrefs=staticCompositionLocalOf<SharedPreferences?> {null}
                 SettingSlider("拖尾长度",style.tail,TokenStyle.lengths,{"$it 格"}){style=style.copy(tail=it)}
             }else{
                 SettingSlider("流动速度",style.rate,TokenStyle.rates,{"${it/10}.${it%10}×"}){style=style.copy(rate=it)}
-                SettingSlider("Token 流倍率",style.gain,TokenStyle.gains,{"${it/4f}×"}){style=style.copy(gain=it)}
-                SettingSlider("计量方式",style.bitShare,TokenStyle.blend,{
+                SettingSlider("流量刻度",style.bitShare,TokenStyle.blend,{
                     when(it){
-                        0->"Token"
-                        10->"bit"
+                        0->"估算 Token"
+                        10->"实际 bit"
                         else->"${100-it*10}% Token · ${it*10}% bit"
                     }
                 }){style=style.copy(bitShare=it)}
-                Text("倍率调节像素密度。Token 为实时估算，bit 按原生请求和响应正文或 AIDE 与 Codex 引擎间的实际读写量计算。",
+                Text("最左按估算 Token 数，最右按请求与响应正文的实际位数。Codex 统计与引擎之间的读写量。高流量会合并显示。高亮比例依据模型返回的缓存用量估算。",
                     Modifier.padding(start=16.dp,end=16.dp,bottom=14.dp),style=MiuixTheme.textStyles.footnote1,
                     color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }

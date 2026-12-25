@@ -4,9 +4,11 @@ import android.content.Intent
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -26,15 +28,20 @@ class InlineCodeUiTest {
     private val edits=EditHistory()
     private val editor get()=ui.onNodeWithContentDescription("源码编辑器")
 
+    @OptIn(ExperimentalComposeUiApi::class)
     private fun show(completion:InlineCodeSource):ActivityScenario<Studio>{
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         return ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).onActivity {activity->
             activity.setContent {
                 AideTheme(context.getSharedPreferences("inline-test",0),false){
-                    Column(Modifier.fillMaxSize().safeDrawingPadding()){
-                        SourceEditor("Math.kt",source,{edits.record(source,it);source=it},14,true,4,
-                            viewport=viewport,completion=completion.takeIf {enabled})
+                    // Inject committed text through Compose semantics. A real IME can
+                    // re-open composition on identifiers and suppress the preview.
+                    InterceptPlatformTextInput({_,_->awaitCancellation()}){
+                        Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                            SourceEditor("Math.kt",source,{edits.record(source,it);source=it},14,true,4,
+                                viewport=viewport,completion=completion.takeIf {enabled})
+                        }
                     }
                 }
             }
@@ -66,11 +73,15 @@ class InlineCodeUiTest {
 
     @Test fun leftFlickOnTextRejectsAndTabAcceptsInFrontOfExistingSuffix(){
         source="foo()"
-        show(InlineCodeSource {_,_,_->"argument"}).use {
+        val requests=mutableListOf<Pair<String,Int>>()
+        show(InlineCodeSource {text,at,_->requests+=text to at;"argument"}).use {
             editor.performClick()
             editor.performTextInputSelection(TextRange(4))
+            editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange,TextRange(4)))
             editor.performTextInput("x")
+            ui.runOnIdle {assertEquals("foo(x)",source);assertEquals(TextRange(5),viewport.selection)}
             waitFor("接受")
+            ui.runOnIdle {assertEquals("foo(x)" to 5,requests.single())}
             editor.performTouchInput {
                 swipe(Offset(width*.78f,12f),Offset(width*.18f,12f),180)
             }
@@ -79,6 +90,7 @@ class InlineCodeUiTest {
             editor.performTextInputSelection(TextRange(5))
             editor.performTextInput("y")
             waitFor("接受")
+            ui.runOnIdle {assertEquals("foo(xy)" to 6,requests.last())}
             editor.performKeyInput {pressKey(Key.Tab)}
             ui.runOnIdle {
                 assertEquals("foo(xyargument)",source)

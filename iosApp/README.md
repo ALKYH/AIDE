@@ -4,7 +4,7 @@
 
 ## 在 iPhone 上试用
 
-从 [v2.3.6 Release](https://github.com/ALKYH/AIDE/releases/tag/v2.3.6) 下载 `AIDE-v2.3.6-ios-arm64-resign.ipa` 和 `SHA256SUMS.txt`。先核对 SHA-256，再用自己的 Apple 开发签名和适配设备的描述文件重签安装。此包面向 iOS 16 或更新系统，使用 `iphoneos` SDK 生成，包内只有完整性签名，没有随附 Apple 分发证书或描述文件。直接在 Safari 下载不能完成安装。
+从 [v3.0.0 Release](https://github.com/ALKYH/AIDE/releases/tag/v3.0.0) 下载 `AIDE-v3.0.0-ios-arm64-resign.ipa` 和 `SHA256SUMS.txt`。先核对 SHA-256，再用自己的 Apple 开发签名和适配设备的描述文件重签安装。此包面向 iOS 16 或更新系统，使用 `iphoneos` SDK 生成，包内只有完整性签名，没有随附 Apple 分发证书或描述文件。直接在 Safari 下载不能完成安装。
 
 也可用自己的开发团队在 Xcode 中从源码运行。请按下文编译真机 framework，选择设备和自己的 Team，必要时改为团队可用的 Bundle ID。应用标识改变会影响原有数据与钥匙串访问，迁移前先备份项目。
 

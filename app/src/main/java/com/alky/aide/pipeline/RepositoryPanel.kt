@@ -104,11 +104,7 @@ import java.io.File
             }catch(_:java.io.IOException){emptyList()}catch(_:SecurityException){emptyList()}
         }
     }
-    val source=TerminalSource("Gradle · "+prefs.getString("repoJobTask","构建"),summary,id,running){
-        if(job==null)null else if(running)ws.context.externalMediaDirs.firstOrNull()?.let {File(it,"repo-jobs/$job/log.txt")}
-        else ws.repoLog(job.toString())
-    }
-    SettingsPageLayout("构建",null,terminal=source){
+    SettingsPageLayout("构建",null){
         picker()
         if(discovered==null)return@SettingsPageLayout
         if(roots.isEmpty()){
@@ -145,6 +141,10 @@ import java.io.File
                     val details=result.substringAfter('\n',"")
                     if(details.isNotBlank())Text(details,style=MaterialTheme.typography.bodySmall)
                     if(running && job!=null)RepositoryProgress(ws,job)
+                    if(job!=null)TaskLog("构建日志",id,summary,running){
+                        if(running)ws.context.externalMediaDirs.firstOrNull()?.let {File(it,"repo-jobs/$job/log.txt")}
+                        else ws.repoLog(job.toString())
+                    }
                 }
             }
         }

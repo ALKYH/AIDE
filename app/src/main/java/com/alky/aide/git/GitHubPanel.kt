@@ -98,11 +98,12 @@ private fun repoName(input:String):String {
 }
 
 @Composable
-fun GitHubPanel(ws:Workspace, incoming:String?, consumed:()->Unit, openProject:(String)->Unit, updated:()->Unit, openFile:(String)->Unit) {
+fun GitHubPanel(ws:Workspace, directory:String, incoming:String?, consumed:()->Unit, openProject:(String)->Unit, updated:()->Unit, openFile:(String)->Unit) {
     var address by rememberSaveable {mutableStateOf(ws.preferences.getString("githubRepo","").orEmpty())}
     var branch by rememberSaveable {mutableStateOf("")}
     var cloneStatus by remember {mutableStateOf("")}
     val connection=remember {GitHubConnection(ws.context)}
+    val global=remember(ws){ws.isDeviceProject}
     var token by remember {mutableStateOf(connection.read())}
     var rememberLogin by rememberSaveable {mutableStateOf(true)}
     var login by remember {mutableStateOf(false)}
@@ -155,7 +156,7 @@ fun GitHubPanel(ws:Workspace, incoming:String?, consumed:()->Unit, openProject:(
             require(bytes.none{it==0.toByte()}){"请选择文本文件"}
             Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
         }
-        path=entry.path;text=body;local=entry.path
+        path=entry.path;text=body;local=if(global)entry.name else entry.path
     }
     LaunchedEffect(incoming){
         if(incoming!=null){address=incoming;browse(incoming,"");consumed()}
@@ -171,7 +172,7 @@ fun GitHubPanel(ws:Workspace, incoming:String?, consumed:()->Unit, openProject:(
             val id=withContext(Dispatchers.IO){cloneGradleProject(ws.context,slug,branch.trim(),token){cloneStatus=it}}
             openProject(id)
         }}
-        if(remember(ws){ws.hasOrigin()})SettingsAction("拉取当前分支更新",enabled=!busy){load {
+        if(remember(ws){!global && ws.hasOrigin()})SettingsAction("拉取当前分支更新",enabled=!busy){load {
             cloneStatus=withContext(Dispatchers.IO){ws.pullOrigin(token)}
             updated()
         }}
@@ -232,8 +233,10 @@ fun GitHubPanel(ws:Workspace, incoming:String?, consumed:()->Unit, openProject:(
                         }
                     }else{
                         Text(shown.preview,maxLines=7,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
-                        Field(local,{local=it},"项目内保存路径")
-                        if(runCatching {ws.file(local).exists()}.getOrDefault(false))Text("确认后将覆盖此文件。")
+                        Field(local,{local=it},if(global)"保存文件名" else "项目内保存路径")
+                        if(global)Text(if(directory.isEmpty())"请先在工作区打开要保存到的目录" else
+                            "保存到 "+directory.substringAfterLast('/')+" · 记录变更，不覆盖同名文件",style=MaterialTheme.typography.bodySmall)
+                        else if(runCatching {ws.file(local).exists()}.getOrDefault(false))Text("确认后将覆盖此文件。")
                     }
                     if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
                 }
@@ -241,13 +244,17 @@ fun GitHubPanel(ws:Workspace, incoming:String?, consumed:()->Unit, openProject:(
         },confirmButton={
             if(current.file.isEmpty())WorkbenchButton({viewing=false}){Text("关闭")}
             else WorkbenchButton({
-                runCatching {
-                    val destination=local
-                    ws.write(destination,text)
+                val name=local
+                val contents=text
+                load {
+                    val destination=withContext(Dispatchers.IO){
+                        if(global)DeviceJournal(DeviceFiles(ws)).importGitHubText(directory,name,contents)
+                        else {ws.write(name,contents);name}
+                    }
                     dialog?.afterExit {openFile(destination)}
                     path="";viewing=false
-                }.onFailure {error=it.localizedMessage.orEmpty()}
-            }){Text("导入并编辑")}
+                }
+            },enabled=!busy && (!global || directory.isNotEmpty())){Text("导入并编辑")}
         },dismissButton={if(current.file.isNotEmpty())WorkbenchButton(::back){Text("返回")}})
     }
 }

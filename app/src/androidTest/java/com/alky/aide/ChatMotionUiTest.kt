@@ -234,6 +234,43 @@ class ChatMotionUiTest {
         }
     }
 
+    @Test fun separateThoughtAndProgressStayBeforeTheirOwnToolAfterReopen(){
+        val trace=TurnSummary("first",0,"t")
+        timeline.openTurn(0,"t")
+        timeline.thinking.value=trace
+        transcript="你 · 检查两个文件"
+        repeat(2){n->
+            trace.nextRequest()
+            trace.append("native",0,"思考步骤$n")
+            trace.append("progress",0,"当前进度$n",complete=true)
+            trace.flush()
+            val call=timeline.startCall("read_file",JSONObject().put("path","step$n.kt"),"t")
+            transcript+="\n\n工具 · @$call"
+            timeline.finishCall(call,"ok","回执$n")
+        }
+        trace.nextRequest()
+        trace.append("native",0,"最终核验")
+        timeline.finishSummary(trace)
+        transcript+="\n\n助手 · 已完成"
+        val fresh=ChatTimeline(timeline.prefs)
+        val grouped=fresh.groups.read(fresh.rows.read(transcript,false),fresh::toolKind)
+        assertEquals(4,grouped.rows.size)
+        assertEquals(0,grouped.batches.size)
+        repeat(2){i->
+            val saved=fresh.prelude(grouped.rows[i+1].body.drop(1))
+            assertEquals(listOf(SummaryPart(false,"思考步骤$i"),SummaryPart(true,"当前进度$i")),saved)
+        }
+        assertEquals("最终核验",timeline.prefs.getString("summary.t",null))
+        assertFalse(timeline.history(transcript).contains("当前进度"))
+        show().use {
+            ui.mainClock.advanceTimeBy(1400)
+            fun y(s:String)=ui.onNodeWithText(s,useUnmergedTree=true).fetchSemanticsNode().boundsInRoot.top
+            assertTrue(y("思考步骤0")<y("当前进度0"))
+            assertTrue(y("当前进度0")<y("思考步骤1"))
+            assertTrue(y("当前进度1")<y("最终核验"))
+        }
+    }
+
     @Test fun largeToolBatchDoesNotHideOngoingThought(){
         val trace=TurnSummary("first",0,"t")
         timeline.openTurn(0,"t")
@@ -409,6 +446,36 @@ class ChatMotionUiTest {
                 and hasScrollToIndexAction().not(),useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
             val input=ui.onNodeWithContentDescription("消息").fetchSemanticsNode().boundsInRoot
             assertTrue("log=$log, input=$input",log.bottom+with(ui.density){16.dp.toPx()}<=input.top)
+        }
+    }
+
+    @Test fun sameFrameReceiptsStartNeutralAndRevealOnlyAfterEntry(){
+        transcript="你 · 读取两份文件"
+        show().use {
+            ui.waitForIdle()
+            ui.mainClock.autoAdvance=false
+            ui.runOnIdle {
+                listOf("ok","failed").forEachIndexed {i,state->
+                    val call=timeline.startCall("read_file",JSONObject().put("path","notes$i.md"),"t","pair")
+                    transcript+="\n\n工具 · @$call"
+                    timeline.finishCall(call,state,if(i==0)"核对成功" else "文件不存在")
+                }
+            }
+            ui.mainClock.advanceTimeBy(352)
+            ui.onAllNodesWithText("执行中").assertCountEquals(2)
+            ui.onNodeWithContentDescription("已完成").assertDoesNotExist()
+            ui.onNodeWithContentDescription("失败").assertDoesNotExist()
+            ui.onNodeWithText("核对成功").assertDoesNotExist()
+            ui.onNodeWithText("文件不存在").assertDoesNotExist()
+            frame("arrival-neutral")
+            ui.mainClock.advanceTimeBy(338)
+            frame("arrival-feedback")
+            ui.mainClock.advanceTimeBy(850)
+            ui.onNodeWithContentDescription("已完成").assertIsDisplayed()
+            ui.onNodeWithContentDescription("失败").assertIsDisplayed()
+            ui.onNodeWithText("核对成功").assertIsDisplayed()
+            ui.onNodeWithText("文件不存在").assertIsDisplayed()
+            frame("arrival-settled")
         }
     }
 

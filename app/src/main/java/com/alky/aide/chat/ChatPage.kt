@@ -15,24 +15,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
-val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","read_lines","search_source"),"文件修改" to setOf("write_file","replace_at"),
-    "文档与媒体" to WorkspaceAssets.tools,
-    pythonGroup to setOf(pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts",inspectApkTool),
-    "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
-    "沙箱会话" to setOf("sandbox_open","sandbox_close","sandbox_build"),
-    "构建" to setOf(publishSchemeTool,"build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))
-data class StudioSkill(val command:String,val name:String,val prompt:String,val icon:String,val tools:Set<String>,val instruction:String)
-private val scaffoldTools=setOf("list_files","read_file","write_file","build_apk")
-val studioSkills=listOf(
-    StudioSkill("/sandbox-inspect","观察调试应用","查看沙箱","search",setOf("sandbox_inspect"),"读取当前沙箱的可见控件和位置。"),
-    StudioSkill("/sandbox-frame","检查调试画面","沙箱截图","files",setOf("sandbox_frame"),"获取当前沙箱画面。"),
-    StudioSkill("/test","项目测试","运行项目测试并读取结果","check",setOf("run_project_tests"),"使用仓库 Gradle Wrapper 运行单元测试，报告实际结果。"),
-    StudioSkill("/test-results","上次测试结果","读取上次测试结果","book",setOf("read_test_results"),"读取当前项目已经保存的测试报告。"),
-    StudioSkill("/kotlin-run","Kotlin 应用",kotlinRunPrompt,"code",setOf("create_run_kotlin"),"复用已有 Kotlin 入口或创建计数器，构建 Release 并按设备设置安装。"),
-    StudioSkill("/counter","原生计数器","创建原生计数器并构建 APK","model",scaffoldTools,"先检查现有文件，再创建原生 Java 计数器并构建。"),
-    StudioSkill("/todo","待办清单","创建待办清单并构建 APK","check",scaffoldTools,"检查项目中的网页，生成可添加和勾选事项的清单，再构建 APK。"),
-    StudioSkill("/release-check","发布检查","查看发布配置","release",setOf("inspect_release"),"读取发布配置与最近的构建结果，用中文报告版本和构建状态。"))
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ColumnScope.ChatPage(transcript:String,input:String,edit:(String)->Unit,send:()->Unit,busy:Boolean,building:Boolean,
     model:String,models:List<String>,chooseModel:(String)->Unit,modelForm:@Composable ()->Unit,
@@ -41,7 +23,7 @@ val studioSkills=listOf(
     var sheetOpen by rememberSaveable {mutableStateOf(false)}
     val c=LocalChatControls.current
     val guide=c?.schemeGuide
-    val skill=if(guide!=null)null else studioSkills.firstOrNull {it.command==input.trim()}
+    val skill=if(guide!=null)null else (c?.skills ?: studioSkills).firstOrNull {it.command==input.trim()}
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
     if(c!=null)ChatProgress(c,main=true)
     ChatSlot(goal.takeIf {mode==AgentMode.GOAL && it.isNotEmpty()}){title->
@@ -85,25 +67,34 @@ val studioSkills=listOf(
                 Box(Modifier.size(52.dp).background(colors.primaryContainer,RoundedCornerShape(20.dp)),
                     contentAlignment=Alignment.Center){Glyph(if(guide==null)"skill" else "tiles",26,tint=colors.onPrimaryContainer)}
                 Spacer(Modifier.height(18.dp))
-                Text(if(guide==null)"今天想做什么？" else "想怎样构建项目？",style=chatTitle())
+                Text(when {guide!=null->"想怎样构建项目？";c?.sample==true->"Hello World";else->"今天想做什么？"},style=chatTitle())
                 Spacer(Modifier.height(20.dp))
                 Column(Modifier.widthIn(max=360.dp).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                     if(guide!=null){
                         Text("描述构建目标，或让助手逐步提问。\n发布前可以预览面板和命令。",Modifier.fillMaxWidth(),
                             style=chatBody(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=colors.onSurfaceVariant)
                     }else {
-                        WorkbenchButton({pick(kotlinRunPrompt)},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
-                            Glyph("code",18);Spacer(Modifier.width(WorkbenchGap));Text(kotlinRunPrompt,style=chatBody(),maxLines=2)
+                        val sample=c?.sample==true
+                        val main=when {
+                            sample->helloPrompt
+                            c?.apk==true->"查看发布配置"
+                            c!=null && c.skills.none {it.command=="/overview"}->"查看助手能力"
+                            else->overviewPrompt
+                        }
+                        if(sample)Text("试试让助手读取清单、统计进度并写入文件",Modifier.fillMaxWidth(),
+                            style=chatLabel(),color=colors.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                        if(main!="查看助手能力")WorkbenchButton({pick(main)},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
+                            Glyph(if(sample)"check" else "files",18);Spacer(Modifier.width(WorkbenchGap));Text(main,style=chatBody(),maxLines=2)
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                            WorkbenchButton({pick("查看发布配置")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
-                                Glyph("release",16);Spacer(Modifier.width(6.dp));Text("检查发布",style=chatLabel())
+                            WorkbenchButton({pick(if(sample)overviewPrompt else "/status")},Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){
+                                Glyph(if(sample)"files" else "info",16);Spacer(Modifier.width(6.dp));Text(if(sample)"工作区概览" else "对话状态",style=chatLabel())
                             }
                             ChatSwap(c?.allowsQuestions==true,Modifier.weight(1f)){questions->
                                 if(questions)WorkbenchButton({pick("/clarify ")},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
                                     Glyph("chat",16);Spacer(Modifier.width(6.dp));Text("澄清需求",style=chatLabel())
-                                }else WorkbenchButton({pick("/test")},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
-                                    Glyph("check",16);Spacer(Modifier.width(6.dp));Text("项目测试",style=chatLabel())
+                                }else WorkbenchButton({pick(if(c?.apk==true)"列出构建产物" else "查看助手能力")},Modifier.fillMaxWidth(),emphasis=WorkbenchEmphasis.Secondary){
+                                    Glyph("tools",16);Spacer(Modifier.width(6.dp));Text(if(c?.apk==true)"查看产物" else "助手能力",style=chatLabel())
                                 }
                             }
                         }
@@ -125,7 +116,7 @@ val studioSkills=listOf(
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                                 Box(Modifier.weight(1f)){
                                     if(busy)Text(task.title,style=chatLabel(),maxLines=1)
-                                    else ChatChip("tiles",task.title,"退出方案引导",task.close)
+                                    else ChatChip("tiles",task.title,"退出方案引导",remove=task.close)
                                 }
                                 androidx.compose.animation.AnimatedVisibility(!busy && input.isBlank() && c?.attachments.isNullOrEmpty() && c?.deviceFiles.isNullOrEmpty()){
                                     WorkbenchButton(task.start,emphasis=WorkbenchEmphasis.Secondary){
@@ -135,7 +126,7 @@ val studioSkills=listOf(
                             }
                         }
                         ChatSlot(contextPath.takeIf {it.isNotEmpty()}){path->
-                            ChatSwap(path){file->ChatChip("file",file.substringAfterLast('/'),"移除文件上下文 "+file,clearContext)}
+                            ChatSwap(path){file->ChatChip("file",file.substringAfterLast('/'),"移除文件上下文 "+file,remove=clearContext)}
                         }
                         if(c!=null){
                             ChatAttachments(c)

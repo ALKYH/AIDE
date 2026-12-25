@@ -55,7 +55,11 @@ import kotlin.math.*
     }.drawWithContent {
         val x=motion.left(size.width*count,size.width)
         val margin=dockLensInset.roundToPx().toFloat()
-        translate(-x-margin,-margin){drawLayer(layer)}
+        // Widen the lens, not the type underneath it. The deliberate bend
+        // distortion remains separate from the change in slot width.
+        val ratio=motion.widthRatio
+        if(ratio==1f)translate(-x-margin,-margin){drawLayer(layer)}
+        else scale(1f/ratio,1f){translate(-x-margin,-margin){drawLayer(layer)}}
     }
 }
 

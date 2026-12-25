@@ -27,7 +27,7 @@ import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class ToolKind(val turn:String,val family:String,val batch:String="",val start:Long=0,
-    val familyBatch:Boolean=false)
+    val familyBatch:Boolean=false,val hasPrelude:Boolean=false)
 internal fun toolFamily(name:String):String=when(name){
     "",publishSchemeTool,askUserTool,planTool,codexPlanTool->""
     "list_root"->"文件读取"
@@ -74,7 +74,7 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
         val id=if(row.role=="工具" && row.body.startsWith('@'))row.body.drop(1) else null
         val kind=id?.let(kindOf)?.takeIf {it.turn.isNotBlank() && it.family.isNotBlank()}
         val prior=previous
-        val join=kind!=null && prior!=null && prior.turn==kind.turn && kind.batch==prior.batch &&
+        val join=kind!=null && !kind.hasPrelude && prior!=null && prior.turn==kind.turn && kind.batch==prior.batch &&
             (kind.batch.isNotEmpty() || prior.family==kind.family)
         if(join){
             val head=cells.last()

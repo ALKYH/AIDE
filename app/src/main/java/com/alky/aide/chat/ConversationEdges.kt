@@ -49,12 +49,24 @@ import kotlin.math.roundToInt
     val density=LocalDensity.current.density
     if(motion==null)return this
     val filters=remember(density){VerticalBlur(2.35f*density)}
+    val reduced=remember(density){VerticalBlur(1.175f*density)}
     return nestedScroll(motion).drawWithCache {
         val layer=scene ?: obtainGraphicsLayer()
+        val small=IntSize((size.width*.5f).roundToInt(),(size.height*.5f).roundToInt())
         onDrawWithContent {
             val level=motion.level
             if(level==0 && scene==null){
                 drawContent()
+            }else if(scene==null && level>=4 && small.width>0 && small.height>0){
+                // Fast motion already suppresses high frequencies. Filter a
+                // quarter of the pixels while keeping the same screen radius.
+                val sx=small.width/size.width
+                val sy=small.height/size.height
+                layer.renderEffect=reduced.at(level)
+                layer.record(size=small){
+                    scale(sx,sy,Offset.Zero){this@onDrawWithContent.drawContent()}
+                }
+                scale(1f/sx,1f/sy,Offset.Zero){drawLayer(layer)}
             }else{
                 // No offscreen filter when still. Quantize and reuse the small
                 // vertical kernels instead of compiling an effect on each frame.

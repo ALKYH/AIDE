@@ -67,7 +67,8 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
 }
 
 @Composable internal fun WorkspaceDirectorySheet(ws:Workspace,directory:String,current:String,mode:String,revision:Int,
-    visible:MutableState<Boolean>,reveal:MutableFloatState,selectMode:(String)->Unit,browse:(String)->Unit,expand:()->Unit,showDiff:(GitChange)->Unit,open:(String)->Unit,create:()->Unit) {
+    visible:MutableState<Boolean>,reveal:MutableFloatState,selectMode:(String)->Unit,browse:(String)->Unit,expand:()->Unit,showDiff:(GitChange)->Unit,open:(String)->Unit,create:()->Unit,
+    deviceContent:(@Composable (Boolean)->Unit)?=null) {
     val listMotion=LocalWorkspaceListMotion.current
     val files=mode!="Git"
     val backdrop=remember {mutableFloatStateOf(0f)}
@@ -80,14 +81,14 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
         val focusManager=LocalFocusManager.current
         var ownsFocus by remember {mutableStateOf(false)}
         LaunchedEffect(showing,ws,revision,files){
-            if(!showing || !files)return@LaunchedEffect
+            if(deviceContent!=null || !showing || !files)return@LaunchedEffect
             val previous=index
             index=withContext(Dispatchers.IO){readDirectory(ws,previous)}
         }
         var tree by remember(ws,revision,showing,refresh){mutableStateOf<GitWorkingTree?>(null)}
         var gitError by remember(ws,revision,showing,refresh){mutableStateOf<String?>(null)}
         LaunchedEffect(showing,files,ws,revision,refresh){
-            if(showing && tree==null && (!files || ws.isRepository || java.io.File(ws.projectDir,"history.git").exists()))try {tree=withContext(Dispatchers.IO){ProjectGit(ws).workingTree()}}
+            if(deviceContent==null && showing && tree==null && (!files || ws.isRepository || java.io.File(ws.projectDir,"history.git").exists()))try {tree=withContext(Dispatchers.IO){ProjectGit(ws).workingTree()}}
             catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(e:Exception){gitError=e.localizedMessage ?: "读取变更失败"}
         }
@@ -227,14 +228,15 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                         }
                     }
                     Box(dragArea.then(headingExit)){
-                        val detail=if(files)directory.ifEmpty {"项目根目录"} else tree?.let {it.branch+" · "+it.changes.size+" 个文件"}
-                        WorkspacePanelHeader(if(files)"项目目录" else "工作区变更",detail.takeUnless {compact}){
-                            if(files){
+                        val detail=if(deviceContent!=null)null else if(files)directory.ifEmpty {"项目根目录"} else tree?.let {it.branch+" · "+it.changes.size+" 个文件"}
+                        val title=if(deviceContent!=null){if(files)"设备文件" else "项目变更"}else if(files)"项目目录" else "工作区变更"
+                        WorkspacePanelHeader(title,detail.takeUnless {compact}){
+                            if(deviceContent==null && files){
                                 ActionIcon(if(searching)"back" else "search",if(searching)"结束文件搜索" else "搜索项目文件"){
                                     if(searching)stopSearch() else searching=true
                                 }
                                 ActionIcon("plus","新建文件"){close();create()}
-                            }else ActionIcon("redo","刷新变更"){refresh++}
+                            }else if(deviceContent==null)ActionIcon("redo","刷新变更"){refresh++}
                             ActionIcon("down",if(files)"展开文件页面" else "展开 Git 页面"){enter()}
                         }
                     }
@@ -243,12 +245,14 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                             AideInput(query,{query=it},Modifier.fillMaxWidth().focusRequester(searchFocus),
                                 hint="搜索项目文件",clearable=true)
                             LaunchedEffect(Unit){searchFocus.requestFocus();keyboard?.show()}
-                        }else top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf("文件","Git"),if(files)0 else 1,
+                        }else top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf("文件",if(deviceContent!=null)"变更" else "Git"),if(files)0 else 1,
                             onTabSelected={selectMode(if(it==0)"文件" else "Git")},
                             modifier=Modifier.fillMaxWidth(),height=44.dp)
                     }
                     PanelSwap(files,Modifier.fillMaxWidth().weight(1f).nestedScroll(scrollPull),direction={_,to->if(to)-1 else 1}){filePreview->
-                        if(!filePreview){
+                        if(deviceContent!=null){
+                            if(showing)deviceContent(!filePreview)
+                        }else if(!filePreview){
                             GitChangesPreview(tree?.changes,gitError){change->showDiff(change);close()}
                         }else{
                             val listState=rememberLazyListState((entries.indexOf(current)-1).coerceAtLeast(0))

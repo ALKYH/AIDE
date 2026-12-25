@@ -109,11 +109,8 @@ internal fun finishEnvironmentStorage(context:Context,id:String,result:Bundle?){
         if(note.isNotEmpty())SettingsInfo("处理结果",note)
     }
     val sizes=termuxStorage.keys.associateWith {key->pref(store,"bytes."+key,"").value.toLongOrNull()}
-    val result=if(waiting)"等待 Termux 返回空间统计…" else if(timedOut)"Termux 未及时回传" else message
-    val usage=termuxStorage.mapNotNull {(key,title)->sizes[key]?.let {title+" · "+Formatter.formatFileSize(ctx,it)}}
-    PageTerminalOutput(TerminalSource("开发环境空间",(listOf(result)+usage).joinToString("\n"),request))
     SettingsSection("Termux 开发环境"){
-        SettingsAction("扫描 Termux 空间",if(timedOut)"Termux 未及时回传，请检查连接后再扫描。" else message,enabled=!waiting){
+        SettingsAction("扫描 Termux 空间",if(waiting)"等待 Termux 返回空间统计…" else if(timedOut)"Termux 未及时回传，请检查连接后再扫描。" else message,enabled=!waiting){
             note=""
             if(ctx.checkSelfPermission(permission)==android.content.pm.PackageManager.PERMISSION_GRANTED)launch("scan") else grant.launch(permission)
         }

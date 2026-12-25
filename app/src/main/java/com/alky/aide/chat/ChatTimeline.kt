@@ -17,6 +17,7 @@ internal fun toolArguments(arguments:JSONObject):String{
 }
 
 internal class ChatTimeline(val prefs:SharedPreferences){
+    val changeRevision=androidx.compose.runtime.mutableIntStateOf(0)
     fun savePlan(turn:String,steps:List<String>){
         val key="plan.$turn"
         val plan=steps.map {it.trim().take(320)}.filter {it.isNotBlank()}.take(32)
@@ -48,7 +49,11 @@ internal class ChatTimeline(val prefs:SharedPreferences){
     val thinking=androidx.compose.runtime.mutableStateOf<TurnSummary?>(null)
     fun finishSummary(summary:TurnSummary){
         val value=summary.flush()
-        if(value.isNotBlank())prefs.edit {putString("summary."+summary.turn,value)}
+        if(value.isNotBlank())prefs.edit {
+            putString("summary."+summary.turn,value)
+            val parts=summary.parts.value
+            if(parts.any {it.progress})putString("summaryParts."+summary.turn,encodeParts(parts))
+        }
         if(thinking.value===summary)thinking.value=null
     }
     private val undoneThisSession=androidx.compose.runtime.mutableStateMapOf<String,Unit>()
@@ -70,7 +75,10 @@ internal class ChatTimeline(val prefs:SharedPreferences){
     private val kinds=mutableMapOf<String,ToolKind>()
     fun toolKind(id:String):ToolKind=kinds.getOrPut(id){tool(id).kind()}
     private fun JSONObject.kind()=ToolKind(optString("turn"),toolFamily(optString("name")),optString("batch"),
-        optLong("start"),optBoolean("familyBatch"))
+        optLong("start"),optBoolean("familyBatch"),has("prelude"))
+    fun prelude(id:String):List<SummaryPart> = if(toolKind(id).hasPrelude)
+        decodeParts(tool(id).optString("prelude")) else emptyList()
+    fun preludeTime(id:String):Long=arrivals[id]?.created ?: 0L
     // A single call may be reparented into a batch on its first frame.
     // Carry its progress across compositions, never replay persisted history.
     class Arrival(val created:Long=System.nanoTime(),var progress:Float=0f)
@@ -88,6 +96,9 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         val record=JSONObject().put("name",name).put("turn",turn).put("state","running")
             .put("start",System.currentTimeMillis()).put("arguments",detail)
             .put("detail",detail.ifBlank {"正在执行 $name"})
+        thinking.value?.takeIf {it.turn==turn}?.takePrelude()?.takeIf {it.isNotEmpty()}?.let {
+            record.put("prelude",encodeParts(it))
+        }
         if(prompt.isNotBlank())record.put("prompt",prompt)
         if(batch!=null)record.put("batch",batch)
         if(familyBatch)record.put("familyBatch",true)

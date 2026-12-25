@@ -81,25 +81,22 @@ import kotlinx.coroutines.launch
     }
     val saved by pref(ws.preferences,"scheme.selection","android")
     var choice by rememberSaveable(ws.projectId,saved){mutableStateOf(saved)}
-    val selected=schemes.firstOrNull {it.id==choice} ?: schemes.first()
+    val selected=schemes.firstOrNull {it.id==choice}
     val job by pref(ws.preferences,"scheme.job","")
     val canChoose=sourceProject && job.isEmpty()
     fun leave(generate:Boolean=false){
-        if(step==2 && canChoose && !generate && selected.id!=saved)
-            ws.preferences.edit().putString("scheme.selection",selected.id).apply()
+        if(step==2 && canChoose && !generate && choice!=saved)
+            ws.preferences.edit().putString("scheme.selection",choice).apply()
         guide.edit().remove("step").apply()
         finish(generate)
     }
     val backProgress=rememberBackPreview(step>0){go(step-1)}
     val titles=listOf("准备你的工作区","连接构建环境","生成你的工具链")
-    val subtitles=listOf("编辑和 Git 可以直接使用。构建和安装应用时，需要以下权限。",
-        "命令行可按需部署内置 Bash。编译 Kotlin 项目需要完整 Termux、JDK 和 Android SDK。","选用现有方案，或让助手按需生成。之后可在「产出 → 构建 → 工具链」切换。")
+    val subtitles=listOf("可直接跳过设置，用 Hello World 体验读写文件、整理数据和核对结果。下列权限仅在对应功能需要时使用。",
+        "本地助手和文件操作无需安装环境。需要命令行或编译项目时，再配置 Bash 或 Termux。","通用任务可以保留「按需选择」。需要运行项目时，在产出页选用已有方案或让助手生成。")
     MiuixPanelStyle {Surface(modifier.backPreview(backProgress),color=MaterialTheme.colorScheme.surface){
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal=24.dp),
             horizontalAlignment=Alignment.CenterHorizontally){
-            Row(Modifier.widthIn(max=480.dp).fillMaxWidth(),horizontalArrangement=Arrangement.End){
-                TerminalAction(TerminalSource("设置引导",details.ifBlank {info}))
-            }
             Column(Modifier.weight(1f).widthIn(max=480.dp).fillMaxWidth().verticalScroll(key(step){rememberScrollState()}),
                 horizontalAlignment=Alignment.CenterHorizontally){
                 Spacer(Modifier.height(4.dp))
@@ -174,12 +171,13 @@ import kotlinx.coroutines.launch
                                 GuideItem("files","切换到源码项目","在源码项目的「产出 → 构建」中选择或生成工具链。"){}
                             }else{
                                 SettingsCard {
-                                    SettingsChoice("现有方案",schemes.map {it.name},selected.name,enabled=canChoose,
+                                    SettingsChoice("现有方案",listOf(unboundTitle)+schemes.map {it.name},selected?.name ?: unboundTitle,enabled=canChoose,
                                         startAction={Box(Modifier.padding(end=12.dp)){Glyph("tools",20)}}){name->
-                                        choice=schemes.first {it.name==name}.id
+                                        choice=schemes.firstOrNull {it.name==name}?.id ?: unboundScheme
                                     }
-                                    val steps=selected.steps.joinToString(" → "){it.title}
-                                    SettingsInfo(selected.engine.title,steps.ifBlank {"选择构建模板，配置签名并生成 APK。"},"play")
+                                    if(selected==null)SettingsInfo("通用工作区","不绑定构建环境，可直接开始对话。","files")
+                                    else SettingsInfo(selected.engine.title,selected.steps.joinToString(" → "){it.title}
+                                        .ifBlank {"选择构建模板，配置签名并生成 APK。"},"play")
                                 }
                                 SettingsCard {
                                     SettingsLink("skill","AI 生成方案","进入对话，和助手一起确定构建步骤、产物与面板布局。",enabled=canChoose){leave(true)}

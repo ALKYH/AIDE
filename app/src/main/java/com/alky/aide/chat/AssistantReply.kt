@@ -63,7 +63,10 @@ import io.noties.markwon.image.network.NetworkSchemeHandler
 import io.noties.markwon.linkify.LinkifyPlugin
 import io.noties.markwon.movement.MovementMethodPlugin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,12 +87,14 @@ private class ChatTextView(context:Context):TextView(context){
     private val unit=resources.displayMetrics.density
     private var inline=emptyArray<CodeSpan>()
     private var tables=emptyArray<TableSpan>()
-    private var pending:(()->Unit)?=null
+    private var pending:((Boolean)->Unit)?=null
     private var probe:Canvas?=null
 
     // A recycled row must never keep another message's selection, callbacks,
     // pending width probe or reveal clock. Retain only the reusable view and paint.
     fun resetDocument(){
+        val spans=text as? Spanned
+        spans?.getSpans(0,spans.length,TableRowSpan::class.java)?.forEach {it.invalidator(null)}
         pending=null
         reveal?.view=null
         reveal=null
@@ -102,14 +107,19 @@ private class ChatTextView(context:Context):TextView(context){
         scrollTo(0,0)
     }
 
-    fun submit(renderer:Markwon,document:Spanned,inlineColor:Int){
+    fun submit(renderer:Markwon,document:Spanned,inlineColor:Int,source:String){
         if(tag===document)return
         tag=document
         // Install on measure, once the real text width is known. Markwon 4.6
         // initializes TableRowSpan cell layouts only on draw. Otherwise each
         // new paragraph below a table briefly collapses every row to one line.
-        pending={
-            renderer.setParsedMarkdown(this,document)
+        pending={fits->
+            if(!fits){
+                text=source
+            }else{
+                // Keep view-specific Markwon spans off the cached document.
+                renderer.setParsedMarkdown(this,android.text.SpannableString(document))
+            }
             decorate(inlineColor)
         }
         requestLayout()
@@ -119,6 +129,7 @@ private class ChatTextView(context:Context):TextView(context){
         val install=pending
         if(install!=null){
             pending=null
+            var fits=true
             val document=tag as Spanned
             val width=MeasureSpec.getSize(widthSpec)-compoundPaddingLeft-compoundPaddingRight
             if(width>0 && MeasureSpec.getMode(widthSpec)==MeasureSpec.EXACTLY){
@@ -135,10 +146,22 @@ private class ChatTextView(context:Context):TextView(context){
                         linkColor=linkTextColors.getColorForState(this@ChatTextView.drawableState,linkTextColors.defaultColor)
                         bgColor=android.graphics.Color.TRANSPARENT
                     }
-                    for(row in rows)row.draw(canvas,document,document.getSpanStart(row),document.getSpanEnd(row),0f,0,0,0,metrics)
+                    // Passing a previous view's layout to SpanUtils can yield
+                    // width zero during recycling. Only use the probe canvas.
+                    for(row in rows){
+                        try {
+                            row.draw(canvas,document,document.getSpanStart(row),document.getSpanEnd(row),0f,0,0,0,metrics)
+                        }catch(e:IllegalArgumentException){
+                            // A wide GFM table can have less room per cell than
+                            // the plugin padding. Retain the readable source.
+                            if(!e.message.orEmpty().startsWith("Layout:"))throw e
+                            fits=false
+                            break
+                        }
+                    }
                 }
             }
-            install()
+            install(fits)
         }
         super.onMeasure(widthSpec,heightSpec)
     }
@@ -208,12 +231,24 @@ private class ChatTextView(context:Context):TextView(context){
         val save=canvas.save()
         val dx=totalPaddingLeft.toFloat()
         val dy=totalPaddingTop.toFloat()
-        for(code in inline){
+        if(!canvas.getClipBounds(clip)){
+            canvas.restoreToCount(save)
+            return
+        }
+        val topLine=lines.getLineForVertical(clip.top-totalPaddingTop)
+        val bottomLine=lines.getLineForVertical(clip.bottom-totalPaddingTop)
+        val from=lines.getLineStart(topLine)
+        val until=lines.getLineEnd(bottomLine)
+        // Query only the spans crossing this strip. A reveal repaints the
+        // tail several times even when thousands of earlier spans are stable.
+        val codes=if(inline.size>24 && until-from<spans.length/2)
+            spans.getSpans(from,until,CodeSpan::class.java) else inline
+        for(code in codes){
             val start=spans.getSpanStart(code)
             val end=spans.getSpanEnd(code)
-            if(start<0 || end<=start)continue
+            if(start<0 || end<=start || start>=until || end<=from)continue
             val last=lines.getLineForOffset(end-1)
-            for(row in lines.getLineForOffset(start)..last){
+            for(row in maxOf(topLine,lines.getLineForOffset(start))..minOf(bottomLine,last)){
                 val l=if(start<=lines.getLineStart(row))lines.getLineLeft(row) else lines.getPrimaryHorizontal(start)
                 val r=if(end>=lines.getLineVisibleEnd(row))lines.getLineRight(row) else lines.getPrimaryHorizontal(end)
                 val center=dy+lines.getLineBaseline(row)-textSize*.34f
@@ -224,7 +259,7 @@ private class ChatTextView(context:Context):TextView(context){
         for(table in tables){
             val start=spans.getSpanStart(table)
             val end=spans.getSpanEnd(table)
-            if(start<0 || end<=start)continue
+            if(start<0 || end<=start || start>=until || end<=from)continue
             val top=dy+lines.getLineTop(lines.getLineForOffset(start))
             val bottom=dy+lines.getLineBottom(lines.getLineForOffset(end-1))
             shape.rewind()
@@ -392,6 +427,7 @@ internal fun chatFileLocation(address:String):ReviewLocation? {
 }
 
 internal fun linkProjectReferences(content:Spanned,open:(ReviewLocation)->Unit):Spanned {
+    if(!content.contains('.'))return content
     val hits=plainFileRef.findAll(content).iterator()
     if(!hits.hasNext())return content
     val result=SpannableStringBuilder(content)
@@ -439,7 +475,22 @@ private class InkReveal(initial:Int=0) {
     }
 }
 
-@Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false,streaming:Boolean=false,resume:Boolean=false,rail:RailMotion?=null){
+// One small cache per list and themed renderer. The offset distinguishes
+// duplicate messages whose table spans have mutable per-view layouts.
+internal class ReplyDocuments {
+    private data class Entry(val source:String,val spans:Spanned)
+    private val entries=object:android.util.LruCache<Int,Entry>(160*1024){
+        override fun sizeOf(key:Int,value:Entry)=512+value.source.length+value.spans.length
+    }
+    fun read(offset:Int,body:String)=entries.get(offset)?.takeIf {it.source==body}?.spans
+    fun save(offset:Int,body:String,spans:Spanned){
+        if(body.length>48*1024 || body.contains("![") || body.contains("<img",ignoreCase=true))return
+        if(spans.getSpans(0,spans.length,io.noties.markwon.image.AsyncDrawableSpan::class.java).isEmpty())
+            entries.put(offset,Entry(body,spans))
+    }
+}
+@Composable internal fun AssistantReply(body:String,renderer:Markwon,marker:ReplyReveal?=null,compact:Boolean=false,
+    streaming:Boolean=false,resume:Boolean=false,rail:RailMotion?=null,documents:ReplyDocuments?=null,offset:Int=0){
     val context=LocalContext.current
     val touch=LocalTouch.current
     val animate=remember(marker){
@@ -450,10 +501,48 @@ private class InkReveal(initial:Int=0) {
     val locate by rememberUpdatedState(LocalTimeline.current?.locate)
     val latestBody by rememberUpdatedState(body)
     val gap=with(LocalDensity.current){8.sp.roundToPx()}
-    val document by produceState<Spanned?>(null,renderer){
-        // Parse the complete available document once per network batch. Frames reuse its spans.
-        snapshotFlow {latestBody}.conflate().collect {source->
-            value=withContext(Dispatchers.Default){synchronized(renderer){linkProjectReferences(paragraphSpacing(renderer.toMarkdown(source),gap)){locate?.invoke(it)}}}
+    val receiving by rememberUpdatedState(streaming)
+    // Make a short unformatted prompt measurable on the send frame. This
+    // also avoids queueing parser work for every prompt crossed by a seek.
+    val direct=remember(body,compact,streaming){
+        if(compact && !streaming && body.length<=1024 && body.isNotEmpty() &&
+            !body.contains("\n\n") && !body.contains("  ") &&
+            body.none {it.code==96 || it in "*_<>[]!|&~#\\.:@+-=\r\t"})
+            android.text.SpannedString(body) else null
+    }
+    val initial=remember(documents,offset,renderer){if(streaming)null else documents?.read(offset,body)}
+    val seeking=remember(rail){rail?.dragging==true}
+    // Changing theme should recolor the existing view immediately, then
+    // replace its themed spans in place without collapsing the list row.
+    val document=remember(offset){mutableStateOf(initial)}
+    if(direct==null)LaunchedEffect(renderer,gap,offset,documents){
+        // Skip rows crossed in a few frames. Let a stationary finger see the
+        // real document without requiring a release or another scroll.
+        if(seeking && marker==null && initial==null && rail!=null){
+            kotlinx.coroutines.withTimeoutOrNull(95){
+                snapshotFlow {rail.dragging}.first {!it}
+            }
+        }
+        var previous:String?=null
+        snapshotFlow {latestBody to receiving}.conflate().collect {(source,live)->
+            val hit=if(live)null else documents?.read(offset,source)
+            if(hit!=null)document.value=hit
+            else if(previous!=source){
+                val rendered=withContext(Dispatchers.Default){
+                    val job=currentCoroutineContext()
+                    synchronized(renderer){
+                        job.ensureActive()
+                        val parsed=renderer.toMarkdown(source)
+                        job.ensureActive()
+                        linkProjectReferences(paragraphSpacing(parsed,gap)){locate?.invoke(it)}
+                    }
+                }
+                document.value=rendered
+            }
+            previous=source
+            if(!live && hit==null)document.value?.let {documents?.save(offset,source,it)}
+            // Conflate updates on very long streams, never queue whole parses.
+            if(live && source.length>8000)delay(if(source.length>32000)160 else 80)
         }
     }
     // Zero-height placeholders cause LazyColumn to clamp its saved offset while
@@ -462,8 +551,7 @@ private class InkReveal(initial:Int=0) {
     val footprint=rememberSaveable {IntArray(2)}
     // A seek replaces the viewport before asynchronous Markdown is ready.
     // Use the same TextView for plain text, avoiding raw markup or image data.
-    val seeking=remember(rail){rail!=null && (rail.dragging || rail.pinned)}
-    val styled=document ?: if(seeking && marker==null && !streaming)remember(body){
+    val styled=direct ?: document.value ?: if(seeking && marker==null && !streaming)remember(body){
         if(body.length<=1024 && body.none {it.code==96 || it in "*_<>[]!|&~#\\\n"})
             android.text.SpannedString(body) else null
     } else null
@@ -495,7 +583,12 @@ private class InkReveal(initial:Int=0) {
         val first=motion.end.coerceAtMost(styled.length)
         val count=styled.length-first
         if(count==0 && motion.finished){motion.tick(first,styled.length);return@LaunchedEffect}
-        val breaks=BreakIterator.getCharacterInstance().apply {setText(styled.toString())}
+        // Only segment the new suffix and its adjoining paragraph. Preserve
+        // grapheme context across network boundaries without copying the prefix.
+        val base=if(first==0)0 else android.text.TextUtils.lastIndexOf(styled,'\n',first-1)+1
+        val breaks=BreakIterator.getCharacterInstance().apply {
+            setText(android.text.TextUtils.substring(styled,base,styled.length))
+        }
         val duration=(count*19L).coerceIn(65L,1800L)
         val started=SystemClock.uptimeMillis()
         var lastTouch=0L
@@ -504,7 +597,7 @@ private class InkReveal(initial:Int=0) {
             withFrameNanos {}
             val now=SystemClock.uptimeMillis()
             val at=first+((now-started).coerceAtMost(duration)*count/duration).toInt()
-            val edge=if(at>=styled.length)styled.length else if(at<=motion.end)motion.end else breaks.following(at-1)
+            val edge=if(at>=styled.length)styled.length else if(at<=motion.end)motion.end else base+breaks.following(at-base-1)
             if(edge>motion.end && now-lastTouch>=32L){
                 touch?.play(TouchCue.Type)
                 lastTouch=now
@@ -517,9 +610,8 @@ private class InkReveal(initial:Int=0) {
     // A table delimiter or a closing fence can reinterpret several already
     // visible lines. Keep their space until the final layout has settled.
     var reserved by remember(motion){mutableIntStateOf(0)}
-    val live by rememberUpdatedState(streaming)
     if(motion!=null)LaunchedEffect(motion){
-        snapshotFlow {motion.height to live}.collectLatest {(height,receiving)->
+        snapshotFlow {motion.height to receiving}.collectLatest {(height,receiving)->
             if(height>=reserved)reserved=height
             else if(!receiving){
                 delay(120)
@@ -552,7 +644,7 @@ private class InkReveal(initial:Int=0) {
             footprint[0]=size.width
             footprint[1]=size.height
         }
-    }.then(frame),onReset=ChatTextView::resetDocument,update={view->
+    }.then(frame),onReset=ChatTextView::resetDocument,onRelease=ChatTextView::resetDocument,update={view->
         view.reveal=motion
         motion?.view=view
         if(view.linkTextColors.defaultColor!=link)view.setLinkTextColor(link)
@@ -561,6 +653,6 @@ private class InkReveal(initial:Int=0) {
         if(view.textSize!=px)view.setTextSize(TypedValue.COMPLEX_UNIT_PX,px)
         val extra=(height-view.paint.fontSpacing).coerceAtLeast(0f)
         if(view.lineSpacingExtra!=extra)view.setLineSpacing(extra,1f)
-        view.submit(renderer,styled,inlineColor)
+        view.submit(renderer,styled,inlineColor,body)
     })
 }

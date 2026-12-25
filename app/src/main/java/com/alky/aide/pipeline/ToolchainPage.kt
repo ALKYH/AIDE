@@ -37,7 +37,8 @@ import java.io.File
     val prefs=ws.preferences
     val catalog by pref(prefs,"scheme.catalog","[]")
     val schemes=remember(catalog){schemeCatalog(catalog)}
-    val current=schemes.firstOrNull {it.id==selected} ?: builtinSchemes.first()
+    val bound=schemes.firstOrNull {it.id==selected}
+    val current=bound ?: builtinSchemes.first()
     val job by pref(prefs,"scheme.job","")
     val active by pref(prefs,"scheme.active","")
     val pending=job.isNotEmpty()
@@ -124,8 +125,8 @@ import java.io.File
     }
     val picker:@Composable ()->Unit={
         val commands=listOf("AI 生成方案…","新建方案…","导入方案文件…")
-        val names=remember(schemes){schemes.map {it.name}}
-        WindowDropdownPreference(items=names+commands,selectedIndex=schemes.indexOf(current),
+        val names=remember(schemes){schemes.map {it.name}+unboundTitle}
+        WindowDropdownPreference(items=names+commands,selectedIndex=if(bound==null)schemes.size else schemes.indexOf(current),
             title="工具链",summary=current.engine.title.takeIf {current.engine!=SchemeEngine.Android},enabled=enabled,
             onSelectedIndexChange={index->
                 error=""
@@ -134,9 +135,23 @@ import java.io.File
                     1->editor(current.takeUnless {it.engine==SchemeEngine.Android}?.copy(id="my-build",name="我的构建")?.json()
                         ?: builtinSchemes[1].copy(id="my-python",name="我的 Python").json())
                     2->importFile.launch(arrayOf("application/json","text/*","application/octet-stream"))
-                    else->choose(schemes[index].id)
+                    else->choose(schemes.getOrNull(index)?.id ?: unboundScheme)
                 }
             })
+    }
+    if(bound==null){
+        MiuixPanelStyle {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp)
+                .padding(bottom=LocalDockInset.current+16.dp),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+                SettingsCard {picker()}
+                if(error.isNotEmpty())SettingsInfo("提示",error)
+                SettingsCard {
+                    SettingsInfo("通用工作区","对话、文件处理和数据分析无需构建。要运行项目时，选择上方的工具链或让助手生成方案。","files")
+                    SettingsLink("skill","生成工具链方案","在对话中确认步骤和产物",enabled=enabled){design(null)}
+                }
+            }
+        }
+        return
     }
     if(current.engine==SchemeEngine.Android){
         android {
@@ -156,7 +171,7 @@ import java.io.File
             if(enabled && current !in builtinSchemes){
                 val remaining=schemes.drop(builtinSchemes.size).filter {it.id!=current.id}
                 prefs.edit().putString("scheme.catalog",JSONArray(remaining.map {it.json()}).toString())
-                    .putString("scheme.selection","android").remove("scheme.files."+current.id)
+                    .putString("scheme.selection",unboundScheme).remove("scheme.files."+current.id)
                     .remove("scheme.artifact."+current.id).remove("scheme.log."+current.id).remove(current.optionsKey).apply()
                 if(artifact.isNotBlank())scope.launch(Dispatchers.IO){ws.schemeResults(artifact).deleteRecursively()}
             }
@@ -202,7 +217,6 @@ import java.io.File
                 SettingsCard {
                     Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.weight(1f)){picker()}
-                        TerminalAction(TerminalSource(current.name,log,running=running))
                         var menu by remember {mutableStateOf(false)}
                         Box {
                             WorkbenchIcon("more","方案管理",true){menu=true}

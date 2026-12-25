@@ -51,17 +51,47 @@ class AttachmentUiTest {
         fun find():AccessibilityNodeInfo? {
             val root=automation.rootInActiveWindow ?: return null
             if(!root.packageName.toString().contains("documentsui",true))return null
-            return root.findAccessibilityNodeInfosByText(name.substringBeforeLast('.')).firstOrNull {
-                it.isVisibleToUser && (it.text.toString().contains(name.substringBeforeLast('.')) ||
-                    it.contentDescription.toString().contains(name.substringBeforeLast('.')))
-            }
+            val matches=root.findAccessibilityNodeInfosByText(name.substringBeforeLast('.')).filter {it.isVisibleToUser}
+            return matches.firstOrNull {it.text?.toString()==name}
+                ?: matches.firstOrNull {it.text.toString().contains(name.substringBeforeLast('.'))}
         }
-        repeat(45){
+        // DocumentsUI restores its last directory for this app, including
+        // trees visited when attaching a folder. The test owns two documents
+        // in Downloads. Navigate there without clearing the picker's state.
+        fun activate(vararg labels:String):Boolean{
+            val root=automation.rootInActiveWindow ?: return false
+            if(!root.packageName.toString().contains("documentsui",true))return false
+            for(label in labels){
+                var node:AccessibilityNodeInfo?=root.findAccessibilityNodeInfosByText(label).firstOrNull {
+                    it.isVisibleToUser && (it.text?.toString()==label || it.contentDescription?.toString()==label)
+                }
+                while(node!=null){
+                    if(node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true
+                    node=node.parent
+                }
+            }
+            return false
+        }
+        var previous:Rect?=null
+        var drawer=false
+        var located=false
+        repeat(70){attempt->
             val entry=find()
+            if(entry==null && attempt>=6 && !located){
+                if(!drawer)drawer=activate("Show roots","显示根目录","显示存储位置")
+                else located=activate("Downloads","下载","下载内容")
+            }
             if(entry!=null){
                 val rect=Rect().also(entry::getBoundsInScreen)
+                // Wait for the system picker window to finish moving before a coordinate tap.
+                if(previous!=rect){previous=rect;SystemClock.sleep(240);return@repeat}
                 capture("picker")
-                automation.executeShellCommand("input tap ${rect.centerX()} ${rect.centerY()}").close()
+                automation.executeShellCommand("input tap ${rect.centerX()} ${rect.centerY()}").use {
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use {stream->stream.readBytes()}
+                }
+                // DocumentsUI owns the resumed window. The Compose test root is
+                // detached until the picker has returned to the host activity.
+                ui.waitUntil(10000){automation.rootInActiveWindow?.packageName==context.packageName}
                 return
             }
             SystemClock.sleep(200)

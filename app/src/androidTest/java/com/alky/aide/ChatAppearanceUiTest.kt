@@ -227,6 +227,24 @@ class ChatAppearanceUiTest {
         }
     }
 
+    @Test fun veryWideTablesAndLongMixedMarkdownStayReadable(){
+        val header=(1..52).joinToString("|",prefix="|",postfix="|"){"col$it"}
+        val line="|"+("---|".repeat(52))
+        val wide="宽表校验\n\n$header\n$line\n$header"
+        val long=(1..128).joinToString("\n\n"){"### 段落$it\n\n**任务** `value$it`\n\n| 列 | 值 |\n| --- | --- |\n| 记录 | $it |"}
+        var body by mutableStateOf(wide)
+        show {
+            Column(Modifier.fillMaxWidth().safeDrawingPadding()){
+                AssistantReply(body,rememberChatMarkdown())
+            }
+        }.use {scene->
+            assertTrue(view(scene,"宽表校验").text.contains("col52"))
+            ui.runOnIdle {body=long}
+            val content=view(scene,"段落128").text as android.text.Spanned
+            assertEquals(256,content.getSpans(0,content.length,TableRowSpan::class.java).size)
+        }
+    }
+
     @Test fun markdownRowsCanBeReusedAfterRapidDirectionChanges(){
         show {
             val markdown=rememberChatMarkdown()

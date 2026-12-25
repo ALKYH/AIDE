@@ -170,16 +170,16 @@ internal fun ApkEditPage(ws:Workspace,foreground:Boolean,workspaceView:(Workspac
                     ActionIcon("search","查找替换",!working && !saving){command=true}
                     WorkbenchButton({saveThen {}},enabled=dirty && !saving){Text("保存")}
                 }
-                if((path.isEmpty() || state=="failed") && rebuildJob.isNotBlank()){
-                    val active=state=="decoding" || state=="building"
-                    TerminalAction(TerminalSource("Apktool",status,rebuildJob,active){
-                        if(active)File(ws.rebuildTransfer(rebuildJob),"rebuild.log") else File(ws.decodedApk.parentFile,"rebuild.log")
-                    })
-                }
             }
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             if(status.isNotBlank())Text(status,maxLines=3,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
             if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if((path.isEmpty() || state=="failed") && rebuildJob.isNotBlank()){
+                val active=state=="decoding" || state=="building"
+                TaskLog("回编译日志",rebuildJob,status,active){
+                    if(active)File(ws.rebuildTransfer(rebuildJob),"rebuild.log") else File(ws.decodedApk.parentFile,"rebuild.log")
+                }
+            }
             if(ws.hasSplits)Text("此项目包含分包。请导入独立 APK 以编辑并回编译。")
             else Row(verticalAlignment=Alignment.CenterVertically) {
                 WorkbenchButton({run()},enabled=!working && !saving && (path.isEmpty() || loaded),emphasis=WorkbenchEmphasis.Primary){

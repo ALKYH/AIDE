@@ -12,15 +12,32 @@ import java.util.UUID
 class OutputPreviewTest {
     private val instrumentation get()=InstrumentationRegistry.getInstrumentation()
 
-    private fun project(run:(Workspace)->Unit){
+    private fun project(type:String="web",run:(Workspace)->Unit){
         val context=instrumentation.targetContext
         val id=UUID.randomUUID().toString()
+        context.getSharedPreferences(projectPrefs(id),0).edit().putString("projectType",type).commit()
         val ws=Workspace(context,id)
         try {run(ws)} finally {
             ws.root.deleteRecursively()
             privateProjectDir(context,id).deleteRecursively()
             context.deleteSharedPreferences(projectPrefs(id))
             WorkspaceStorage.prefs(context).edit().remove("root.$id").remove("mode.$id").remove("opened.$id").commit()
+        }
+    }
+
+    @Test fun generalWorkspaceStaysEmptyAndTemplatesAreSeededOnce(){
+        project("general"){ws->
+            assertTrue(ws.names().isEmpty())
+            ws.write("计划.md","hello")
+            assertEquals(listOf("计划.md"),Workspace(ws.context,ws.projectId).names())
+        }
+        project("web"){ws->
+            assertTrue(ws.file("index.html").isFile)
+            assertTrue(ws.file("style.css").delete())
+            ws.write("index.html","edited")
+            val reopened=Workspace(ws.context,ws.projectId)
+            assertEquals("edited",reopened.readSource("index.html"))
+            assertFalse(reopened.file("style.css").exists())
         }
     }
 

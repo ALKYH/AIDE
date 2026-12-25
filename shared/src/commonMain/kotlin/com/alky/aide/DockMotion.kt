@@ -21,8 +21,10 @@ data class StudioDestination(val tab: Int, val label: String, val icon: String)
 val destinations = listOf(StudioDestination(1,"工作区","code"), StudioDestination(2,"产出","release"),
     StudioDestination(0,"对话","chat"), StudioDestination(3,"设置","settings"))
 
-class DockMotion(val position:State<Float>,val bend:State<Float>,val held:State<Float>,val contact:State<Float>,val rtl:Boolean){
-    val stretchX get()=1f+abs(bend.value)*.22f+held.value*.055f
+class DockMotion(val position:State<Float>,val bend:State<Float>,val held:State<Float>,val contact:State<Float>,val rtl:Boolean,
+    private val slotScale:State<Float>?=null){
+    val widthRatio get()=slotScale?.value ?: 1f
+    val stretchX get()=(1f+abs(bend.value)*.22f+held.value*.055f)*widthRatio
     val stretchY get()=1f-abs(bend.value)*.13f-held.value*.035f
     fun left(width:Float,cell:Float)=if(rtl)width-cell*(1f+position.value) else cell*position.value
     fun layer(modifier:Modifier,cell:androidx.compose.ui.unit.Dp)=modifier

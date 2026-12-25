@@ -19,6 +19,19 @@ import java.nio.ByteBuffer
 internal const val maxChatFiles = 4
 private const val uploadLimit = 8 * 1024 * 1024
 
+/** A transient SAF grant. No persisted permission or automatic file enumeration. */
+internal data class DeviceChatFolder(val uri:String,val name:String):java.io.Serializable {
+    companion object {
+        fun inspect(resolver:ContentResolver,uri:Uri):DeviceChatFolder {
+            require(uri.scheme==ContentResolver.SCHEME_CONTENT && android.provider.DocumentsContract.isTreeUri(uri))
+            val entry=DeviceFilesTree(resolver,uri,"attachment",false).rootEntry()
+            require(entry.available && entry.directory){"无法读取该文件夹，请重新选择"}
+            val title=entry.name.filterNot {it.isISOControl()}.take(180).ifBlank {"文件夹"}
+            return DeviceChatFolder(uri.toString(),title)
+        }
+    }
+}
+
 internal data class DeviceChatFile(val uri: String, val name: String, val mime: String) : java.io.Serializable {
     companion object {
         fun inspect(resolver: ContentResolver, uri: Uri): DeviceChatFile {

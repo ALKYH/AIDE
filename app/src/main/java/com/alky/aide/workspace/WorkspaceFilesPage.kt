@@ -6,16 +6,23 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class FileEntry(val path:String,val directory:Boolean)
 private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(String.CASE_INSENSITIVE_ORDER){it.path}.thenBy {it.path}
@@ -37,25 +44,28 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
 }
 
 @Composable internal fun WorkspaceFilesPage(ws:Workspace,current:String,directory:String,
-    revision:Int,overlayOpen:Boolean,goTo:(String)->Unit,open:(String,String)->Unit,create:()->Unit,changed:(String?,String?)->Unit,editor:()->Unit){
-    var request by remember(ws){mutableStateOf<FileRequest?>(null)}
-    val deviceMode by pref(ws.context.getSharedPreferences("studio",0),"deviceMode",DeviceMode.STANDARD.name)
-    var showRoot by remember {mutableStateOf(false)}
-    if(showRoot && deviceMode==DeviceMode.ROOT.name)RootBrowser {showRoot=false}
-    var addMenu by remember {mutableStateOf(false)}
-    var searching by rememberSaveable {mutableStateOf(false)}
-    var query by rememberSaveable {mutableStateOf("")}
+    revision:Int,overlayOpen:Boolean,goTo:(String)->Unit,open:(String,String)->Unit,create:()->Unit,changed:(String?,String?)->Unit,editor:()->Unit,
+    selection:WorkspaceSelection?=null){
+    val selecting=selection!=null
+    var request by remember(ws,selecting){mutableStateOf<FileRequest?>(null)}
+    val access=if(selecting)DeviceMode.STANDARD else rememberDirectoryMode()
+    var showRoot by remember(selecting){mutableStateOf(false)}
+    if(showRoot && access!=DeviceMode.STANDARD)RootBrowser(access){showRoot=false}
+    var addMenu by remember(selecting){mutableStateOf(false)}
+    var searching by rememberSaveable(selecting){mutableStateOf(false)}
+    var query by rememberSaveable(selecting){mutableStateOf("")}
     var refresh by remember {mutableIntStateOf(0)}
-    var opening by remember(ws,directory,revision){mutableStateOf<String?>(null)}
+    var opening by remember(ws,directory,revision,selecting){mutableStateOf<String?>(null)}
     fun visit(path:String,folder:Boolean){
         if(folder){
             opening=null
             query="";searching=false
             goTo(path)
-        }else opening=path
+        }else if(selection!=null)selection.toggle(path) else opening=path
     }
     // Decode once, off the UI thread. A second tap replaces the pending read.
-    LaunchedEffect(ws,directory,revision,opening,overlayOpen){
+    LaunchedEffect(ws,directory,revision,opening,overlayOpen,selecting){
+        if(selecting)return@LaunchedEffect
         val path=opening ?: return@LaunchedEffect
         if(overlayOpen){opening=null;return@LaunchedEffect}
         val text=try {
@@ -100,6 +110,7 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
     fun back(){
         opening=null
         when {
+            selection!=null->selection.cancel()
             searching->{searching=false;query=""}
             directory.isNotEmpty()->goTo(directory.substringBeforeLast('/',""))
             else->editor()
@@ -111,11 +122,11 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
             Box(incomingPanelAction()){WorkspacePanelHeader("项目文件",directory.ifEmpty {"项目根目录"}){
                 if(directory.isNotEmpty())ActionIcon("up","上一级目录"){visit(directory.substringBeforeLast('/',""),true)}
                 ActionIcon("search","筛选当前目录"){opening=null;searching=!searching;query=""}
-                Box{
+                if(!selecting)Box{
                     ActionIcon("plus","新建条目",entries!=null){opening=null;addMenu=true}
                     WorkbenchMenu(addMenu,{addMenu=false},listOf(WorkbenchChoice("新建文件"){create()},
                         WorkbenchChoice("新建文件夹"){request=FileRequest(FileAction.MKDIR,directory,true)})+
-                        if(deviceMode==DeviceMode.ROOT.name)listOf(WorkbenchChoice("浏览根目录"){showRoot=true}) else emptyList(),alignEnd=true)
+                        if(access!=DeviceMode.STANDARD)listOf(WorkbenchChoice(access.title+" · 浏览根目录"){showRoot=true}) else emptyList(),alignEnd=true)
                 }
             }
             }
@@ -130,13 +141,17 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
                     error!=null->item {SettingsAction("重新读取目录",error){refresh++}}
                     entries==null->item {Text("正在读取目录…",Modifier.padding(16.dp))}
                     visible.isEmpty()->item {BasicComponent(title=if(query.isBlank())"目录为空" else "没有匹配的文件")}
-                    else->items(visible,key={it.path}){entry->
+                    else->itemsIndexed(visible,key={_,it->it.path}){index,entry->
+                        if(selection!=null){
+                            SelectionEntry(entry,selection,Modifier.workspaceArrival(index+1)){visit(entry.path,entry.directory)}
+                            return@itemsIndexed
+                        }
                         val name=entry.path.substringAfterLast('/')
                         var menu by remember(entry.path){mutableStateOf(false)}
                         fun ask(action:FileAction){request=FileRequest(action,entry.path,entry.directory)}
                         fun showMenu(){opening=null;menu=true}
                         val label=if(entry.directory)"打开文件夹" else "打开编辑器"
-                        BasicComponent(insideMargin=PaddingValues(start=12.dp,end=4.dp),modifier=Modifier.combinedClickable(onLongClickLabel="条目操作",
+                        BasicComponent(insideMargin=PaddingValues(start=12.dp,end=4.dp),modifier=Modifier.workspaceArrival(index+1).combinedClickable(onLongClickLabel="条目操作",
                             onLongClick=::showMenu,onClickLabel=label,onClick={visit(entry.path,entry.directory)}),
                             endActions={
                                 if(entry.path==current)Box(incomingPanelAction().heightIn(min=48.dp),contentAlignment=Alignment.Center){Glyph("check",16,tint=MaterialTheme.colorScheme.primary)}
@@ -158,8 +173,21 @@ private val entryOrder=compareByDescending<FileEntry> {it.directory}.thenBy(Stri
             }
         }
     }
-    DialogRequest(request){entry->
+    if(!selecting)DialogRequest(request){entry->
         key(entry){WorkspaceFileDialog(ws,entry,{request=null},open={visit(it,entry.directory)},changed=changed)}
     }
 
+}
+
+@Composable private fun SelectionEntry(entry:FileEntry,selection:WorkspaceSelection,modifier:Modifier,visit:()->Unit){
+    val checked=!entry.directory && selection.contains(entry.path)
+    val interaction=if(entry.directory)modifier.clickable(onClickLabel="打开文件夹",onClick=visit)
+        else modifier.toggleable(value=checked,role=Role.Checkbox){visit()}
+    BasicComponent(insideMargin=PaddingValues(start=12.dp,end=16.dp),modifier=interaction,
+        endActions={
+            Box(Modifier.heightIn(min=48.dp).clearAndSetSemantics {},contentAlignment=Alignment.Center){
+                if(entry.directory)Glyph("right",18,tint=MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                else Checkbox(state=if(checked)ToggleableState.On else ToggleableState.Off,onClick=null)
+            }
+        }){MovingFileLabel(entry.path,entry.directory,false)}
 }

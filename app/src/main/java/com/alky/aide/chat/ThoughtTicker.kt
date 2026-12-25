@@ -29,17 +29,32 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
     }
     ChatSlot(turn){id->
         key(id){
-            val text=if(active!=null && active.turn==id)active.text.collectAsState().value
-                else remember(id,active){timeline.prefs.getString("summary.$id","").orEmpty()}
+            val parts=if(active!=null && active.turn==id)active.parts.collectAsState().value
+                else remember(id,active){
+                    val saved=timeline.prefs.getString("summaryParts.$id",null)
+                    if(saved!=null)decodeParts(saved)
+                    else timeline.prefs.getString("summary.$id",null)?.let {listOf(SummaryPart(false,it))}.orEmpty()
+                }
             val waiting=active?.waiting?.collectAsState()?.value==true
             val streaming=active?.streaming?.collectAsState()?.value==true
             val progressAt=active?.progressAt?.collectAsState()?.value ?: 0L
-            ThoughtTicker(text,streaming,waiting,progressAt)
+            ThoughtParts(parts,streaming,waiting,progressAt)
         }
     }
 }
 
-@Composable internal fun ThoughtTicker(text:String,live:Boolean,waiting:Boolean,progressAt:Long=0L){
+@Composable internal fun ThoughtParts(parts:List<SummaryPart>,live:Boolean,waiting:Boolean,progressAt:Long){
+    if(parts.isEmpty() && waiting)ThoughtTicker("",false,true)
+    parts.forEachIndexed {i,part->
+        val latest=i==parts.lastIndex
+        key(i,part.progress){
+            ThoughtTicker(part.body,latest && live,latest && waiting,
+                if(latest)progressAt else 0L,part.progress)
+        }
+    }
+}
+
+@Composable internal fun ThoughtTicker(text:String,live:Boolean,waiting:Boolean,progressAt:Long=0L,progress:Boolean=false){
     val theme=MiuixTheme.colorScheme
     val touch=LocalTouch.current
     val available=text.isNotBlank()
@@ -68,17 +83,18 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
     val muted=lerp(theme.onSurface,theme.onSurfaceVariantSummary,.83f)
     val label=when {
         !available || (waiting && !live && !settling && !expanded)->"等待模型响应…"
+        progress->if(live)"正在整理" else "进度摘要"
         live->"正在思考"
         else->"思考摘要"
     }
     PanelExpansion(available || waiting){
         Column(Modifier.fillMaxWidth().padding(vertical=2.dp)){
             Row(Modifier.fillMaxWidth().heightIn(min=42.dp).clickable(enabled=available,role=Role.Button,
-                onClickLabel=if(expanded)"收起思考摘要" else "展开思考摘要"){
+                onClickLabel=(if(expanded)"收起" else "展开")+(if(progress)"进度摘要" else "思考摘要")){
                 expanded=!expanded
                 touch?.play(if(expanded)TouchCue.Open else TouchCue.Close)
             }.semantics {
-                if(available)stateDescription=if(expanded)"思考摘要已展开" else "思考摘要已收起"
+                if(available)stateDescription=(if(progress)"进度摘要" else "思考摘要")+(if(expanded)"已展开" else "已收起")
             }.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 val tint by animateColorAsState(if(live)lerp(muted,theme.primary,.54f) else muted,tween(230),label="思考状态")

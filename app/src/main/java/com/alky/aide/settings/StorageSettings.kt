@@ -65,6 +65,7 @@ import kotlinx.coroutines.*
             else notice="Git 需要直接读写此目录。请授权文件访问，或选择默认外部目录。"
         }.onFailure {notice=it.localizedMessage.orEmpty()}
     }
+    DirectoryAccessSettings(ctx.getSharedPreferences("studio",0))
     SettingsSection("新项目"){
         val outside=WorkspaceStorage.title(WorkspaceStorage.external)
         val inside=WorkspaceStorage.title(WorkspaceStorage.internal)
@@ -83,9 +84,10 @@ import kotlinx.coroutines.*
         val path=runCatching {WorkspaceStorage.base(ctx,mode).path}.getOrDefault(mode)
         if(mode.startsWith("/"))SettingsLink("files","选择其他目录",path){picker.launch(null)}
         else SettingsInfo("存储路径",path)
+        if(ws.isDeviceProject && notice.isNotBlank())SettingsInfo("保存状态",notice)
         if(custom.isNotEmpty() && custom!=mode)SettingsAction("授权并使用所选目录",custom){grant()}
     }
-    SettingsSection("当前工作区"){
+    if(!ws.isDeviceProject)SettingsSection("当前工作区"){
         SettingsInfo("项目路径",ws.root.path)
         if(prefs.getString("mode."+ws.projectId,null)!=mode){
             SettingsAction(if(copying)"复制中…" else "将当前项目迁至默认位置",if(canMove)null else "项目任务结束后可迁移",

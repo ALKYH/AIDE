@@ -30,6 +30,16 @@ internal fun pythonAllowed(settings: SharedPreferences): Boolean =
         pythonTool !in settings.getString("agentDeniedTools", "").orEmpty().split(',')
 
 private val pythonLock = Mutex()
+
+// Reuse immutable bootstrap data only. Every evaluation still owns a new
+// isolate, heap, entropy source and in-memory filesystem.
+private class PythonBootstrap(ctx:Context){
+    val binary=ctx.assets.open("python/micropython-ulab.wasm").use {it.readBytes()}
+    val script=listOf("micropython.js","runner.js").joinToString("\n"){name->
+        ctx.assets.open("python/$name").bufferedReader().use {it.readText()}
+    }
+}
+private var bootstrap:java.lang.ref.SoftReference<PythonBootstrap>?=null
 private val direct = Executor { it.run() }
 private val random = SecureRandom()
 
@@ -95,6 +105,17 @@ internal class AgentPython(context: Context, project: String) {
         pythonLock.withLock { action(files) }
     }
 
+    suspend fun installDataTools()=storage {store->
+        val installed=PythonModules.names(store.libraries())
+        val names=listOf("csv.py","statistics.py").filter {it.removeSuffix(".py") !in installed}
+        if(names.isEmpty())return@storage "数据工具已安装"
+        val data=names.associateWith {name->
+            app.assets.open("python/extras/$name").bufferedReader().use {it.readText()}
+        }
+        store.install(data)
+        "已安装 "+PythonModules.names(data).joinToString()
+    }
+
     suspend fun run(code: String, diagnostic: Boolean = false): String = withContext(Dispatchers.IO) {
         require(code.isNotBlank() && code.toByteArray().size <= 48 * 1024) { "脚本须在 48 KiB 以内" }
         pythonLock.withLock {
@@ -106,6 +127,7 @@ internal class AgentPython(context: Context, project: String) {
             val seconds = choice("pythonTimeout", 10, setOf(3,10,30))
             val request = JSONObject().put("code", code)
                 .put("files", if (persist) files.read() else JSONArray())
+                .put("modules",if(diagnostic)JSONObject() else JSONObject(files.libraries()))
                 .put("env", if (diagnostic) JSONObject() else PythonFiles.parseEnvironment(files.environmentText()))
                 .put("quota", quota).put("persist", persist)
                 .put("heap", choice("pythonHeap", 2, setOf(1,2,4)) * 1024 * 1024)
@@ -123,11 +145,11 @@ internal class AgentPython(context: Context, project: String) {
                     sandbox.createIsolate(limits).use { js ->
                         js.provideNamedData("request", request.toString().toByteArray())
                         js.provideNamedData("entropy", ByteArray(4096).also(random::nextBytes))
-                        js.provideNamedData("interpreter", app.assets.open("python/micropython-ulab.wasm").use { it.readBytes() })
-                        val program = listOf("micropython.js", "runner.js").joinToString("\n") { name ->
-                            app.assets.open("python/$name").bufferedReader().use { it.readText() }
+                        val runtime=bootstrap?.get() ?: PythonBootstrap(app).also {
+                            bootstrap=java.lang.ref.SoftReference(it)
                         }
-                        js.evaluateJavaScriptAsync(program).result()
+                        js.provideNamedData("interpreter",runtime.binary)
+                        js.evaluateJavaScriptAsync(runtime.script).result()
                     }
                 }
             } ?: error("Python 执行超时（${seconds} 秒），进程已关闭")

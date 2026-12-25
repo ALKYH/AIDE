@@ -22,6 +22,18 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal val LocalReviewGate=staticCompositionLocalOf<ToolReviewGate?> {null}
+
+@Composable internal fun ReviewHost(ws:Workspace,content:@Composable ()->Unit){
+    val gate=remember(ws){ToolReviewGate(ws.context.getSharedPreferences("studio",android.content.Context.MODE_PRIVATE))}
+    CompositionLocalProvider(LocalReviewGate provides gate){
+        Box(Modifier.fillMaxSize()){
+            content()
+            ToolReviewDialog(gate)
+        }
+    }
+}
+
 internal enum class ReviewOutcome(val label:String){
     Auto("自动审批"), Full("完全访问"), Allowed("规则允许"), Approved("单次允许"), Conversation("对话内允许"), Blocked("规则拦截"), Rejected("手动拒绝"), Cancelled("已取消")
 }
@@ -174,7 +186,7 @@ internal class ToolReviewGate(val settings:SharedPreferences){
     }
 
     suspend fun allow(name:String,args:JSONObject,details:String="",project:String="",
-        grants:ConversationGrants?=null,scheme:ToolchainScheme?=null,waiting:(Boolean)->Unit={}):Boolean =
+        grants:ConversationGrants?=null,scheme:ToolchainScheme?=null,exactScope:Boolean=false,waiting:(Boolean)->Unit={}):Boolean =
         withContext(Dispatchers.Main.immediate){
             requests.withLock {
                 ensureActive()
@@ -197,7 +209,10 @@ internal class ToolReviewGate(val settings:SharedPreferences){
                     }
                     ReviewEffect.Ask -> {
                         // Always evaluate the current arguments before reusing consent.
-                        val scope=if(result.canRemember && grants!=null)GrantScope.forCall(name,args,access) else null
+                        val scope=if(result.canRemember && grants!=null){
+                            if(!exactScope)GrantScope.forCall(name,args,access)
+                            else args.optString("path").takeIf {it.isNotBlank() && !args.has("output")}?.let {GrantScope(name,access,it)}
+                        }else null
                         val grantRevision=grants?.revision
                         if(scope!=null && grants?.contains(scope,initial)==true){
                             log(name,ReviewOutcome.Conversation)
