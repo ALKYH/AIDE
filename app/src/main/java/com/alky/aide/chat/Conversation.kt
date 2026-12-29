@@ -68,6 +68,9 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
 @Composable fun Conversation(transcript:String,showTools:Boolean=true,recent:Boolean=false,modifier:Modifier=Modifier,
     bottomInset:Dp=0.dp,scene:GraphicsLayer?=null,inputEvents:Flow<Unit>?=null,onFold:((Boolean)->Unit)?=null) {
     val phone=LocalChatControls.current
+    // A live virtual screen can be waiting for approval or manual handover.
+    // Keep its controls reachable even when completed traces are hidden.
+    val liveScreen=if(!showTools)PhoneDisplayControl.session.collectAsState().value?.card else null
     val actions=LocalTimeline.current
     val touch=LocalTouch.current
     val cache=actions?.data?.rows ?: remember {ConversationRows()}
@@ -304,7 +307,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                     QuestionReceipt(record.optString("prompt"),record.optString("detail"))
                                 }
                                 else -> {
-                                    PanelExpansion(showTools || actions.pendingCall==id){
+                                    PanelExpansion(showTools || actions.pendingCall==id || liveScreen==id){
                                         ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
                                     }
                                     // A direct call can be the entire answer. Hiding the trace

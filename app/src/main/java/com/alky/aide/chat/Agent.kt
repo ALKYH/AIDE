@@ -55,6 +55,10 @@ private fun tool(name:String,description:String,vararg keys:String):JSONObject {
     val spec=JSONObject().put("type","object").put("properties",props).put("required",JSONArray(keys.toList()))
     // These executors accept fixed envelopes, even for a dynamically registered tool.
     // Describe the same contract to Chat Completions and Codex dynamicTools.
+    if(name==goalCheckpointTool){
+        props.getJSONObject("status").put("enum",JSONArray(listOf("active","blocked","complete")))
+        spec.put("additionalProperties",false)
+    }
     if (name in knowledgeTools || name in pythonActions || name == pythonTool) {
         spec.put("additionalProperties", false)
         val operations = when (name) {
@@ -101,7 +105,7 @@ internal fun agentToolDefinitions(allowed: Set<String>): JSONArray {
         .put(tool("git_status","Inspect the current branch and changed files"))
         .put(tool("git_diff","Inspect the working tree diff for one project file","path"))
         .put(tool("list_artifacts","List available project APKs and their sizes"))
-        .put(tool("checkpoint_goal","Save verified progress and the next concrete action for this project's current goal.","progress","next"))
+        .put(tool(goalCheckpointTool,"Record verified evidence in progress. Use active with a concrete next action, blocked with a reason, or complete only after checking all requested outcomes. For complete or blocked use an empty next.","progress","next","status"))
         .put(tool("sandbox_inspect","Read visible controls in the current debug sandbox. Bounds use a 480x800 display."))
         .put(tool("sandbox_frame","Observe the current sandbox image, 480x800."))
         .put(tool("sandbox_tap","Tap one point inside the current sandbox, in 480x800 pixels","x","y"))

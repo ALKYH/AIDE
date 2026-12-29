@@ -88,7 +88,7 @@ internal class CodexAgent(
         rpc.cwd = codexWorkDir(app,session.projectKey).absolutePath
     }
     suspend fun steer(text: String) = rpc.control("turn/steer", text)
-    suspend fun interrupt() = rpc.control("turn/interrupt", null)
+    suspend fun interrupt() = rpc.interrupt()
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) { binder.complete(service) }
         override fun onServiceDisconnected(name: ComponentName) { disconnected() }
@@ -151,6 +151,7 @@ internal class CodexAgent(
             data = Bundle().apply {
                 putParcelable("socket", socket[1]); putString("key", relay?.capability ?: key); putString("baseUrl", relay?.url ?: provider)
                 putString("projectKey",rpc.session.projectKey)
+                putBoolean("goals",rpc.session.goal!=null || rpc.session.mutation!=null)
             }
         })
         socket[1].close()
@@ -184,8 +185,18 @@ internal class CodexRpc(
     val threadId get() = thread
     val turnId get() = turn
     var session = CodexSession()
+    private var goals:CodexGoals?=null
     private val controlIds = java.util.concurrent.atomic.AtomicInteger()
     private val controls = java.util.concurrent.ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
+
+    suspend fun interrupt(){
+        val run=session.goal
+        run?.pause()
+        if(run?.native==true)kotlinx.coroutines.withTimeoutOrNull(600){
+            try{control("thread/goal/set",null)}catch(_:IllegalStateException){}
+        }
+        control("turn/interrupt",null)
+    }
 
     suspend fun control(method: String, text: String?) {
         val active = turn
@@ -198,7 +209,8 @@ internal class CodexRpc(
             if (text != null) {
                 args.put("expectedTurnId", active)
                 args.put("input", JSONArray().put(obj("type" to "text", "text" to text)))
-            } else args.put("turnId", active)
+            } else if(method=="thread/goal/set")args.put("origin","user").put("status","paused")
+            else args.put("turnId", active)
             kotlinx.coroutines.withContext(Dispatchers.IO) { send(obj("id" to id, "method" to method, "params" to args)) }
             withTimeout(5000) { reply.await() }
             if(text!=null)session.pulses?.up(text)
@@ -235,7 +247,7 @@ internal class CodexRpc(
         while (true) {
             val message = read()
             if (!message.has("method") && message.optInt("id", -1) == id) {
-                message.optJSONObject("error")?.let { error(it.optString("message", method)) }
+                message.optJSONObject("error")?.let { throw CodexRpcFailure(it.optInt("code"),it.optString("message",method)) }
                 return message.getJSONObject("result")
             }
             if(message.has("id") && message.has("method") && message.optString("method")!="item/tool/call"){
@@ -248,6 +260,13 @@ internal class CodexRpc(
         request("initialize", obj("clientInfo" to obj("name" to "aide", "version" to "1"),
             "capabilities" to obj("experimentalApi" to true)))
         send(obj("method" to "initialized"))
+        session.mutation?.let {
+            require(session.goal==null && !session.skydive && allowed.isEmpty())
+            it.apply(::request)
+            return
+        }
+        if(session.goal!=null)require(session.persistent && !session.skydive && session.operation==CodexOperation.Chat &&
+            goalCheckpointTool in allowed){"目标模式需要已授权的持久对话"}
         if(session.skydive)require(!session.persistent && session.previous.isEmpty() &&
             session.operation==CodexOperation.Chat && SkyTool.Observe.wire in allowed &&
             allowed.all {name->SkyTool.entries.any {it.wire==name}}){"phone-use 需要独立的临时回合"}
@@ -295,7 +314,12 @@ internal class CodexRpc(
         thread = request(method, options).getJSONObject("thread").getString("id")
         when (session.operation) {
             CodexOperation.Fork -> return
-            CodexOperation.Compact -> { request("thread/compact/start", obj("threadId" to thread)); return }
+            CodexOperation.Compact -> {
+                require(session.previous.isNotBlank() && thread==session.previous){"无法确认要压缩的对话"}
+                session.onStatus("正在压缩上下文")
+                request("thread/compact/start", obj("threadId" to thread))
+                return
+            }
             CodexOperation.Review -> {
                 turn = request("review/start", obj("threadId" to thread, "target" to
                     obj("type" to "custom", "instructions" to session.argument))).getJSONObject("turn").getString("id")
@@ -307,6 +331,18 @@ internal class CodexRpc(
                 if(session.summary!=null)params.put("summary","auto")
                 turn = request("turn/start", params).getJSONObject("turn").getString("id")
                 session.pulses?.request(history)
+                // Activating an idle goal can start a turn. Attach it only after the user's
+                // turn exists. A disabled r1 server still handles the same request just once.
+                session.goal?.let {run->
+                    val bridge=CodexGoals(run,thread,::request)
+                    if(bridge.activate()){
+                        goals=bridge
+                        queued.removeAll {it.optString("method").startsWith("thread/goal/")}
+                    } else {
+                        run.compatibility()
+                        session.onStatus("执行中")
+                    }
+                }
             }
         }
         session.onStatus("执行中")
@@ -334,6 +370,7 @@ internal class CodexRpc(
                 items.put(obj("type" to "inputImage","imageUrl" to it.getString("url")))
             }
         }
+        goals?.stopIfNeeded()
         send(obj("id" to id, "result" to obj("contentItems" to items, "success" to success)))
         session.pulses?.up(receipt.getString("content"))
         pendingTool = null
@@ -348,7 +385,7 @@ internal class CodexRpc(
 
     fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit, progress:()->Unit): JSONObject {
         if (thread.isEmpty()) start(history, allowed) else resolveTool(history)
-        if (session.operation == CodexOperation.Fork) return msg("assistant", "")
+        if (session.operation == CodexOperation.Fork || session.mutation!=null) return msg("assistant", "")
         val text = StringBuilder()
         var publishedAt = 0L
         var lastPublished = ""
@@ -359,6 +396,7 @@ internal class CodexRpc(
             if (next != lastPublished) { onText(next); lastPublished = next; publishedAt = now }
         }
         var compacted=false
+        var awaitingContinuation=false
         var reviewResult:String?=null
         val commentary=mutableSetOf<String>()
         var currentItem = ""
@@ -376,9 +414,31 @@ internal class CodexRpc(
                 if(m.has("id") && m.has("method"))send(obj("id" to m.get("id"),"error" to obj("code" to -32602,"message" to "Invalid params")))
                 continue
             }
-            if (p.optString("threadId") == thread && session.operation == CodexOperation.Compact &&
-                turn.isEmpty() && m.optString("method") == "turn/started") {
-                turn = p.getJSONObject("turn").getString("id")
+            if(p.optString("threadId")==thread && !m.has("id")){
+                when(m.optString("method")){
+                    "thread/goal/updated" -> {
+                        p.optJSONObject("goal")?.let {goals?.observe(it)}
+                        if(awaitingContinuation && session.goal?.active==false)return msg("assistant",text.toString())
+                        continue
+                    }
+                    "thread/goal/cleared" -> {
+                        goals?.onClear()
+                        if(awaitingContinuation)return msg("assistant",text.toString())
+                        continue
+                    }
+                    "turn/started" -> if(awaitingContinuation || (session.operation==CodexOperation.Compact && turn.isEmpty())){
+                        val id=p.getJSONObject("turn").getString("id")
+                        if(awaitingContinuation && id==turn)continue
+                        turn=id
+                        awaitingContinuation=false
+                        currentItem=""
+                        progress()
+                    }
+                    "thread/compacted" -> if(turn.isNotBlank() && (p.isNull("turnId") || p.optString("turnId")==turn)){
+                        compacted=true
+                        continue
+                    }
+                }
             }
             val ours = p.optString("threadId") == thread && p.optString("turnId", turn) == turn &&
                 (!session.skydive || !m.has("id") || (p.optString("turnId")==turn &&
@@ -391,7 +451,8 @@ internal class CodexRpc(
                     val name = p.optString("tool")
                     val interaction = name in setOf(askUserTool,codexPlanTool) &&
                         session.interactions && session.persistent && session.operation == CodexOperation.Chat
-                    if (ours && m.optString("method") == "item/tool/call" && (name in allowed || interaction)) {
+                    if (ours && !awaitingContinuation && session.operation!=CodexOperation.Compact &&
+                        m.optString("method") == "item/tool/call" && (name in allowed || interaction)) {
                         val call = p.getString("callId")
                         publish(true)
                         pendingTool = m.get("id") to call
@@ -405,7 +466,7 @@ internal class CodexRpc(
                     send(obj("id" to m.get("id"), "error" to obj("code" to -32601, "message" to "Unavailable in AIDE")))
                 }
                 !ours -> continue
-                m.optString("method") == "thread/compacted" -> compacted=true
+                awaitingContinuation -> continue
                 m.optString("method") == "turn/plan/updated" -> {
                     val plan = p.optJSONArray("plan") ?: continue
                     publishPlan(plan)
@@ -474,6 +535,23 @@ internal class CodexRpc(
                     }
                     publish(true)
                     if(session.operation==CodexOperation.Compact)check(compacted){"引擎未确认上下文压缩"}
+                    if(goals==null && session.goal?.continueAfterReply()==true){
+                        // Only an explicitly unsupported engine may use app-managed continuation.
+                        // It requires a new, approved checkpoint. A native goal owns its own turns.
+                        val continuation=JSONArray().put(obj("type" to "text","text" to
+                            "请按已验证的进度继续推进目标，遇到阻塞时记录原因并停止。"))
+                        val params=obj("threadId" to thread,"input" to continuation)
+                        session.effort?.let {params.put("effort",it)}
+                        turn=request("turn/start",params).getJSONObject("turn").getString("id")
+                        currentItem=""
+                        progress()
+                        continue
+                    }
+                    if(goals?.continueNative()==true){
+                        awaitingContinuation=true
+                        progress()
+                        continue
+                    }
                     return msg("assistant", if (session.operation == CodexOperation.Compact) "上下文已压缩" else text.toString())
                 }
             }

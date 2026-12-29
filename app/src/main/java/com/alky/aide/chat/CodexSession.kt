@@ -27,7 +27,9 @@ internal data class CodexSession(
     val skydive: Boolean = false,
     val summary: TurnSummary? = null,
     val pulses: TokenPulse? = null,
-    val interactions: Boolean = true
+    val interactions: Boolean = true,
+    val goal:GoalRun?=null,
+    val mutation:GoalMutation?=null
 )
 
 // Scope saved history to the account, workspace preferences, model and current grants.

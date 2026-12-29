@@ -33,6 +33,29 @@ class SkyProgressTest {
         assertNull(task.verdict(done(24,"Count = 2"),frame(24)))
         assertTrue(task.verdict(done(24),frame(24))!!.contains("已执行 24 步"))
     }
+    @Test fun localKeypadMustBeReadBackBeforeCompletion(){
+        val task=SkyProgress("读取数值"){now}
+        task.keypadSent=true
+        assertFalse(task.keypadComplete)
+        task.keypadCompleted("23+8=")
+        val view=frame(1).copy(controls="view [1,2,40,20] 31",controlsOnly=true)
+        assertTrue(task.reviewHistory(view).getJSONObject(1).toString().contains("23+8="))
+        assertNull(task.verdict(done(1,"31"),view))
+        assertNull(task.verdict(done(1,"32"),view))
+        assertNotNull(task.verdict(done(1,"31"),view))
+    }
+    @Test fun numericEvidenceStillRequiresExactNewLabel(){
+        val task=SkyProgress("读取数值"){now}
+        val view=frame(1).copy(controls="view [1,2,40,20] 503\nbutton [1,30,60,70] 5",controlsOnly=true)
+        val answer=JSONObject(done(1)).put("evidence",503).toString()
+        assertNull(task.verdict(answer,view))
+        val review=task.reviewHistory(view)
+        assertFalse(review.getJSONObject(0).toString().contains("503"))
+        assertTrue(review.getJSONObject(1).toString().contains("503"))
+        assertNull(task.verdict(answer,view.copy(id="new")))
+        assertNull(task.verdict(answer,view.copy(controls="view [1,2,40,20] 1503")))
+        assertNotNull(task.verdict(answer,view))
+    }
     @Test fun repeatedEmptyOrFabricatedAnswersPause(){
         val task=SkyProgress("查看结果"){now}
         assertNull(task.verdict("",frame(1)))

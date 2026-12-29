@@ -47,7 +47,10 @@ pub extern "system" fn Java_com_alky_aide_CodexService_runServer(
         "features.shell_tool=false".into(),
         "features.view_image=false".into(),
         "features.code_mode=false".into(),
-        "features.goals=false".into(),
+        format!(
+            "features.goals={}",
+            std::env::var("AIDE_THREAD_GOALS").as_deref() == Ok("1")
+        ),
         "features.default_mode_request_user_input=false".into(),
         "features.multi_agent=false".into(),
         "features.multi_agent_v2=false".into(),

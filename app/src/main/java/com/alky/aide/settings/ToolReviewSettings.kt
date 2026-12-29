@@ -120,7 +120,7 @@ private fun termsSummary(items:List<String>,empty:String)=if(items.isEmpty())emp
     var query by rememberSaveable {mutableStateOf("")}
     var expanded by rememberSaveable {mutableStateOf("")}
     SettingsSection("规则优先级"){
-        SettingsInfo("仅可收紧权限","敏感操作默认询问。禁止规则始终生效，切换规则集不会清除单项设置。")
+        SettingsInfo("仅可收紧权限","非敏感读取默认免确认，敏感操作默认询问。禁止规则始终生效，切换规则集不会清除单项设置。")
         SettingsForm {AideInput(query,{query=it},hint="搜索名称或工具 ID",icon="search",clearable=true)}
     }
     val groups=remember(query){

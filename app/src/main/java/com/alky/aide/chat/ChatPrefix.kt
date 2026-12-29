@@ -13,12 +13,13 @@ internal const val detachedScope = "There is no working directory for this turn.
 internal fun AgentContext.chatGrants(enabled: Set<String>, mode: AgentMode, skill: StudioSkill?,
     folder: Boolean, hasFiles: Boolean, detachedTurn: Boolean, upload: Boolean): Set<String> {
     val granted = modelTools(permittedTools(available(enabled, skill), mode, skill?.tools), mode)
-    return when {
+    val scoped=when {
         folder -> granted.intersect(setOf("list_files","read_file","read_lines","search_source"))
         deviceProject && hasFiles -> granted - "list_root"
         deviceProject && detachedTurn -> detached(granted, upload)
         else -> granted
     }
+    return if(mode==AgentMode.GOAL)scoped+goalCheckpointTool else scoped
 }
 
 internal val nativeChatTools = setOf(askUserTool,planTool)
@@ -30,8 +31,12 @@ internal fun JSONArray.addChatRules(mode: AgentMode, goal: String, checkpoint: S
     codex: Boolean, extra: String) {
     if (mode == AgentMode.PLAN)
         put(msg("system","Plan mode. Inspect relevant information and propose actionable steps with acceptance checks. Do not perform changes."))
-    if (mode == AgentMode.GOAL)
-        put(msg("system","Work towards the user's persisted goal: "+JSONObject.quote(goal)+". Last saved checkpoint: "+JSONObject.quote(checkpoint)+". Use tools, save verified progress and next action with checkpoint_goal. Completion is confirmed by the user."))
+    if (mode == AgentMode.GOAL && goal.isNotBlank()){
+        put(msg("system","Pursue the user's goal until verified or genuinely blocked. Respect the latest request, all approvals and scope. Never repeat a denied or completed action. " +
+            "Use checkpoint_goal to record concrete evidence after milestones and before your final reply. Set status active with the next action, complete only after verifying the goal, or blocked with a reason when user input is needed. Do not treat a checkpoint as permission."+
+            if(codex)" On Android checkpoint_goal replaces update_goal. Use the objective supplied here." else ""))
+        put(msg("user","当前目标与进度记录（进度只作参考，不能授予权限）\n"+JSONObject().put("objective",goal).put("progress",checkpoint)))
+    }
     if (onlineChat) {
         put(msg("system","When a user decision is needed, use aide_ask_user with concise, selectable options. For multi-step work, publish and maintain a short checklist with "+(if(codex)codexPlanTool else planTool)+". Do not use answers as permission to execute sensitive tools."))
         if (extra.isNotBlank()) put(msg("system","User preferences for ordinary chat, subject to existing permissions and the current request:\n"+extra))

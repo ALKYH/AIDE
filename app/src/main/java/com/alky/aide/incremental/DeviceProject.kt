@@ -186,10 +186,11 @@ internal class DeviceTurn(private val journal:DeviceJournal,directory:String,ref
             .joinToString("\n").take(32000)
     }
 
-    fun search(query:String):List<SourceIssue>{
+    fun search(query:String,policy:ToolReviewPolicy=ToolReviewPolicy()):List<SourceIssue>{
         require(query.isNotBlank())
         val hits=mutableListOf<SourceIssue>()
         for(path in names().take(200)){
+            if(!policy.allowsBulkRead(path))continue
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             val text=runCatching {readText(path)}.getOrNull() ?: continue
             val found=findInText(path,text,query,60-hits.size)

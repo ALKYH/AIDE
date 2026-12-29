@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class ExecutionAccess(val label:String,val summary:String){
-    Restricted("限制访问","常规读取直接执行，修改、命令和构建等操作需要授权。"),
+    Restricted("限制访问","非敏感读取和已核验的只读查询直接执行，修改、构建及其他命令需要授权。"),
     Auto("自动审批","本机逐条检查。可按文件授权修改、按对话授权轻量构建。其他不确定的命令逐次询问。"),
     Full("完全访问","当前会话内已启用的工具免审批。明确禁止的操作仍会被拦截。")
 }
@@ -15,7 +15,7 @@ internal fun reviewedQuery(command:String):Boolean =
     command.length<=128 && queryCommand.matches(command.trim(' '))
 
 internal enum class ReviewMode(val label:String,val help:String){
-    Standard("敏感操作审批","常规读取可直接执行。其他工具可按对话授权，敏感文件和设备共享仍须逐次审批。"),
+    Standard("敏感操作审批","非敏感读取免确认。搜索和差异审查会跳过敏感及禁用路径。敏感文件和设备共享仍须逐次审批。"),
     Strict("逐次审批","每次调用都需要确认。需要自动连续操作的手机任务将被阻止。"),
     ReadOnly("只读","只允许检查项目和对话交互。关闭写入、构建、终端执行及设备访问。")
 }
@@ -37,10 +37,10 @@ internal val reviewTools=listOf(
     ReviewTool("list_files","列出文件","项目读取"),
     ReviewTool("read_file","读取文件","项目读取"),
     ReviewTool("read_lines","按行读取","项目读取"),
-    ReviewTool("search_source","搜索源码","项目读取","会跨文件检索内容并将匹配行返回给助手。",true),
+    ReviewTool("search_source","搜索源码","项目读取","仅检索非敏感且未被禁止的文件，并将匹配行返回给助手。",true),
     ReviewTool("git_status","检查 Git 状态","项目读取"),
     ReviewTool("git_diff","读取 Git 差异","项目读取"),
-    ReviewTool("git_review","审查项目差异","项目读取","会读取选定范围内多个文件的差异并交给模型审查。",true),
+    ReviewTool("git_review","审查项目差异","项目读取","仅发送选定范围内非敏感且未被禁止的文件差异。",true),
     ReviewTool("list_artifacts","列出产物","项目读取"),
     ReviewTool(publishSchemeTool,"发布工具链方案","构建与安装","保存到当前项目并选用。发布时不会执行命令，请核对后续运行的步骤。"),
     ReviewTool("inspect_release","检查发布配置","项目读取"),
@@ -76,7 +76,7 @@ internal val reviewTools=listOf(
     ReviewTool(readSkillTool,"读取技能",skillsPage),
     ReviewTool(manageSkillTool,"维护技能",skillsPage,"技能会跨项目使用。请核对修改内容和适用范围。"),
     ReviewTool(memoryTool,"整理记忆",memoryPage,"会修改跨对话使用的持久记忆，请确认内容。"),
-    ReviewTool("checkpoint_goal","保存目标进度","对话交互","会更新当前项目的目标记录。"),
+    ReviewTool("checkpoint_goal","保存目标进度","对话交互","仅更新当前对话的目标进度与状态。"),
     ReviewTool("ask_user","交互式提问","对话交互"),
     ReviewTool("update_plan","更新任务清单","对话交互")
 ).associateBy {it.id}
@@ -91,14 +91,15 @@ internal fun reviewTool(name:String)=reviewTools[reviewAliases[name] ?: name]
 
 private val credentialNames=setOf(
     "local.properties","gradle.properties","keystore.properties","key.properties","secrets.properties","signing.properties",
-    "google-services.json","credentials.json","id_rsa","id_ed25519","id_ecdsa",".netrc",".npmrc",".git-credentials"
+    "google-services.json","credentials.json","id_rsa","id_ed25519","id_ecdsa",".netrc",".npmrc",".git-credentials",".pypirc",".dockerconfigjson","auth.json","service-account.json","secrets.json","credentials","id_dsa"
 )
+private val credentialDirectories=setOf(".ssh",".aws",".gnupg",".kube",".azure",".docker","gcloud")
 private val credentialExtensions=setOf("jks","keystore","pem","key","p12","pfx","kdbx")
 private val fileOps=setOf("read_file","read_lines","git_diff","write_file","replace_at")
 
 internal fun protectedPath(path:String)=path.lowercase().split('/').any {part->
     part in credentialNames || part==".env" || part.startsWith(".env.") ||
-        part in setOf(".ssh",".aws",".gnupg") || part.substringAfterLast('.',"") in credentialExtensions
+        part in credentialDirectories || part.substringAfterLast('.',"") in credentialExtensions
 }
 private fun block(reason:String)=ReviewResult(ReviewEffect.Block,reason)
 private fun ask(reason:String)=ReviewResult(ReviewEffect.Ask,reason)
@@ -112,6 +113,13 @@ internal data class ToolReviewPolicy(
     val invalid:Boolean=false
 ){
     private fun rule(id:String)=tools[id] ?: ToolRule.Default
+
+    // Applied to actual paths from the workspace or both sides of a Git entry,
+    // never to a caller-supplied list of purportedly safe files.
+    fun allowsBulkRead(path:String):Boolean = !invalid && path.length in 1..512 &&
+        path.none {it.isISOControl() || it=='\\'} &&
+        path.split('/').none {it.isBlank() || it=="." || it==".." || it.equals(".git",true)} &&
+        blockedPaths.none {path.contains(it,true)} && !protectedPath(path)
 
     fun evaluate(name:String,args:JSONObject,deviceSession:Boolean=false,
                  access:ExecutionAccess=ExecutionAccess.Restricted,rootVerified:Boolean=false,automaticMemory:Boolean=false):ReviewResult {
@@ -132,12 +140,6 @@ internal data class ToolReviewPolicy(
         if(mode!=ReviewMode.Standard || deviceSession || access==ExecutionAccess.Restricted)return baseline
         if(access==ExecutionAccess.Full)return ReviewResult(ReviewEffect.Allow,"完全访问 · 跳过本次审批")
         if(baseline.effect!=ReviewEffect.Ask)return baseline
-        if(rule(id)==ToolRule.Default && id=="terminal_command"){
-            val cmd=args.opt("command") ?: args.opt("cmd")
-            if(blockedPaths.isEmpty() && !blockCredentials && cmd is String && reviewedQuery(cmd) && !(args.has("command") && args.has("cmd")) &&
-                args.keys().asSequence().all {it in setOf("command","cmd","engine")})
-                return ReviewResult(ReviewEffect.Allow,"已核对完整命令，属于只读查询。")
-        }
         // Only new document creation has no local input or overwrite path.
         // Sensitive names and explicit Ask rules are never reusable.
         if(id=="create_document" && baseline.canRemember && rule(id)==ToolRule.Default)
@@ -155,7 +157,7 @@ internal data class ToolReviewPolicy(
         val id=tool.id
         val linked=when(id){
             inspectApkTool -> setOf("read_file","list_artifacts")
-            "inspect_asset" -> setOf("read_file")
+            "inspect_asset","search_source","read_lines","git_diff" -> setOf("read_file")
             "create_document" -> setOf("write_file")
             "transform_media" -> setOf("read_file","write_file")
             in pythonActions -> setOf(pythonTool)
@@ -195,24 +197,33 @@ internal data class ToolReviewPolicy(
             }
             if(sensitive)return ask("目标可能包含密钥或本机配置，内容可能被更改或发往模型服务。")
         }
-        if((blockedPaths.isNotEmpty() || blockCredentials) && id in setOf("search_source","create_run_kotlin","git_review"))
+        if((blockedPaths.isNotEmpty() || blockCredentials) && id=="create_run_kotlin")
             return block("此操作涉及多个文件，无法排除受保护路径。")
         val script=id==pythonTool || id==callPythonTool || id==registerPythonTool && args.optString("action")!="delete"
+        val manual=rule(id)==ToolRule.Ask || linked.any {rule(it)==ToolRule.Ask}
+        val packages=if(id==termuxPackagesTool)runCatching {TermuxPackages.parse(args)}.getOrNull() else null
         if(id=="terminal_command" || script || id==termuxPackagesTool){
-            val command=if(id==termuxPackagesTool)runCatching {TermuxPackages.parse(args).script}.getOrNull()
+            val command=if(id==termuxPackagesTool)packages?.script
             else if(script)args.opt("code") else args.opt("command") ?: args.opt("cmd")
             if(command !is String || command.isBlank() || '\u0000' in command)return block("没有有效的命令或代码。")
             if(blockedCommands.isNotEmpty()){
                 val text=normalizeCommand(command)
                 if(blockedCommands.any {text.contains(normalizeCommand(it),true)})return block("命令或代码匹配禁止规则。")
             }
+            if(!manual && mode==ReviewMode.Standard && !deviceSession){
+                if(packages?.install==false)return ReviewResult(ReviewEffect.Allow,"仅检查已登记的 Termux 工具及版本。")
+                if(id=="terminal_command" && args.length()==1 && reviewedQuery(command) &&
+                    blockedPaths.isEmpty() && !blockCredentials)
+                    return ReviewResult(ReviewEffect.Allow,"已核对完整命令，属于只读查询。")
+            }
         }
+        if(tool.readOnly && !manual && mode!=ReviewMode.Strict)
+            return ReviewResult(ReviewEffect.Allow,"非敏感读取或对话交互。")
         if(tool.risk!=null){
-            val reusable=mode!=ReviewMode.Strict && rule(id)!=ToolRule.Ask &&
-                linked.none {rule(it)==ToolRule.Ask} && id !in knowledgeTools && id !in pythonActions && id!=termuxPackagesTool && id!=publishSchemeTool && id!="operate_phone" && !name.startsWith("skydive_")
+            val reusable=mode!=ReviewMode.Strict && !manual && id !in knowledgeTools && id !in pythonActions && id!=termuxPackagesTool && id!=publishSchemeTool && id!="operate_phone" && !name.startsWith("skydive_")
             return ReviewResult(ReviewEffect.Ask,tool.risk,reusable)
         }
-        if(rule(id)==ToolRule.Ask)return ask("单项规则要求每次调用都审批。")
+        if(manual)return ask("单项规则要求每次调用都审批。")
         if(mode==ReviewMode.Strict)return ask("逐次审批规则要求确认本次调用。")
         return ReviewResult(ReviewEffect.Allow,"符合当前规则集。")
     }

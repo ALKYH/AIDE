@@ -36,13 +36,13 @@ internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
     val chatModel:String=model,val channel:String="自动",val lowEffort:Boolean=false,
     val realtime:Boolean=false,val quickTap:Boolean=true,val bargeIn:Boolean=false,
     val accessibility:Boolean=false,val binding:SkyBinding?=null,val plans:Boolean=false,val streamPlans:Boolean=true,
-    val controlsOnly:Boolean=true,val windowFallback:Boolean=false,val canvasClick:Boolean=false,val clientFactory:((Boolean)->TurnEngine)?=null,
+    val controlsOnly:Boolean=true,val virtual:Boolean=false,val windowFallback:Boolean=false,val canvasClick:Boolean=false,val clientFactory:((Boolean)->TurnEngine)?=null,
     val speechSource:suspend (Context,()->Unit,()->Unit,(String)->Unit)->String={ctx,ready,onset,partial->
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
     })
 
 internal class PhoneHandoff(val firstApp:String,val parent:PhoneParent?=null,
-    val direct:Boolean=false,reportUsage:((ContextUsage)->Unit)?=null){
+    val direct:Boolean=false,reportUsage:((ContextUsage)->Unit)?=null,val card:String=""){
     @Volatile var reportUsage=reportUsage
         private set
     val result=CompletableDeferred<String>()
@@ -213,7 +213,15 @@ internal fun phoneChannel(channel:String,broker:Boolean,accessibility:Boolean):S
 internal fun SharedPreferences.activePhoneChannel()=phoneChannel(getString("phone.channel","自动").orEmpty(),
     runCatching {DeviceAccess.brokerReady()}.getOrDefault(false),SkyAccessibility.connected!=null)
 
-internal fun SharedPreferences.controlsOnly()=getString("phone.share","off")!="on"
+internal const val phoneDisplayKey="phone.display"
+internal fun SharedPreferences.usePhoneDisplay()=getString(phoneDisplayKey,"主屏")=="虚拟屏"
+internal fun SharedPreferences.controlsOnly()=usePhoneDisplay() || getString("phone.share","off")!="on"
+internal fun virtualChannel(request:String,broker:Boolean,accessibility:Boolean,sdk:Int):String? =
+    if(!accessibility || sdk<34)null else when(request){
+        "Root"->"Root"
+        "自动","Shizuku"->"Shizuku".takeIf {broker}
+        else->null
+    }
 
 internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
     if(binding==null)return true
@@ -222,7 +230,7 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
         if((prefs.getString("phone.realtime.$provider","off")=="on")!=realtime)return false
         if(realtime && prefs.getString("phone.liveModel.$provider","gpt-realtime-2.1").orEmpty().trim()!=model)return false
     }
-    return prefs.phoneAccess()==(if(readOnly)phoneWatch else phoneControl) &&
+    return virtual==prefs.usePhoneDisplay() && prefs.phoneAccess()==(if(readOnly)phoneWatch else phoneControl) &&
         prefs.getString("phone.channel","自动")==channel && prefs.controlsOnly()==controlsOnly &&
         (!accessibility || !controlsOnly || (prefs.getString("phone.windowVision","off")=="on")==windowFallback) &&
         (!windowFallback || (prefs.getString("phone.canvasClick","off")=="on")==canvasClick) &&
@@ -282,18 +290,34 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
         if(pending!=null)return@LaunchedEffect
         try {
             val access=settings.phoneAccess()
-            val channel=settings.activePhoneChannel()
-            val apps=if(ResearchGoal.onDevice(request.task) || ResearchGoal.matches(request))
+            val virtual=settings.usePhoneDisplay()
+            val channel=if(virtual)virtualChannel(settings.getString("phone.channel","自动").orEmpty(),
+                runCatching {DeviceAccess.brokerReady() && !DeviceAccess.rootBroker()}.getOrDefault(false),SkyAccessibility.connected!=null,Build.VERSION.SDK_INT)
+                else settings.activePhoneChannel()
+            if(virtual){
+                if(access!=phoneControl || channel==null){
+                    fail("虚拟屏幕需要 Android 14 以上、允许操作、无障碍和 Shizuku 或 Root 授权")
+                    configure(phonePage)
+                    return@LaunchedEffect
+                }
+                if(request.task.isBlank() || handoff?.card.isNullOrBlank()){
+                    if(standalone)context.startActivity(Intent(context,Studio::class.java).setAction(Intent.ACTION_SEND)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    fail("请在对话中发送虚拟屏幕任务")
+                    return@LaunchedEffect
+                }
+            }
+            val apps=if(!virtual && (ResearchGoal.onDevice(request.task) || ResearchGoal.matches(request)))
                 withContext(Dispatchers.IO){context.skyTargets()} else emptyList()
-            val external=apps.externalNoteTask(request.task)
-            val research=!external && request.handoff?.firstApp.isNullOrBlank() && apps.internalResearchTask(request.task)
+            val external=!virtual && apps.externalNoteTask(request.task)
+            val research=!virtual && !external && request.handoff?.firstApp.isNullOrBlank() && apps.internalResearchTask(request.task)
             if(external && (access!=phoneControl || SkyAccessibility.connected==null || !Settings.canDrawOverlays(context))){
                 android.widget.Toast.makeText(context,"操作浏览器和笔记需要允许操作、无障碍及悬浮窗",android.widget.Toast.LENGTH_LONG).show()
                 configure(phonePage)
                 return@LaunchedEffect
             }
             if(access==phoneOff || (research && access!=phoneControl) ||
-                (!research && (channel==null || !Settings.canDrawOverlays(context)))){
+                (!research && (channel==null || !virtual && !Settings.canDrawOverlays(context)))){
                 configure(phonePage)
                 return@LaunchedEffect
             }
@@ -324,15 +348,15 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             val live=configured && settings.getString("phone.realtime.$provider","off")=="on"
             val selected=if(live)settings.getString("phone.liveModel.$provider","gpt-realtime-2.1").orEmpty().trim() else model
             if(configured && (!live || runCatching {skyRealtimeUrl(endpoint,selected)}.isFailure))skyServiceUrl(engine,endpoint)
-            val voice=settings.getString("phone.voice","off")=="on" && hasMicrophonePermission(context) && SpeechOptions(context).preferred!=null
+            val voice=!virtual && settings.getString("phone.voice","off")=="on" && hasMicrophonePermission(context) && SpeechOptions(context).preferred!=null
             val debug=context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
             val config=SkyLaunch(voice,selected,endpoint,if(configured)key() else "",readOnly,engine,
                 chatModel=model,channel=settings.getString("phone.channel","自动").orEmpty(),
                 lowEffort="low" in effortLevels && settings.getString("phone.low."+chatDigest("$engine:$endpoint:$model"),"off")=="on",
                 realtime=live,quickTap=quick,bargeIn=voice && SpeechOptions(context).preferred==SpeechEngine.Vosk && settings.getString("phone.barge","off")=="on",
-                controlsOnly=settings.controlsOnly(),accessibility=channel=="无障碍",binding=binding,
+                controlsOnly=settings.controlsOnly(),virtual=virtual,accessibility=virtual || channel=="无障碍",binding=binding,
                 canvasClick=settings.getString("phone.canvasClick","off")=="on",
-                windowFallback=channel=="无障碍" && settings.controlsOnly() && settings.getString("phone.windowVision","off")=="on",streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
+                windowFallback=(virtual || channel=="无障碍") && settings.controlsOnly() && settings.getString("phone.windowVision","off")=="on",streamPlans=!debug || settings.getString("phone.streamPlan","on")=="on",
                 plans=settings.getString("phone.plan","on")=="on" && configured && (channel!="无障碍" || settings.controlsOnly()) && !readOnly)
             if(research){
                 check(binding==SkyBinding.current(context) && config.validFor(settings)){"当前对话或权限已更改"}

@@ -31,6 +31,7 @@ import java.util.UUID
     }
     var choosingTurn by remember(current){mutableStateOf(false)}
     val history=rememberLazyListState()
+    val compress=rememberCompactAction(compact,dismiss)
     PanelSwap(choosingTurn,Modifier.fillMaxSize(),direction={_,forking->if(forking)1 else -1},fixedSize=true){forking->
         LazyColumn(Modifier.fillMaxSize(),state=if(forking)rememberLazyListState() else history){
             if(forking){
@@ -57,8 +58,8 @@ import java.util.UUID
                     PanelExpansion(id==current && forkTurns.isNotEmpty()){
                         ChatActionRow("graph","从此轮分支","选择已完成的轮次",opensPage=true){choosingTurn=true}
                     }
-                    ChatSlot(compact?.takeIf {id==current}){action->
-                        ChatActionRow("compact","压缩上下文","当前对话"){dismiss();action()}
+                    ChatSlot(Unit.takeIf {compact!=null && id==current}){
+                        ChatActionRow("compact","压缩上下文","保留当前对话的原始消息",click=compress)
                     }
                 }
             }

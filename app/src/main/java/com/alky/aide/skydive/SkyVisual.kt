@@ -13,9 +13,7 @@ import android.graphics.Region
 import android.os.Build
 import android.os.PowerManager
 import android.util.Base64
-import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo as Node
-import android.view.accessibility.AccessibilityWindowInfo as Window
 import androidx.annotation.RequiresApi
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.CompletableDeferred
@@ -30,8 +28,11 @@ import java.io.ByteArrayOutputStream
 /** An opt-in, on-demand observation of one window. Never fall back to a display capture. */
 internal class SkyVisual(
     private val service:SkyAccessibility,private val size:Point,
-    private val mask:suspend ()->Rect,private val enabled:()->Boolean
+    private val mask:suspend ()->Rect,private val virtual:PhoneDisplay?=null,private val enabled:()->Boolean
 ){
+    private val target=SkyWindowScope(virtual?.id)
+    internal fun targets(display:PhoneDisplay?)=virtual===display && target.display==display?.id
+    private suspend fun overlayMask()=if(virtual==null)mask() else Rect()
     companion object {
         private val row=Regex("""\w+ \[\d+,(\d+),\d+,(\d+)] (.*)""")
         private val sensitive=Regex("""密码|口令|银行卡|密钥|付款|验证码|\b(?:password|passcode|otp|credit card|api key|access token|security code)\b""",RegexOption.IGNORE_CASE)
@@ -77,13 +78,15 @@ internal class SkyVisual(
     @RequiresApi(34)
     private fun layout(scope:Scope,overlay:Rect,point:Point?):Layout {
         checkAccess()
-        val windows=service.windows
-        val win=windows.singleOrNull {it.type==Window.TYPE_APPLICATION && it.isActive && it.isFocused}
-            ?: error(skyStaleFrame)
+        val windows=target.windows(service)
+        val win=target.application(windows) ?: error(skyStaleFrame)
         val root=checkNotNull(win.root){skyStaleFrame}
-        check(win.displayId==Display.DEFAULT_DISPLAY && !win.isInPictureInPictureMode &&
-            scope.key=="${scope.pkg}:${scope.uid}:${win.id}" && root.packageName?.toString()==scope.pkg &&
-            service.skyTarget(scope.pkg)?.uid==scope.uid){skyStaleFrame}
+        check(!win.isInPictureInPictureMode && scope.key==target.key(scope.pkg,scope.uid,win.id) &&
+            root.packageName?.toString()==scope.pkg && service.skyTarget(scope.pkg)?.uid==scope.uid){skyStaleFrame}
+        if(virtual!=null){
+            virtual.checkWindow(scope.pkg)
+            check(virtual.target?.uid==scope.uid){skyStaleFrame}
+        }
         val bounds=Rect().also {win.getBoundsInScreen(it)}
         val w=size.x
         val h=size.y
@@ -103,6 +106,7 @@ internal class SkyVisual(
         if(!overlay.isEmpty)redact(overlay)
         var count=0
         fun visit(node:Node,depth:Int){
+            if(virtual!=null)check(node.windowId==win.id){skyStaleFrame}
             check(++count<=1800 && depth<=60){"页面过于复杂"}
             check(!node.isPassword && !node.isAccessibilityDataSensitive){"敏感页面无法读取画面"}
             if(node.isVisibleToUser){
@@ -140,14 +144,14 @@ internal class SkyVisual(
         // The only automatic retry is a read explicitly throttled by Android.
         repeat(2){attempt->
             currentCoroutineContext().ensureActive()
-            val before=layout(scope,mask(),point)
+            val before=layout(scope,overlayMask(),point)
             val result=one(before) ?: return null
             when(result.error){
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW->error("安全窗口禁止截图")
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_WINDOW->error(skyStaleFrame)
                 AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT->if(attempt==0)delay(360) else return null
                 0->{
-                    check(before==layout(scope,mask(),point)){skyStaleFrame}
+                    check(before==layout(scope,overlayMask(),point)){skyStaleFrame}
                     return result.jpeg
                 }
                 else->return null
@@ -211,7 +215,7 @@ internal class SkyVisual(
     // Called only after consuming a single-use action ticket and receiving
     // approval for this location on this masked observation.
     suspend fun tap(pkg:String,uid:Int,key:String,controls:String,appTop:Int,keyboardTop:Int,
-                    x:Int,y:Int,approvedJpeg:String,userApproved:Boolean):Boolean {
+                    x:Int,y:Int,approvedJpeg:String,userApproved:Boolean,valid:()->Boolean):Boolean {
         if(Build.VERSION.SDK_INT<34 || approvedJpeg.isBlank() || !enabled() ||
             !canTap(controls,x,y,appTop,keyboardTop,userApproved))throw SkyUnsent()
         val position=Point(x*(size.x-1)/479,y*(size.y-1)/799)
@@ -221,13 +225,21 @@ internal class SkyVisual(
             check(SkyVisualStability.sameTarget(approvedJpeg,image,x,y)){skyStaleFrame}
             // Decoding both images takes time. Recheck ownership, masks and
             // overlying windows once more before delivering the gesture.
-            layout(scope,mask(),position)
+            layout(scope,overlayMask(),position)
+        }
+        if(virtual!=null){
+            currentCoroutineContext().ensureActive()
+            checkAccess()
+            check(valid()){skyStaleFrame}
+            virtual.inject(pkg,1,position.x,position.y,0,0)
+            return true
         }
         val result=CompletableDeferred<Boolean>()
         val path=Path().apply {moveTo(position.x.toFloat(),position.y.toFloat())}
         val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,55)).build()
         currentCoroutineContext().ensureActive()
         checkAccess()
+        check(valid()){skyStaleFrame}
         return service.dispatchGesture(gesture,object:AccessibilityService.GestureResultCallback(){
             override fun onCompleted(gestureDescription:GestureDescription){result.complete(true)}
             override fun onCancelled(gestureDescription:GestureDescription){result.complete(false)}

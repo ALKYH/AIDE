@@ -31,15 +31,16 @@ class SkyAccessibility:AccessibilityService(){
     }
     // One in-flight semantic scroll. Keep no event text or node, only the
     // timestamp for this window while the requested operation is settling.
-    private class Pulse(val window:Int){@Volatile var last=0L}
+    private class Pulse(val window:Int,val display:Int?){@Volatile var last=0L}
     @Volatile private var pulse:Pulse?=null
     override fun onAccessibilityEvent(event:AccessibilityEvent?){
         val active=pulse ?: return
-        if(event?.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && event.windowId==active.window)
-            active.last=SystemClock.uptimeMillis()
+        if(event?.eventType!=AccessibilityEvent.TYPE_VIEW_SCROLLED || event.windowId!=active.window)return
+        if(active.display!=null && (android.os.Build.VERSION.SDK_INT<34 || event.displayId!=active.display))return
+        active.last=SystemClock.uptimeMillis()
     }
-    internal suspend fun scroll(window:Int,dispatch:()->Boolean):Boolean {
-        val active=Pulse(window)
+    internal suspend fun scroll(window:Int,display:Int?=null,dispatch:()->Boolean):Boolean {
+        val active=Pulse(window,display)
         pulse=active
         try {
             if(!dispatch())return false
@@ -117,23 +118,52 @@ internal fun skyWindowArea(win:Window,windows:List<Window>,size:Point):SkyArea {
     return checkNotNull(SkyArea().clip(area.left,area.top,area.right,area.bottom)){skyStaleFrame}
 }
 
+// On a private display the focused application is normally not the globally active one.
+// An absent display is a lost session, never a reason to use the default window list.
+internal class SkyWindowScope(val display:Int?){
+    init {require(display==null || display>0){"虚拟屏幕不能指向主屏"}}
+    fun accepts(id:Int,focused:Boolean,active:Boolean)=
+        id==(display ?: android.view.Display.DEFAULT_DISPLAY) && focused && (display!=null || active)
+    fun key(pkg:String,uid:Int,id:Int)=if(display==null)"$pkg:$uid:$id" else "$pkg:$uid:d$display:$id"
+
+    fun windows(service:SkyAccessibility):List<Window> {
+        if(display==null)return service.windows
+        check(android.os.Build.VERSION.SDK_INT>=30){"此设备无法读取虚拟屏幕窗口"}
+        return service.windowsOnAllDisplays[display]?.filter {it.displayId==display}.orEmpty()
+    }
+
+    fun application(windows:List<Window>)=windows.singleOrNull {
+        it.type==Window.TYPE_APPLICATION && accepts(
+            if(android.os.Build.VERSION.SDK_INT>=30)it.displayId else android.view.Display.DEFAULT_DISPLAY,
+            it.isFocused,it.isActive)
+    }
+}
+
 // Resolve each step against fresh semantic controls only.
-internal class AccessibilityInput(private val service:SkyAccessibility,private val size:Point):SkyInput {
+internal class AccessibilityInput(private val service:SkyAccessibility,private val size:Point,
+    private val virtual:PhoneDisplay?=null):SkyInput {
+    private val scope=SkyWindowScope(virtual?.id)
     private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val area:SkyArea,val editor:Boolean,val bounds:Rect) {
         val top get()=area.top
         val bottom get()=area.bottom
     }
-    private data class Pending(val ticket:String,val screen:Screen,val time:Long=SystemClock.elapsedRealtime())
+    private data class Pending(val ticket:String,val screen:Screen,val epoch:Any,val time:Long=SystemClock.elapsedRealtime())
     private val pending=AtomicReference<Pending?>()
+    @Volatile private var epoch=Any()
+    private fun Pending.fresh()=ready && this.epoch===this@AccessibilityInput.epoch &&
+        SystemClock.elapsedRealtime()-time in 0L until 60_000L
     // Keep only user-supplied values during this operation for local read-back.
     // Node equality uses source/window identity, independent of IME layout shifts.
     private class Assignment(val window:String,val label:String,val value:String)
     private val assignments=java.util.concurrent.ConcurrentHashMap<Node,Assignment>()
     @Volatile private var stopped=false
-    override val ready get()=!stopped && SkyAccessibility.connected===service
+    override val ready get()=!stopped && SkyAccessibility.connected===service &&
+        (virtual==null || virtual.id==scope.display && virtual.ready)
+    private val review by lazy {ToolReviewGate(service.getSharedPreferences("studio",0))}
     @Volatile private var observedWindow:String?=null
+    private val clipboardAction=Regex("""复制|粘贴|黏贴|剪切|剪贴板|\b(copy|paste|cut|clipboard)\b""",RegexOption.IGNORE_CASE)
     private var editorFocused=false
-    fun expireTicket(){pending.set(null);observedWindow=null}
+    fun expireTicket(){epoch=Any();pending.set(null);observedWindow=null}
     private var host:Pair<String,Int>?=null
     // Android flattens non-actionable layout containers by default. Only a
     // modal picker needs those parent IDs to distinguish the two numeric fields.
@@ -147,10 +177,9 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     }
     override fun skyInterrupt(){expireTicket();assignments.clear();host=null;timeWindow=null;runCatching {includeLayouts(false)}}
     override fun skyCancel(){stopped=true;skyInterrupt()}
-    private fun active():Window {
+    private fun active(windows:List<Window> = scope.windows(service)):Window {
         check(ready && !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
-        return service.windows.singleOrNull {it.type==Window.TYPE_APPLICATION && it.isActive && it.isFocused}
-            ?: error("请打开单个全屏应用")
+        return scope.application(windows) ?: error(if(virtual==null)"请打开单个全屏应用" else skyStaleFrame)
     }
     override fun skyForeground()=checkNotNull(active().root?.packageName).toString()
     private fun bounds(window:Window)=Rect().also {window.getBoundsInScreen(it)}
@@ -171,10 +200,13 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     override fun skyWindow(pkg:String,uid:Int):String {
         val win=active()
         val rect=bounds(win)
-        check(win.root?.packageName?.toString()==pkg && service.skyTarget(pkg)?.uid==uid)
-        // API 29 exposes only the default display via service.windows.
-        check((android.os.Build.VERSION.SDK_INT<30 || win.displayId==android.view.Display.DEFAULT_DISPLAY) &&
-            !win.isInPictureInPictureMode)
+        val root=checkNotNull(win.root){skyStaleFrame}
+        check(root.packageName?.toString()==pkg && service.skyTarget(pkg)?.uid==uid)
+        check(!win.isInPictureInPictureMode && (virtual==null || root.windowId==win.id))
+        if(virtual!=null){
+            virtual.checkWindow(pkg)
+            check(virtual.target?.uid==uid){skyStaleFrame}
+        }
         // Permit a dialog only above a full-screen window of the same app.
         if(full(rect)){
             host=pkg to uid
@@ -182,11 +214,11 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             // Modal windows may suppress access to their parent in Android's
             // window list. Require the same already verified application.
             check(host==pkg to uid && rect.width()>0 && rect.height()>0 && rect.left>=0 && rect.right<=size.x &&
-                rect.top>=0 && rect.bottom<=size.y && win.root?.windowId==win.id){skyStaleFrame}
+                rect.top>=0 && rect.bottom<=size.y && root.windowId==win.id){skyStaleFrame}
         }
         // Launch animations temporarily resize the same window. Its ID is
         // stable, while the full geometry remains part of each input ticket.
-        return "$pkg:$uid:${win.id}"
+        return scope.key(pkg,uid,win.id)
     }
     private val scrollIds=mapOf(
         SkyScroll.Move.Down to Node.AccessibilityAction.ACTION_SCROLL_DOWN.id,
@@ -224,14 +256,15 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         }
     }
     private fun inspectTree(pkg:String,uid:Int,key:String,scroll:ScrollHits?,collect:(Node,Rect)->Unit,prefetch:Boolean):Screen {
-        val win=active()
+        val windows=scope.windows(service)
+        val win=active(windows)
         includeLayouts(key==timeWindow && !full(bounds(win)))
         val flags=Node.FLAG_PREFETCH_DESCENDANTS_HYBRID or Node.FLAG_PREFETCH_UNINTERRUPTIBLE
         val root=checkNotNull(if(prefetch && android.os.Build.VERSION.SDK_INT>=33)win.getRoot(flags) else win.root){skyStaleFrame}
-        check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg){skyStaleFrame}
+        check(key==scope.key(pkg,uid,win.id) && root.packageName?.toString()==pkg){skyStaleFrame}
         val w=size.x
         val h=size.y
-        val viewport=skyWindowArea(win,service.windows,size)
+        val viewport=skyWindowArea(win,windows,size)
         val visibleWindow=Rect(viewport.left,viewport.top,viewport.right,viewport.bottom)
         val lines=StringBuilder()
         val popup=!full(bounds(win))
@@ -239,6 +272,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         var count=0
         var editor=false
         fun visit(node:Node,depth:Int,parentScroll:Int=-1,navDepth:Int=0,timeParent:String?=null){
+            if(virtual!=null)check(node.windowId==win.id){skyStaleFrame}
             val resource=node.viewIdResourceName?.substringAfterLast('/')
             val timePart=when(resource){
                 "material_hour_text_input"->"hour_input"
@@ -359,6 +393,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         return Screen(pkg,uid,key,lines.toString(),viewport,editor,bounds(win))
     }
     override suspend fun skyObserve(pkg:String,uid:Int,key:String):String {
+        val before=epoch
         var frame=inspect(pkg,uid,key)
         if(timeWindow!=key && frame.controls.startsWith("Popup\n") &&
             " material_timepicker_mode_button" in frame.controls && " material_timepicker_ok_button" in frame.controls){
@@ -385,9 +420,10 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             "Input [" !in frame.controls && "]#list" in frame.controls}
         editorFocused=frame.editor
         val id=UUID.randomUUID().toString()
-        pending.set(Pending(id,frame))
+        check(before===epoch && ready){skyStaleFrame}
+        pending.set(Pending(id,frame,before))
         return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
-            .put("ime",service.windows.any {it.type==Window.TYPE_INPUT_METHOD && bounds(it).height()>size.y/8})
+            .put("ime",scope.windows(service).any {it.type==Window.TYPE_INPUT_METHOD && bounds(it).height()>size.y/8})
             .put("appLeft",frame.area.left).put("appRight",frame.area.right)
             .put("editor",frame.editor).put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
     }
@@ -397,8 +433,10 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         check(prior.ticket==ticket && SystemClock.elapsedRealtime()-prior.time<60000){skyStaleFrame}
         if(!f.area.contains(x,y))throw SkyUnsent()
         SkyDeviceRules.input(1,x,y,0,0,"",size.x,size.y,f.bottom)
-        check(inspect(f.pkg,f.uid,f.key)==f && ready){skyStaleFrame}
-        check(visual.tap(f.pkg,f.uid,f.key,f.controls,f.top,f.bottom,x,y,image,userApproved=true)){"视觉点击未能确认，请检查画面"}
+        check(visual.targets(virtual) && inspect(f.pkg,f.uid,f.key)==f && prior.fresh()){skyStaleFrame}
+        check(visual.tap(f.pkg,f.uid,f.key,f.controls,f.top,f.bottom,x,y,image,userApproved=true){prior.fresh()}){
+            "视觉点击未能确认，请检查画面"
+        }
         delay(180)
     }
     override suspend fun skyAct(ticket:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String){
@@ -407,7 +445,11 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         check(prior.ticket==ticket && SystemClock.elapsedRealtime()-prior.time<60000){skyStaleFrame}
         if((op==1 || op==2) && (!f.area.contains(x,y) || op==2 && !f.area.contains(endX,endY)))throw SkyUnsent()
         SkyDeviceRules.input(op,x,y,endX,endY,text,size.x,size.y,f.bottom)
-        if(op==1)check(!SkyDeviceRules.restrictedTap(f.controls,x,y)){"请手动操作该按钮"}
+        if(op==1){
+            check(!SkyDeviceRules.restrictedTap(f.controls,x,y)){"请手动操作该按钮"}
+            if(virtual!=null && clipboardAction.containsMatchIn(SkyDeviceRules.buttonAt(f.controls,x,y).orEmpty()))
+                throw SkyPause("此操作可能影响系统剪贴板，请接管后核对")
+        }
         val targets=mutableListOf<Node>()
         val fields=mutableListOf<Node>()
         val scroll=if(op==2)ScrollHits(x,y) else null
@@ -422,6 +464,17 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         }
         check(ready && (fresh==f || op==2 && x==endX && fresh.copy(controls=f.controls)==f &&
             SkyScroll.settling(f.controls,fresh.controls,x,y))){skyStaleFrame}
+        check(prior.fresh()){skyStaleFrame}
+        if(virtual!=null && op!=3){
+            val target=when(op){
+                1->if(fields.isEmpty())targets.lastOrNull() else fields.singleOrNull()
+                2->scroll?.let {hits->SkyScroll.choose(hits.targets,endX-x,endY-y)?.let {hits.nodes[it.index]}}
+                else->null
+            }
+            if(op!=4 && target==null)throw SkyUnsent()
+            dispatchVirtual(virtual,prior,target,op,x,y,endX,endY)
+            return
+        }
         val node=targets.lastOrNull()
         val ok=when(op){
             1->when {
@@ -448,7 +501,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                     val px=rect.centerX()
                     val py=rect.centerY()
                     val active=active()
-                    if(service.windows.any {it.layer>active.layer && bounds(it).contains(px,py)})throw SkyUnsent()
+                    if(scope.windows(service).any {it.layer>active.layer && bounds(it).contains(px,py)})throw SkyUnsent()
                     val cx=px*480/size.x
                     val cy=py*800/size.y
                     SkyDeviceRules.input(1,cx,cy,0,0,"",size.x,size.y,f.bottom)
@@ -476,10 +529,12 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
             3->{
                 val field=targets.singleOrNull()
                 val label=field?.formLabel()
-                if(field!=null && text.matches(number) && f.controls.startsWith("Popup\n") &&
+                val picker=field!=null && text.matches(number) && f.controls.startsWith("Popup\n") &&
                     " material_timepicker_ok_button" in f.controls && " material_timepicker_cancel_button" in f.controls &&
                     field.inputType and android.text.InputType.TYPE_MASK_CLASS==android.text.InputType.TYPE_CLASS_NUMBER &&
-                    generateSequence(field.parent){it.parent}.take(4).any {it.viewIdResourceName?.substringAfterLast('/') in setOf("material_hour_text_input","material_minute_text_input")}){
+                    generateSequence(field.parent){it.parent}.take(4).any {it.viewIdResourceName?.substringAfterLast('/') in setOf("material_hour_text_input","material_minute_text_input")}
+                if(virtual!=null)verifyEditor(virtual,prior,checkNotNull(field){skyStaleFrame})
+                if(picker && field!=null){
                     field.performAction(Node.ACTION_SET_TEXT,Bundle().apply {putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text)})
                 }else if(field==null || label==null)field?.insertSkyText(text)
                 else {
@@ -494,6 +549,59 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         }
         check(ok==true){"控件不支持此操作，请手动完成后继续"}
         if(op!=2)delay(if(op==3 && assignments.isNotEmpty())90 else 180)
+    }
+
+    // Text uses a semantic action, not the input dispatcher. Apply the same privileged
+    // task checks before touching a node, without ever consulting the global IME.
+    private fun verifyEditor(display:PhoneDisplay,prior:Pending,field:Node){
+        val f=prior.screen
+        val expected=checkNotNull(display.target){skyStaleFrame}
+        check(expected.pkg==f.pkg && expected.uid==f.uid && prior.fresh()){skyStaleFrame}
+        display.checkAccess()
+        display.checkWindow(f.pkg)
+        val text=field.text?.toString()
+        val start=field.textSelectionStart
+        val end=field.textSelectionEnd
+        display.raw.confirm(expected.pkg,expected.uid)
+        check(skyWindow(f.pkg,f.uid)==f.key && field.refresh() &&
+            scope.key(f.pkg,f.uid,field.windowId)==f.key && field.packageName?.toString()==f.pkg &&
+            field.isVisibleToUser && field.isEnabled && field.isEditable && field.isFocused &&
+            !field.isPassword && (android.os.Build.VERSION.SDK_INT<34 || !field.isAccessibilityDataSensitive) &&
+            field.actionList.any {it.id==Node.ACTION_SET_TEXT} && field.text?.toString()==text &&
+            field.textSelectionStart==start && field.textSelectionEnd==end){skyStaleFrame}
+        display.checkAccess()
+        check(review.deviceAllowed(SkyTool.Type.wire,JSONObject())){"当前规则不允许文本输入"}
+        display.checkWindow(f.pkg)
+        check(display.target==expected && prior.fresh()){skyStaleFrame}
+    }
+
+    // A gesture or GLOBAL_ACTION_BACK on the accessibility service could cancel a
+    // simultaneous gesture on the user's display. Only the private session delivers input.
+    private suspend fun dispatchVirtual(display:PhoneDisplay,prior:Pending,node:Node?,
+        op:Int,x:Int,y:Int,endX:Int,endY:Int){
+        val f=prior.screen
+        val windows=scope.windows(service)
+        val win=active(windows)
+        check(scope.key(f.pkg,f.uid,win.id)==f.key && bounds(win)==f.bounds &&
+            win.root?.packageName?.toString()==f.pkg){skyStaleFrame}
+        val px=x*(size.x-1)/479
+        val py=y*(size.y-1)/799
+        val ex=if(op==2)endX*(size.x-1)/479 else px
+        val ey=if(op==2)endY*(size.y-1)/799 else py
+        if(node!=null){
+            val rect=Rect().also {node.getBoundsInScreen(it)}
+            if(node.windowId!=win.id || !node.isVisibleToUser || !node.isEnabled || !rect.contains(px,py))throw SkyUnsent()
+            val path=Rect(minOf(px,ex),minOf(py,ey),maxOf(px,ex)+1,maxOf(py,ey)+1)
+            if(windows.any {it.layer>win.layer && Rect.intersects(bounds(it),path)})throw SkyUnsent()
+        }
+        check(prior.fresh()){skyStaleFrame}
+        if(op==2)service.scroll(win.id,scope.display){
+            display.inject(f.pkg,op,px,py,ex,ey)
+            true
+        }else{
+            display.inject(f.pkg,op,px,py,0,0)
+            delay(180)
+        }
     }
 }
 

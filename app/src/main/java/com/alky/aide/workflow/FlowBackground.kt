@@ -103,8 +103,7 @@ internal class FlowBackground(
                 else context.instructions(tools)))
             if(!route){
                 input.put(msg("system","这是用户安排的定时工作流。每轮按当前卡片执行并核验。需要用户决定时请提问。只有实际收到工具回执后才能声称已执行，切勿假定未提供的权限、文件或设备会话。"))
-                input.addChatRules(mode,prefs.getString("agentGoal","").orEmpty(),
-                    prefs.getString("agentCheckpoint","").orEmpty(),!model.offline,model.codex,
+                input.addChatRules(mode,"","",!model.offline,model.codex,
                     settings.getString(promptKey,"").orEmpty())
             }
             val credential=if(model.offline)"" else model.key()
@@ -113,7 +112,12 @@ internal class FlowBackground(
                 references?.skillRevision,references?.memoryRevision,ws.root.path)+model.scope(credential)).toString())
             val history=withContext(Dispatchers.Default){timeline.history(transcript,limit)}
             val previous=if(model.codex)binding.load(scope,history) else ""
-            if(previous.isBlank() && history.isNotBlank())input.put(msg("user","先前对话记录：\n"+history))
+            if(previous.isBlank() && history.isNotBlank()){
+                val selected=withContext(Dispatchers.Default){
+                    timeline.modelHistory(transcript,limit,settings.getString(autoCompactKey,"开")=="开")
+                }
+                input.put(msg("user","先前对话记录：\n"+selected))
+            }
             knowledge?.addContext(input)
             input.put(msg("user",skill?.prompt ?: request))
             if(!ws.isDeviceProject)withContext(Dispatchers.IO){

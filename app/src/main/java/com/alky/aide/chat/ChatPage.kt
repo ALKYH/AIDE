@@ -24,7 +24,13 @@ import androidx.compose.ui.unit.dp
     val skill=if(guide!=null)null else (c?.skills ?: studioSkills).activeShortcut(input)
     var actionsOpen by rememberSaveable {mutableStateOf(false)}
     if(c!=null)ChatProgress(c,main=true)
-    ChatSlot(goal.takeIf {mode==AgentMode.GOAL && it.isNotEmpty()}){title->
+    val goals=c?.goals
+    ChatSlot(goals?.takeIf {mode==AgentMode.GOAL && guide==null}){current->
+        GoalBar(current,busy || building || c?.preparingFiles==true,
+            input.isNotBlank() || contextPath.isNotBlank() || !c?.attachments.isNullOrEmpty() ||
+                !c?.deviceFiles.isNullOrEmpty() || c?.folder!=null,offline=model==offlineModel)
+    }
+    ChatSlot(goal.takeIf {goals==null && mode==AgentMode.GOAL && it.isNotEmpty()}){title->
         Row(verticalAlignment=Alignment.CenterVertically) {
             ChatSwap(title,Modifier.weight(1f)){text->
                 Text(text,maxLines=2,style=MaterialTheme.typography.bodyMedium)
@@ -128,7 +134,7 @@ import androidx.compose.ui.unit.dp
                         }
                         if(c!=null){
                             ChatAttachments(c)
-                            ChatActionSuggestions(c,if(busy)"" else input,pick,168.dp)
+                            ChatActionSuggestions(c,if(busy)"" else input,pick,168.dp,sessionActions=true)
                         }
                         ChatSlot(skill){entry->
                             ChatSwap(entry){action->ChatChip(action.icon,action.name,"移除"+action.name){edit(action.removeFrom(input))}}
@@ -137,7 +143,13 @@ import androidx.compose.ui.unit.dp
                             Text("可另起一行填写审查重点",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },field={modifier->
-                        ChatDraftField(draft,"消息",if(c?.steer!=null)"补充本轮要求" else if(busy)"准备下一条消息" else if(guide!=null)"描述步骤、产物或面板布局" else "发送消息",
+                        ChatDraftField(draft,"消息",when {
+                            c?.steer!=null->"补充本轮要求"
+                            busy->"准备下一条消息"
+                            guide!=null->"描述步骤、产物或面板布局"
+                            mode==AgentMode.GOAL && goals?.objective?.isBlank()==true->"描述目标和完成条件"
+                            else->"发送消息"
+                        },
                             5,modifier.onFocusChanged {if(it.isFocused)inputEvents.tryEmit(Unit)},folded,fill)
                     },tools={
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
@@ -158,7 +170,7 @@ import androidx.compose.ui.unit.dp
         }
     }
     if(active){
-        if(c!=null)ChatActionSheet(actionsOpen,c,input,pick){actionsOpen=false}
+        if(c!=null)ChatActionSheet(actionsOpen,c,input,pick,sessionActions=true){actionsOpen=false}
         ModelSheet(sheetOpen,{sheetOpen=false},modelForm)
     }
 }

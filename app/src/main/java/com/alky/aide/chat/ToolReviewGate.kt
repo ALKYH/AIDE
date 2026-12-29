@@ -162,7 +162,7 @@ internal class ToolReviewGate(val settings:SharedPreferences){
     var pending by mutableStateOf<ToolReviewPrompt?>(null)
         private set
 
-    private fun policy()=ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty())
+    internal fun policy()=ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty())
     private fun log(name:String,outcome:ReviewOutcome)=synchronized(ReviewEntry){
         val updated=ReviewEntry.prepend(settings.getString(ReviewEntry.key,"").orEmpty(),name,outcome)
         settings.edit().putString(ReviewEntry.key,updated).apply()
