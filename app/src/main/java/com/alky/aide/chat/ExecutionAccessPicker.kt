@@ -2,6 +2,10 @@ package com.alky.aide
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.*
+import top.yukonga.miuix.kmp.basic.IconButton
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -13,7 +17,63 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-@Composable internal fun ExecutionAccessPicker(settingsPage:Boolean=false){
+private val AgentMode.icon:String get()=when(this){
+    AgentMode.EXECUTE->"play"
+    AgentMode.PLAN->"book"
+    AgentMode.GOAL->"skill"
+}
+
+private val ExecutionAccess.icon:String get()=when(this){
+    ExecutionAccess.Restricted->"lock"
+    ExecutionAccess.Auto->"check"
+    ExecutionAccess.Full->"warning"
+}
+
+private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
+
+@Composable internal fun ExecutionModePicker(mode:AgentMode,chooseMode:(AgentMode)->Unit,busy:Boolean){
+    val gate=LocalReviewGate.current
+    val access=gate?.access
+    val touch=LocalTouch.current
+    val dismissInput=rememberDismissChatInput()
+    val active=LocalPanelActive.current
+    var open by remember(gate,active){mutableStateOf(false)}
+    val colors=MaterialTheme.colorScheme
+    val label="对话模式，当前"+mode.title
+    val state=access?.let {"执行权限，当前"+it.label}
+    IconHint(if(state==null)label else label+"，"+state,true){
+        IconButton(onClick={
+            touch?.play(TouchCue.Open)
+            dismissInput()
+            open=true
+        },modifier=Modifier.semantics {
+            contentDescription=label
+            if(state!=null)stateDescription=state
+        },minWidth=48.dp,minHeight=48.dp){
+            Box(contentAlignment=Alignment.Center){
+                ChatSwap(mode,align=Alignment.Center){shown->Glyph(shown.icon,22,tint=colors.onSurface)}
+                if(access!=null)ChatSwap(access,Modifier.offset(x=9.dp,y=9.dp),Alignment.Center){shown->
+                    val full=shown==ExecutionAccess.Full
+                    Box(Modifier.size(15.dp).background(if(full)colors.error else colors.surfaceContainerHigh,CircleShape),
+                        contentAlignment=Alignment.Center){
+                        Glyph(shown.icon,12,tint=if(full)colors.onError else colors.primary)
+                    }
+                }
+            }
+        }
+    }
+    ChatPickerSheet(open,"执行设置",{open=false}){
+        val locked=busy || LocalTimeline.current?.busy==true || gate?.pending!=null
+        ChatPickerGroup("执行模式"){
+            OptionRail(executionModes,mode.title,Modifier.padding(6.dp),enabled=!locked){title->
+                if(!locked && title!=mode.title)chooseMode(AgentMode.entries.first {it.title==title})
+            }
+        }
+        if(gate!=null)ExecutionAccessPicker(controllerBusy=busy)
+    }
+}
+
+@Composable internal fun ExecutionAccessPicker(settingsPage:Boolean=false,persistentOnly:Boolean=false,controllerBusy:Boolean=false){
     val gate=LocalReviewGate.current ?: return
     val settings=gate.settings
     val context=LocalContext.current
@@ -21,7 +81,7 @@ import kotlinx.coroutines.launch
     val policy=remember(rules){ToolReviewPolicy.decode(rules)}
     val device by pref(settings,"deviceMode",DeviceMode.STANDARD.name)
     val root=device==DeviceMode.ROOT.name
-    val busy=LocalTimeline.current?.busy==true || gate.pending!=null
+    val busy=controllerBusy || LocalTimeline.current?.busy==true || gate.pending!=null
     val enabled=(!busy || gate.access==ExecutionAccess.Full) && !policy.invalid && policy.mode==ReviewMode.Standard
     val mode=gate.access
     var warning by remember(gate,rules,device,enabled){mutableStateOf(false)}
@@ -39,26 +99,26 @@ import kotlinx.coroutines.launch
         else->mode.summary
     }
     if(settingsPage){
-        SettingsChoice("权限模式",ExecutionAccess.entries.map {it.label},mode.label,summary,enabled){label->
+        val choices = ExecutionAccess.entries.filter { !persistentOnly || it != ExecutionAccess.Full || it == mode }
+        SettingsChoice("权限模式",choices.map {it.label},mode.label,summary,enabled){label->
             choose(ExecutionAccess.entries.first {it.label==label})
         }
-    }else Box {
-        var menu by remember {mutableStateOf(false)}
-        ChatSwap(mode,align=androidx.compose.ui.Alignment.Center){shown->
-            val icon=when(shown){
-                ExecutionAccess.Restricted->"lock"
-                ExecutionAccess.Auto->"check"
-                ExecutionAccess.Full->"warning"
-            }
-            Box {
-                ActionIcon(icon,"执行权限，当前"+shown.label,enabled){menu=true}
-                if(shown==ExecutionAccess.Full)Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd)
-                    .padding(4.dp).size(7.dp).background(MaterialTheme.colorScheme.error,androidx.compose.foundation.shape.CircleShape))
+    }else {
+        ChatPickerGroup("执行权限"){
+            ExecutionAccess.entries.forEach {item->
+                val info=when(item){
+                    ExecutionAccess.Restricted->"修改、命令和构建需要授权"
+                    ExecutionAccess.Auto->"本机逐条审查，拿不准时询问"
+                    ExecutionAccess.Full->"本次对话跳过工具审批"
+                }
+                ChatPickerRow(item.label,if(item==ExecutionAccess.Auto)"search" else item.icon,
+                    selected=mode==item,enabled=enabled && (!busy || item==ExecutionAccess.Restricted),
+                    summary=info){choose(item)}
             }
         }
-        WorkbenchMenu(menu,{menu=false},ExecutionAccess.entries.map {item->
-            WorkbenchChoice(item.label,enabled=!busy || item==ExecutionAccess.Restricted,selected=mode==item){choose(item)}
-        })
+        if(!enabled || busy || gate.rootVerified)Text(summary,
+            Modifier.fillMaxWidth().padding(horizontal=WorkbenchGutter),style=chatLabel(),
+            color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
     DialogWhen(warning){
         val scope=rememberCoroutineScope()

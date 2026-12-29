@@ -784,6 +784,8 @@ class AgentInteractionUiTest {
             ui.onNodeWithText("Codex").performClick()
             ui.onNodeWithContentDescription("对话模式，当前执行").performClick()
             ui.onNodeWithText("计划").performClick()
+            ui.onNodeWithContentDescription("关闭执行设置").performClick()
+            ui.waitForIdle()
             ui.onNodeWithContentDescription("对话模式，当前计划").assertExists()
         }
     }

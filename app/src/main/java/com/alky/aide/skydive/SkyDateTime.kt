@@ -155,7 +155,7 @@ internal class SkyDateTime private constructor(private val values:List<Goal>) {
         val picker get()=calendar || dial
         fun tap(item:Item?):SkyAction? {
             val spot=item?.box ?: return null
-            if(spot.x !in 5..474 || spot.y !in 41..752 || SkyDeviceRules.restrictedTap(frame.controls,spot.x,spot.y))return null
+            if(!frame.area.contains(spot.x,spot.y) || SkyDeviceRules.restrictedTap(frame.controls,spot.x,spot.y))return null
             val target=items.lastOrNull {it.role!="view" && it.box.covers(spot)} ?: return null
             if(target.role!="button" || target!==item && (item.role!="view" || target.text.isNotBlank()))return null
             if(items.any {it.role=="button" && it!==target && it.text.isNotBlank() && it.box.covers(spot)})return null

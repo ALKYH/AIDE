@@ -33,7 +33,9 @@ class SkyBrowseTest {
         assertTrue(next.getInt("y")>next.getInt("endY"))
         assertEquals(prior.getInt("y"),next.getInt("endY"))
         assertNull(SkyBrowse.scroll(frame(region,"Scrollable [50,80,410,600]"),"up"))
-        assertNull(SkyBrowse.scroll(frame("Scrollable [0,0,480,800]"),"up"))
+        val full=frame("Scrollable [0,0,480,800]")
+        assertNotNull(SkyBrowse.scroll(full,"up"))
+        assertNull(SkyBrowse.scroll(full.copy(area=SkyArea(top=24)),"up"))
         assertNull(SkyBrowse.scroll(frame("view [10,90,135,220] Scrollable [10,79,468,653]"),"up"))
         assertNull(SkyBrowse.scroll(f,"sideways"))
     }

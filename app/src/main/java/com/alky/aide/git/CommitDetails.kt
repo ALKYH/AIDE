@@ -1,5 +1,6 @@
 package com.alky.aide
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -7,7 +8,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -60,9 +65,11 @@ private fun ProjectGit.inspect(node:GitNode)=useRepo {git->
 }
 
 @Composable internal fun DetailField(label:String,value:String,mono:Boolean=false){
-    Column(Modifier.fillMaxWidth().padding(vertical=4.dp)){
-        Text(label,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        SelectionContainer {Text(value,style=MaterialTheme.typography.bodyMedium,fontFamily=if(mono)FontFamily.Monospace else null)}
+    val style=if(mono)workspaceMeta().copy(fontFamily=FontFamily.Monospace,lineHeight=18.sp)
+        else workspaceBody().copy(fontWeight=FontWeight.Normal)
+    Column(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+        Text(label,style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+        SelectionContainer {Text(value,style=style,color=MaterialTheme.colorScheme.onSurface)}
     }
 }
 
@@ -76,23 +83,46 @@ private fun ProjectGit.inspect(node:GitNode)=useRepo {git->
         catch(e:Exception){failure=e.localizedMessage ?: "读取提交失败"}
     }
     WorkspaceDialog(onDismissRequest=close,title="提交详情",text={
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max=520.dp)){
+        LazyColumn(Modifier.fillMaxWidth().animateContentSize(panelSpring()).heightIn(max=520.dp)){
             item {DetailField("提交说明",info?.message ?: node.title)}
             item {DetailField("提交 SHA",node.id,true)}
             val data=info
-            if(data==null)item {Text(failure ?: "正在读取提交…")}
+            if(data==null)item {
+                val error=failure
+                if(error==null)Box(Modifier.fillMaxWidth().height(4.dp)){GitLoading(true)}
+                else Text(error,style=workspaceBody(),color=MaterialTheme.colorScheme.error)
+            }
             else{
-                item {DetailField("作者",data.author);DetailField("提交者",data.committer)}
+                item {
+                    if(data.author==data.committer)DetailField("作者与提交者",data.author)
+                    else {DetailField("作者",data.author);DetailField("提交者",data.committer)}
+                }
                 if(data.references.isNotEmpty())item {DetailField("引用",data.references.joinToString(" · "))}
                 item {DetailField("父提交",node.parents.joinToString("\n").ifEmpty {"初始提交"},true)}
-                item {Text("变更文件 · "+data.files.size,Modifier.padding(vertical=8.dp),style=MaterialTheme.typography.titleSmall)
-                    if(node.parents.size>1)Text("与第一父提交比较",style=MaterialTheme.typography.bodySmall)}
-                items(data.files,key={it.path}){file->
-                    BasicComponent(title=file.path,summary=file.from?.let {"原路径 · $it"} ?: file.label,onClick={
-                        val navigate={openDiff(WorkspaceDiffRequest(file.path,"提交",node.id,indexFrom=file.from))}
-                        if(lifecycle!=null)lifecycle.afterExit(navigate) else navigate()
-                        close()
-                    },endActions={GitStatusMark(file.label);Glyph("right",16)})
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text("变更文件",style=workspaceBody())
+                        WorkspaceBadge(data.files.size.toString())
+                    }
+                    if(node.parents.size>1)Text("与第一父提交比较",style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(data.files,key={it.path},contentType={"file"}){file->
+                    BasicComponent(insideMargin=PaddingValues(vertical=9.dp),
+                        startAction={WorkspaceFileIcon(file.path,false,Modifier.padding(end=10.dp),compact=true)},
+                        endActions={GitStatusMark(file.label);Glyph("right",16,tint=MaterialTheme.colorScheme.onSurfaceVariant)},
+                        onClick={
+                            val navigate={openDiff(WorkspaceDiffRequest(file.path,"提交",node.id,indexFrom=file.from))}
+                            if(lifecycle!=null)lifecycle.afterExit(navigate) else navigate()
+                            close()
+                        }){
+                        Column(Modifier.fillMaxWidth().padding(end=6.dp)){
+                            Text(file.path.substringAfterLast('/'),style=workspaceBody(),maxLines=1,overflow=TextOverflow.Ellipsis)
+                            val location=file.from?.let {"$it → "+file.path} ?: file.path.substringBeforeLast('/',"")
+                            Text(if(location.isBlank())file.label else location,style=workspaceMeta(),
+                                color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }

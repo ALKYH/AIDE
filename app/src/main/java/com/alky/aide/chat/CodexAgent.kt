@@ -36,17 +36,46 @@ private fun obj(vararg fields: Pair<String, Any>) = JSONObject().apply {
     fields.forEach { (key, value) -> put(key, value) }
 }
 
+internal fun codexToolDefinitions(allowed: Set<String>, session: CodexSession): JSONArray {
+    val tools = agentToolDefinitions(allowed)
+    val dynamic = JSONArray()
+    for (i in 0 until tools.length()) {
+        val f = tools.getJSONObject(i).getJSONObject("function")
+        dynamic.put(obj("type" to "function", "name" to f.getString("name"),
+            "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
+    }
+    if(session.skydive)SkyTool.entries.filter {it.wire in allowed}.forEach {dynamic.put(it.definition())}
+    if(session.persistent && session.operation==CodexOperation.Chat){
+        for(name in listOf(askUserTool,codexPlanTool)){
+            val f=interactionDefinition(name)
+            dynamic.put(obj("type" to "function","name" to name,
+                "description" to f.getString("description"),"inputSchema" to f.getJSONObject("parameters")))
+        }
+    }
+    return dynamic
+}
+
+internal fun codexPythonScope(allowed: Set<String>): String? {
+    if (allowed.none { it == pythonTool || it in pythonActions }) return null
+    return "Codex's read-only filesystem is separate from AIDE's isolated Python service. " +
+        "In run_python and registered Python tools, /work is a writable virtual project directory and /tmp is temporary. " +
+        "Registration tests use a disposable copy without project files. For requested Python operations use the available AIDE tools and their approval flow. " +
+        "Report success or denial from their actual receipts. This grants no host filesystem access."
+}
+
 internal class CodexAgent(
     context: Context, private val endpoint: String, private val model: String, private val key: String
 ) : TurnEngine {
     private val app = context.applicationContext
     private val socket = ParcelFileDescriptor.createSocketPair()
-    // This is the actual AIDE ↔ engine stream. The remote HTTP transport
-    // is owned by the separately installed Codex process.
+    internal var recorder:RequestRecorder?=null
+    @Volatile private var transport:CodexRequestTransport?=null
+    // Count the AIDE ↔ engine stream independently from provider statistics.
     @Volatile private var pulses:TokenPulse?=null
     private val reader = FileInputStream(socket[0].fileDescriptor).countReply {pulses}.bufferedReader()
     private val writer = FileOutputStream(socket[0].fileDescriptor).countRequest {pulses}.bufferedWriter()
     private val binder = CompletableDeferred<IBinder>()
+    internal var phoneWorker=false
     private val closed = AtomicBoolean()
     private var bound = false
     private val rpc = CodexRpc(reader, writer, codexWorkDir(app).absolutePath, model)
@@ -76,6 +105,7 @@ internal class CodexAgent(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        transport?.close()
         rpc.endControls()
         shutdownSocket()
         socket.forEach { runCatching { it.close() } }
@@ -90,12 +120,19 @@ internal class CodexAgent(
     }
     private suspend fun connect() {
         CodexRuntime.prepare(app).await()
-        bound = app.bindService(Intent(app, CodexService::class.java), connection, Context.BIND_AUTO_CREATE)
+        val service=if(rpc.session.skydive || phoneWorker)PhoneCodexService::class.java else CodexService::class.java
+        bound = app.bindService(Intent(app,service), connection, Context.BIND_AUTO_CREATE)
         check(bound) { "无法启动 Codex 引擎" }
         val remote = withTimeout(15000) { binder.await() }
+        val provider=providerUrl()
+        val relay=if(provider.startsWith("https://"))recorder?.let {
+            CodexRequestTransport(provider,key,it)
+        } else null
+        transport=relay
+        if(closed.get()){relay?.close();error("会话已关闭")}
         Messenger(remote).send(Message.obtain(null, 1).apply {
             data = Bundle().apply {
-                putParcelable("socket", socket[1]); putString("key", key); putString("baseUrl", providerUrl())
+                putParcelable("socket", socket[1]); putString("key", relay?.capability ?: key); putString("baseUrl", relay?.url ?: provider)
                 putString("projectKey",rpc.session.projectKey)
             }
         })
@@ -195,23 +232,15 @@ internal class CodexRpc(
         if(session.skydive)require(!session.persistent && session.previous.isEmpty() &&
             session.operation==CodexOperation.Chat && SkyTool.Observe.wire in allowed &&
             allowed.all {name->SkyTool.entries.any {it.wire==name}}){"phone-use 需要独立的临时回合"}
-        val tools = agentToolDefinitions(allowed)
-        val dynamic = JSONArray()
-        for (i in 0 until tools.length()) {
-            val f = tools.getJSONObject(i).getJSONObject("function")
-            dynamic.put(obj("type" to "function", "name" to f.getString("name"),
-                "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
-        }
-        if(session.skydive)SkyTool.entries.filter {it.wire in allowed}.forEach {dynamic.put(it.definition())}
-        if(session.persistent && session.operation==CodexOperation.Chat){
-            for(name in listOf(askUserTool,codexPlanTool)){
-                val f=interactionDefinition(name)
-                dynamic.put(obj("type" to "function","name" to name,
-                    "description" to f.getString("description"),"inputSchema" to f.getJSONObject("parameters")))
-            }
-        }
+        val dynamic = codexToolDefinitions(allowed, session)
         val instructions = mutableListOf<String>()
         val input = JSONArray()
+        codexPythonScope(allowed)?.let { pythonScope ->
+            instructions.add(pythonScope)
+            // Resuming an older thread may retain its original developer message.
+            if (session.previous.isNotEmpty() && session.operation == CodexOperation.Chat)
+                input.put(obj("type" to "text", "text" to "AIDE Python runtime: /work is virtual and writable inside approved Python calls only. Host files remain read-only."))
+        }
         for (i in 0 until history.length()) {
             val m = history.getJSONObject(i)
             val parts=m.optJSONArray("content")

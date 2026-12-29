@@ -140,7 +140,7 @@ internal class DeviceResearch(context:Context,overlay:SkyOverlay,screen:Point,
     }
     private val nonce=UUID.randomUUID().toString()
 
-    suspend fun execute(task:String):String {
+    suspend fun execute(task:String,parent:PhoneParent?=null,usage:((ContextUsage)->Unit)?=null):String {
         ui.guard()
         val ctx=ui.context
         val apps=ctx.skyTargets()
@@ -153,7 +153,7 @@ internal class DeviceResearch(context:Context,overlay:SkyOverlay,screen:Point,
         val target=notes.destination(task)
         ui.status("规划搜索 · ${browser.label} → ${target.label}")
         ui.trace("start")
-        val research=PhoneResearch({config.researchEngine(ctx,nonce)},ui.guard,
+        val research=PhoneResearch({config.researchEngine(ctx,nonce,parent,usage)},ui.guard,
             {frame->ui.trace("phase-"+frame.stage)},ui::trace,this)
         val note=research.run(task)
         ui.guard()

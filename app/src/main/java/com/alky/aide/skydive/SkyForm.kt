@@ -127,7 +127,7 @@ internal object SkyForm {
             val value=requested[field.requested(requested.keys,fields)] ?: continue
             val x=(field.l+field.r)/2
             val y=(field.t+field.b)/2
-            if(x !in 5..474 || y !in 41..752 || fields.count {it.contains(x,y)}!=1 ||
+            if(!frame.area.contains(x,y) || fields.count {it.contains(x,y)}!=1 ||
                 SkyDeviceRules.restrictedTap(frame.controls,x,y))continue
             if(field.focused)return SkyAction(SkyTool.Type,frame.id,emptyMap(),value)
             return SkyAction(SkyTool.Tap,frame.id,mapOf("x" to x,"y" to y),"")

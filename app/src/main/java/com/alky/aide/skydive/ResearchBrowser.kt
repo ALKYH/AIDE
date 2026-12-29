@@ -83,7 +83,8 @@ internal class ResearchRun private constructor(private val context:Context,priva
             !policy.deviceAllowed(SkyTool.Observe.wire,JSONObject()) || !policy.deviceAllowed(SkyTool.OpenApp.wire,JSONObject()))
             throw ResearchIssue("对话或手机操作权限已改变")
     }
-    private fun engine():TurnEngine=config.researchEngine(context,nonce)
+    private val parent=request.handoff?.parent ?: binding.parent(context)
+    private fun engine():TurnEngine=config.researchEngine(context,nonce,parent,request.handoff?.reportUsage)
     private fun timing(stage:String){
         if(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE!=0)
             Log.d("ReaderTiming","$stage ms=${SystemClock.elapsedRealtime()-started}")
@@ -113,8 +114,7 @@ internal class ResearchRun private constructor(private val context:Context,priva
         withContext(NonCancellable+Dispatchers.Main.immediate){
             try {
                 if(!inService){
-                    if(request.handoff==null)binding.record(context,request.task,response)
-                    else request.handoff.result.complete(ResearchFiles.handoff(response))
+                    request.handoff?.result?.complete(ResearchFiles.handoff(response))
                 }
             }finally {
                 active.compareAndSet(this@ResearchRun,null)
@@ -127,6 +127,7 @@ internal class ResearchRun private constructor(private val context:Context,priva
         private val active=AtomicReference<ResearchRun?>()
         fun find(nonce:String?)=active.get()?.takeIf {it.nonce==nonce}
         fun start(context:Context,config:SkyLaunch,request:SkyRequest,inService:Boolean=false):ResearchRun {
+            check(inService || request.handoff!=null){"请通过手机操作工具发起资料任务"}
             val run=ResearchRun(context.applicationContext,config,request,inService)
             run.guard()
             check(active.compareAndSet(null,run)){"已有资料任务在运行"}
@@ -240,9 +241,18 @@ class ResearchBrowser:ComponentActivity(){
     }
 }
 
-internal fun SkyLaunch.researchEngine(context:Context,nonce:String):TurnEngine=when(engine){
+internal fun SkyLaunch.researchEngine(context:Context,nonce:String,parent:PhoneParent?,usage:((ContextUsage)->Unit)?):TurnEngine {
+    val worker=when(engine){
         ModelEngine.Native->Agent(skyServiceUrl(engine,endpoint.trimEnd('/').removeSuffix("/realtime")),chatModel,key,phoneLowEffort=lowEffort)
+            .also {it.reportUsage=usage}
         ModelEngine.Codex->CodexAgent(context,endpoint,chatModel,key).apply {
-            configure(CodexSession(projectKey=chatDigest("research-$nonce"),effort=if(lowEffort)"low" else null))
+            phoneWorker=true
+            configure(CodexSession(projectKey=chatDigest("research-$nonce"),effort=if(lowEffort)"low" else null,
+                onUsage={usage?.invoke(it.copy(counter=null))}))
         }
     }
+    return object:TurnEngine by worker {
+        override suspend fun next(history:org.json.JSONArray,allowed:Set<String>,onText:((String)->Unit)?)=
+            worker.next(parent?.scope(history) ?: history,allowed,onText)
+    }
+}

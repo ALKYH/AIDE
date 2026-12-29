@@ -177,7 +177,8 @@ class Studio:ComponentActivity(){
                     var firstRun by remember {mutableStateOf(!guide.getBoolean("complete",false))}
                     val guideGenerator=rememberSaveable(ws.projectId){mutableStateOf(false)}
                     ReviewHost(ws){
-                    if(firstRun)FirstRunGuide(ws,guide,Modifier.fillMaxSize(),logoModifier=Modifier
+                    if(firstRun)FirstRunGuide(ws, guide, modelSession, Modifier.fillMaxSize(),
+                        launch = { launchProgress }, logoModifier=Modifier
                         .onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha}) {generate->
                         guideGenerator.value=generate
                         guide.edit().putBoolean("complete",true).remove("step").commit()
@@ -236,6 +237,8 @@ class Studio:ComponentActivity(){
         val previewPage=remember(ws,directoryState.value){mutableStateOf(DeviceChangePage.Files)}
         val workspaceReveal=remember {mutableFloatStateOf(1f)}
         val listMotion=remember(ws){WorkspaceListMotion(workspaceReveal)}
+        val projectTree=rememberSaveable(ws.projectId,saver=ProjectTreeState.Saver){ProjectTreeState()}
+        val gitPane=remember(ws){GitPaneState()}
         var apkView by remember {mutableStateOf(WorkspaceView("APK · 包信息"))}
         val apkScreen=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         val settingsScreens=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -507,7 +510,9 @@ class Studio:ComponentActivity(){
                 }.onFailure {status=it.message.orEmpty()}
             }
         }
-        var busy by remember { mutableStateOf(false) }
+        var studioBusy by remember { mutableStateOf(false) }
+        val overlayCall=PhoneOverlayCall.active
+        val busy by remember { derivedStateOf { studioBusy || PhoneOverlayCall.active!=null } }
         var agentJob by remember {mutableStateOf<Job?>(null)}
         var activeSky by remember {mutableStateOf<SkydiveTurn?>(null)}
         var skyApproval by remember {mutableStateOf<Pair<SkyPrompt,CompletableDeferred<Boolean>>?>(null)}
@@ -527,6 +532,9 @@ class Studio:ComponentActivity(){
         val engineName by pref(settings,"modelEngine",ModelEngine.Native.name)
         val engine=ModelEngine.entries.firstOrNull { it.name==engineName } ?: ModelEngine.Native
         var chosenModel by pref(settings,"chatModel",if(endpoint.isBlank() || model.isBlank()) "本地助手" else model)
+        val customPrompt by pref(settings,promptKey,"")
+        val historySetting by pref(settings,historyKey,"12000")
+        val historySize=historyLimit(historySetting)
         val suggest by pref(settings,"chatSuggestions","开")
         val completions=remember(ws,activeThread,endpoint,chosenModel,engine,suggest){
             if(suggest!="开" || endpoint.isBlank() || chosenModel==offlineModel)null else {
@@ -560,11 +568,9 @@ class Studio:ComponentActivity(){
         }
         val modelForm:@Composable ()->Unit={
             ModelSettings(endpoint,model,modelList,chosenModel,engine,modelSession,{chosenModel=offlineModel},onClear={
-                settings.edit().putString("url","").putString("model","").putString("modelList","")
-                    .putString("chatModel",offlineModel).remove("modelEngine").apply()
+                settings.clearModelService()
             }) {url,id,choices,selectedEngine->
-                settings.edit().putString("url",url).putString("model",id).putString("modelList",choices)
-                    .putString("chatModel",id).putString("modelEngine",selectedEngine.name).apply()
+                settings.saveModelService(url,id,choices,selectedEngine)
             }
         }
         var groupSetting by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
@@ -753,21 +759,21 @@ class Studio:ComponentActivity(){
         var signedLabel by remember { mutableStateOf(prefs.getString("signedLabel","").orEmpty()) }
         val saveSigned=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri ->
             if(uri!=null) scope.launch {
-                busy=true
+                studioBusy=true
                 try {
                     withContext(Dispatchers.IO){ contentResolver.openOutputStream(uri,"wt")!!.use { dest -> (if(distributionFile.isBlank()) ws.gradleRelease else ws.chatRelease(distributionFile)).inputStream().use { it.copyTo(dest) } } }
                     status="已导出签名发布包"
-                }catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}
+                }catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{studioBusy=false}
             }
         }
         val pickUnsigned=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if(uri!=null) scope.launch {
-                busy=true
+                studioBusy=true
                 try {
                     signedLabel=withContext(Dispatchers.IO){ws.importGradleApk(uri,appId)}
                     prefs.edit().putString("signedLabel",signedLabel).apply()
                     status="已签名并校验："+signedLabel
-                }catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}
+                }catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{studioBusy=false}
             }
         }
         var jobLog by remember { mutableStateOf(prefs.getString("jobLog","").orEmpty()) }
@@ -851,12 +857,12 @@ class Studio:ComponentActivity(){
         var setup by rememberSaveable { mutableStateOf(false) }
         var confirmGradle by remember { mutableStateOf(false) }
         fun runGradle() { scope.launch {
-            busy=true
+            studioBusy=true
             try {
                 if(setup) withContext(Dispatchers.IO){ws.setupToolchain(sdk)}
                 else {requestAlerts();val profile=currentProfile();withContext(Dispatchers.IO){ws.launchPhoneGradle(profile,release,chatRun=true,installWhenReady=false)}}
             }
-            catch(e:Exception){status=e.localizedMessage.orEmpty()} finally {busy=false}
+            catch(e:Exception){status=e.localizedMessage.orEmpty()} finally {studioBusy=false}
         } }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if(granted) runGradle() else status="请先安装 Termux，并允许 AIDE 运行 Termux 命令。"
@@ -867,13 +873,13 @@ class Studio:ComponentActivity(){
             dismissButton={WorkbenchButton({confirmGradle=false}){Text("取消")}})}
         val exportProject = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) scope.launch {
-                busy = true
+                studioBusy=true
                 try {
                     val profile = currentProfile()
                     withContext(Dispatchers.IO) { contentResolver.openOutputStream(uri,"wt")!!.use { ws.exportGradle(profile,it) } }
                     status = "已导出 Gradle 工程"
                 } catch(e:Exception) { status = "导出失败："+e.localizedMessage }
-                finally { busy = false }
+                finally { studioBusy=false }
             }
         }
         fun currentView()=if(apkProject)apkView else if(editorTab=="编辑器")WorkspaceView(editorTab,path,dirty,source.take(3200)) else if(editorTab=="差异")WorkspaceView(editorTab,diffRequest?.path.orEmpty(),excerpt=diffRequest?.let {it.commit ?: it.layer}.orEmpty()) else WorkspaceView(editorTab,if(editorTab=="文件")browserDirectory else "")
@@ -882,6 +888,8 @@ class Studio:ComponentActivity(){
             "project-session-v1",ws.projectId,endpoint,chosenModel,chatDigest(key),mode.name,tools.sorted().joinToString(",")
         )).apply {
             if(global)put(deviceWorkDirectory(location))
+            if(customPrompt.isNotBlank())put("prompt/"+chatDigest(customPrompt))
+            if(historySize!=12000)put("history/"+historySize)
             // Codex resumes with the dynamic tools and references from thread/start.
             // A changed library must never reuse a thread with revoked data.
             val data=knowledgeStore.snapshot()
@@ -899,8 +907,38 @@ class Studio:ComponentActivity(){
             return true
         }
         var deviceTask by remember {mutableStateOf<String?>(null)}
-        var preservePhoneDraft by remember {mutableStateOf(false)}
         var phoneHandoff by remember {mutableStateOf<PhoneHandoff?>(null)}
+        val overlayBlock by rememberUpdatedState {
+            when {
+                studioBusy || preparingFiles || saving || installing || deviceTask!=null -> "当前对话正在执行，请稍后再试"
+                sandbox.ready -> "请先断开调试应用"
+                mode!=AgentMode.EXECUTE || apkProject || schemeGuide.isNotEmpty() -> "请返回普通对话并切换到执行模式"
+                phoneTool !in currentGrants() -> "请在设置中启用手机操作"
+                else -> null
+            }
+        }
+        val onOverlayCall by rememberUpdatedState {card:String->
+            lastTool=card
+            plan=emptyList()
+            completions?.reset()
+            if(chatVisible() && trace=="开"){
+                toolCues.add(card)
+                touch?.play(TouchCue.Open)
+            }
+        }
+        val onOverlayFinished by rememberUpdatedState {state:String->
+            feedback=when(state){
+                "ok"->ChatSignal.Done
+                "failed"->ChatSignal.Failed
+                else->ChatSignal.Idle
+            }
+            if(feedback!=ChatSignal.Done)queue.pause()
+        }
+        DisposableEffect(timeline){
+            val host=PhoneOverlayCall.Host(timeline,{overlayBlock()},{onOverlayCall(it)},{onOverlayFinished(it)})
+            PhoneOverlayCall.host=host
+            onDispose {if(PhoneOverlayCall.host===host)PhoneOverlayCall.host=null}
+        }
         LaunchedEffect(Unit){SkyDeviceService.outcomes.collect {status=it}}
         DisposableEffect(prefs){
             val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener {store,key->
@@ -919,7 +957,7 @@ class Studio:ComponentActivity(){
                 deviceTask=null
                 phoneHandoff?.takeUnless {it.started}?.result?.complete("用户已拒绝")
             },
-            {if(phoneHandoff!=null)phase="手机操作中" else if(!preservePhoneDraft)input="";status=if(launcherApps.externalNoteTask(deviceTask.orEmpty()))"正在操作手机浏览器" else if(launcherApps.internalResearchTask(deviceTask.orEmpty()))"已打开资料浏览器" else "手机操作已启动，可在悬浮窗中停止"},
+            {if(phoneHandoff!=null)phase="手机操作中" else status="已连接当前对话，可在悬浮窗中输入任务"},
             {page->
                 phoneHandoff?.result?.complete("请在设置中完成手机操作授权，再发送任务")
                 deviceTask=null
@@ -929,28 +967,18 @@ class Studio:ComponentActivity(){
                 tab=3
                 status="完成设置后返回对话即可继续"
             })
-        fun openDevice(draft:String,keepDraft:Boolean=false){
-            if(draft.isBlank() && SkyDeviceService.reveal(this)){status="已展开当前手机操作";return}
+        fun openDevice(){
+            if(SkyDeviceService.reveal(this)){status="已展开当前手机操作";return}
             if(busy || preparingFiles){status="请等待当前任务结束";return}
             if(mode!=AgentMode.EXECUTE || apkProject || attachments.isNotEmpty() || deviceFiles.isNotEmpty() || deviceFolder!=null){
                 status="请在普通项目的执行模式下使用手机操作，先移除附件";return
             }
             if(sandbox.ready){status="请先断开调试应用";return}
-            if(!toolReview.permitted(phoneTool,JSONObject().put("task",draft))){
+            if(!toolReview.permitted(phoneTool,JSONObject().put("task",""))){
                 status="工具安全规则已禁止手机操作";return
             }
-            if(phoneTool in currentGrants() &&
-                SkyDeviceService.submitChat(this,SkyRequest(draft.trim()),endpoint,chosenModel,engine)){
-                if(!keepDraft)input=""
-                status="已交给当前 phone-use 会话"
-                return
-            }
-            if(SkyDeviceService.reveal(this)){
-                status="手机操作正在进行，草稿已保留"
-                return
-            }
-            preservePhoneDraft=keepDraft
-            deviceTask=draft.trim()
+            if(input.trim()=="/device")input=""
+            deviceTask=""
         }
         fun promptTarget()=PromptTarget(endpoint,chosenModel,engine,mode)
         fun exactProjectPath(target:String)=runCatching {
@@ -1025,15 +1053,23 @@ class Studio:ComponentActivity(){
                 return
             }
             val skill=if(designing || resumeGoal)null else agentContext.skill(request,chosenModel==offlineModel)
-            if(!hasAttachments && skill==null && customSkill==null && !designing && queued==null && !resumeGoal && !fromWorkspace && !compactCurrent && phoneTool in allowed){
-                (directPhoneTask(request) ?: if(mode==AgentMode.EXECUTE && !apkProject && turnFiles.isEmpty() &&
-                    turnDevices.isEmpty() && !sandbox.ready)launcherApps.naturalPhoneTask(request,SkyDeviceService.inConversation(this)) else null)?.let {
-                    if(ToolReviewPolicy.decode(reviewRules).allowsDirectPhone()){openDevice(it);return}
-                }
+            val deviceCommand=request.takeWhile {!it.isWhitespace()}=="/device"
+            if(deviceCommand && (resumeGoal || queued!=null)){status="请手动启动手机操作";return}
+            val commandText=if(deviceCommand)request.removePrefix("/device").trim() else ""
+            if(deviceCommand && (commandText.isEmpty() || hasAttachments || sandbox.ready || mode!=AgentMode.EXECUTE || apkProject)){
+                openDevice()
+                return
             }
-            if(request.takeWhile {!it.isWhitespace()}=="/device"){
-                if(resumeGoal || queued!=null){status="请手动启动手机操作";return}
-                openDevice(request.removePrefix("/device"))
+            // User-directed phone tasks share the normal turn, cancellation and tool
+            // card. Skip an extra planning request only for a direct delegation.
+            val phoneIntent=if(deviceCommand)commandText else if(!hasAttachments && skill==null && customSkill==null &&
+                !designing && queued==null && !resumeGoal && !fromWorkspace && !compactCurrent && phoneTool in allowed &&
+                mode==AgentMode.EXECUTE && !apkProject && !sandbox.ready && ToolReviewPolicy.decode(reviewRules).allowsDirectPhone()){
+                directPhoneTask(request) ?: launcherApps.naturalPhoneTask(request,SkyDeviceService.inConversation(this))
+            }else null
+            val directTask=phoneIntent?.takeIf {deviceCommand || chosenModel==offlineModel || launcherApps.localPhoneShortcut(it)}
+            if(directTask!=null && (directTask.length>1200 || phoneTool !in allowed)){
+                status=if(directTask.length>1200)"请将手机指令缩短至 1200 字以内" else "请先在设置中启用手机操作"
                 return
             }
             status=""
@@ -1068,17 +1104,9 @@ class Studio:ComponentActivity(){
                 SkydiveTurn(port,android.os.SystemClock::elapsedRealtime)
             }else null
             val question=skyTask ?: if(clarify) "请先澄清需求。"+topic else skill?.prompt ?: request
-            val granted=modelTools(permittedTools(agentContext.available(enabledTools,skill),mode,skill?.tools),mode).let {tools->
-                when{
-                    folder!=null->tools.intersect(setOf("list_files","read_file","read_lines","search_source"))
-                    global && turnFiles.isNotEmpty()->tools-"list_root"
-                    global && selectedDirectory.isEmpty() && !workspaceTurn && turnFiles.isEmpty()->
-                        agentContext.detached(tools,turnDevices.isNotEmpty())
-                    else->tools
-                }
-            }
-            val nativeInteractions=if(shortcut==null && operation==CodexOperation.Chat && !usesCodex && chosenModel!=offlineModel)
-                setOf(askUserTool,planTool) else emptySet()
+            val granted=agentContext.chatGrants(enabledTools,mode,skill,folder!=null,turnFiles.isNotEmpty(),
+                selectedDirectory.isEmpty() && !workspaceTurn && turnFiles.isEmpty(),turnDevices.isNotEmpty())
+            val onlineChat=sky==null && operation==CodexOperation.Chat && chosenModel!=offlineModel && shortcut==null
             val knowledge=if(sky==null && chosenModel!=offlineModel && skill==null && !designing &&
                 operation in setOf(CodexOperation.Chat,CodexOperation.Compact)) {
                 KnowledgeTurn(library,library.allowedKnowledge(mode!=AgentMode.PLAN && !clarify && folder==null,
@@ -1087,12 +1115,13 @@ class Studio:ComponentActivity(){
             if(customSkill!=null && readSkillTool !in knowledge?.tools.orEmpty()){
                 status="读取技能已禁用，请检查工具审批规则";return
             }
-            val turnTools=sky?.tools ?: nativeInteractions + knowledge?.tools.orEmpty() + when {
+            val scopedTools=when {
                 designing -> granted.intersect(if(designBase!=null)setOf(publishSchemeTool,"read_file") else inspectTools+publishSchemeTool)
                 operation==CodexOperation.Review || clarify -> granted.intersect(inspectTools)
-                sandbox.ready || turnFiles.isNotEmpty() || turnDevices.isNotEmpty() || operation!=CodexOperation.Chat -> granted-phoneTool
                 else -> granted
             }
+            val turnTools=sky?.tools ?: chatTools(scopedTools,knowledge?.tools.orEmpty(),onlineChat && !usesCodex,
+                sandbox.ready || turnFiles.isNotEmpty() || turnDevices.isNotEmpty() || operation!=CodexOperation.Chat)
             if(mode!=AgentMode.PLAN && skill!=null && !agentContext.supports(skill,enabledTools)){
                 status=if(skill.localAction!=null)"运行 Kotlin 应用需要兼容的项目以及文件、构建和安装工具"
                     else "当前工具链或权限不支持此操作，请检查产出方案和助手权限"
@@ -1156,7 +1185,7 @@ class Studio:ComponentActivity(){
                 val scopeHint=when{
                     folder!=null->"Read-only folder attachment for this turn. Use list_files and paths under attachment/. Display name (data): "+JSONObject.quote(folder.name)
                     deviceTurn.base.isEmpty() && turnFiles.isNotEmpty()->"Only explicitly attached workspace files are in scope. Use their exact paths. No directory is granted."
-                    deviceTurn.base.isEmpty()->"There is no working directory for this turn. Do not guess paths or write to previous locations."
+                    deviceTurn.base.isEmpty()->detachedScope
                     else->"Selected directory (data only): "+JSONObject.quote(deviceTurn.base)
                 }
                 history.put(msg("system",scopeHint))
@@ -1193,13 +1222,8 @@ class Studio:ComponentActivity(){
             val attached=(turnFiles.firstOrNull()?.path ?: if(workspaceTurn)view.path else queued?.path ?: chatPath)
                 .takeIf {!compactCurrent && it.isNotBlank() && implicitly("read_file",JSONObject().put("path",it))}
             if(workspaceTurn && !apkProject && dirty && editorTab=="编辑器")flushEditor()
-            if(mode==AgentMode.PLAN)history.put(msg("system","Plan mode. Inspect relevant information and propose actionable steps with acceptance checks. Do not perform changes."))
-            if(mode==AgentMode.GOAL){
-                if(goal.isBlank()){goal=question;checkpoint=""}
-                history.put(msg("system","Work towards the user's persisted goal: "+JSONObject.quote(goal)+". Last saved checkpoint: "+JSONObject.quote(checkpoint)+". Use tools, save verified progress and next action with checkpoint_goal. Completion is confirmed by the user."))
-            }
-            if(sky==null && operation==CodexOperation.Chat && chosenModel!=offlineModel && shortcut==null)
-                history.put(msg("system","When a user decision is needed, use aide_ask_user with concise, selectable options. For multi-step work, publish and maintain a short checklist with "+(if(usesCodex)codexPlanTool else planTool)+". Do not use answers as permission to execute sensitive tools."))
+            if(mode==AgentMode.GOAL && goal.isBlank()){goal=question;checkpoint=""}
+            history.addChatRules(mode,goal,checkpoint,onlineChat,usesCodex,if(designing)"" else customPrompt)
             if(clarify)history.put(msg("system","Clarify the requested scope before implementing. Use aide_ask_user for a decision when available. Summarize the agreed requirements. This turn is read-only."))
             if(attached!=null)history.put(msg("system","User-selected file path (data): "+JSONObject.quote(attached)+if("search_source" in turnTools && "replace_at" in turnTools)". Use search_source and replace_at for precise edits." else "."))
             val localThread=timeline.thread
@@ -1210,13 +1234,16 @@ class Studio:ComponentActivity(){
                 global && turnFiles.isNotEmpty()->"selection/"+chatDigest(JSONArray(turnFiles.map {it.path}.sorted()).toString())
                 else->selectedDirectory
             }) else ""
-            val previous=if(usesCodex && sky==null && !designing)binding.load(scopeId,timeline.history(dialogue)) else ""
+            val previous=if(usesCodex && sky==null && !designing)binding.load(scopeId,timeline.history(dialogue,historySize)) else ""
             if(operation==CodexOperation.Compact && previous.isEmpty()){status="此对话没有可压缩的 Codex 会话";return}
             if(operation==CodexOperation.Review && (!repository || "git_diff" !in turnTools || "read_file" !in turnTools)){
                 status="审查需要 Git 仓库、文件读取和 Git 差异权限";return
             }
-            if(sky==null && dialogue.isNotBlank() && previous.isEmpty()) history.put(msg("user","先前对话记录：\n"+timeline.history(dialogue)))
+            if(sky==null && dialogue.isNotBlank() && previous.isEmpty()) history.put(msg("user","先前对话记录：\n"+timeline.history(dialogue,historySize)))
             if(operation==CodexOperation.Chat)knowledge?.addContext(history)
+            if(phoneIntent!=null && directTask==null && phoneTool in turnTools){
+                history.put(msg("system","手机操作请求。通过 operate_phone 委派设备步骤，然后根据回执继续完成本轮其他要求。纯手机任务可原样委派。根据当前对话明确指代，不要重复已执行的操作。"))
+            }
             if(skill!=null && mode!=AgentMode.PLAN)history.put(msg("system","当前技能 "+skill.command+"。"+skill.instruction))
             val turn=java.util.UUID.randomUUID().toString()
             val thread=timeline.thread
@@ -1232,8 +1259,11 @@ class Studio:ComponentActivity(){
                 timeline.sendMotion.begin(offset,input)
             history.put(msg("user",question));append("你 · "+(if(sky!=null)request else skill?.let {it.command+"  "+it.name} ?: question)+receipt?.suffix.orEmpty())
             if(queued!=null)queue.accepted(queued)
-            else if(!compactCurrent){input="";attachments=arrayListOf();deviceFiles=arrayListOf();deviceFolder=null}
-            busy=true
+            else if(!compactCurrent){
+                if(!deviceCommand || guideIntro==null || input.trim()==commandText || input.trim().startsWith("/device"))input=""
+                attachments=arrayListOf();deviceFiles=arrayListOf();deviceFolder=null
+            }
+            studioBusy=true
             if(global)liveDeviceTurn=turn
             if(snapshot!=null)append("工具 · 工作区上下文 · "+snapshot.summary())
             phase=if(usesCodex)"正在连接 Codex" else ""
@@ -1246,7 +1276,7 @@ class Studio:ComponentActivity(){
             if(remoteTurn)requestAlerts()
             val summaryStream=if(remoteTurn && operation==CodexOperation.Chat)
                 TurnSummary(thread,offset,turn).also {timeline.thinking.value=it} else null
-            val guidance=if(remoteTurn && !usesCodex && operation==CodexOperation.Chat)TurnGuidance() else null
+            val guidance=if(directTask==null && remoteTurn && !usesCodex && operation==CodexOperation.Chat)TurnGuidance() else null
             nativeGuidance=guidance
             val job=scope.launch(start=CoroutineStart.LAZY) {
                 var turnEngine:TurnEngine?=null
@@ -1273,10 +1303,12 @@ class Studio:ComponentActivity(){
                     val pulses=TokenPulse(tokenFlow)
                     val meter=TurnMeter(window){timeline.saveUsage(turn,it);pulses.calibrate(it)}
                     val local = shortcut!=null || chosenModel == offlineModel
-                    val agent = if(local) null else {
+                    val agent = if(local || directTask!=null) null else {
                         val key=modelSession.key(this@Studio,endpoint)
+                        val capture=if(LastRequests.enabled(this@Studio))
+                            RequestRecorder(this@Studio,requestSlot(ws.projectId,thread),engine) else null
                         when(engine){
-                            ModelEngine.Native -> Agent(endpoint,chosenModel,key).also {it.reasoningEffort=effort;it.summary=summaryStream;it.reportUsage=meter::record;it.pulses=pulses}
+                            ModelEngine.Native -> Agent(endpoint,chosenModel,key).also {it.recorder=capture;it.reasoningEffort=effort;it.summary=summaryStream;it.reportUsage=meter::record;it.pulses=pulses}
                             ModelEngine.Codex -> {
                                 val review=if(operation==CodexOperation.Review) withContext(Dispatchers.IO){
                                     val selected = requireNotNull(reviewScope)
@@ -1291,6 +1323,7 @@ class Studio:ComponentActivity(){
                                     }
                                 } else ""
                                 CodexAgent(this@Studio,endpoint,chosenModel,key).also { client->
+                                    client.recorder=capture
                                     activeCodex=client
                                     client.configure(CodexSession(previous,sky==null && operation!=CodexOperation.Review,operation,review,
                                         {phase=it},{if(toolReview.canUseImplicitly(planTool,JSONObject())){plan=it;timeline.savePlan(turn,it)}},{usage=it;meter.record(it)},effort,projectKey,skydive=sky!=null,summary=summaryStream,pulses=pulses))
@@ -1301,6 +1334,7 @@ class Studio:ComponentActivity(){
                     turnEngine=agent
                     var retryingBatch=false
                     var publicationClosed=false
+                    val delegated=mutableSetOf<Pair<String,String>>()
                     while(true){
                         kotlinx.coroutines.yield()
                         sky?.checkLive()
@@ -1322,7 +1356,8 @@ class Studio:ComponentActivity(){
                         val marker=ReplyReveal(thread,if(dialogue.isEmpty())0 else dialogue.length+2,live=agent!=null)
                         if(agent!=null)reveal=marker
                         summaryStream?.nextRequest()
-                        val answer=if(guidance!=null && agent is Agent){
+                        val answer=if(directTask!=null)call(phoneTool,phoneArgs(directTask))
+                        else if(guidance!=null && agent is Agent){
                             guidance.infer(history){messages->
                                 agent.next(messages,turnTools){
                                     if(summaryStream?.waiting?.value==true && it.isNotBlank())summaryStream.flush()
@@ -1380,7 +1415,7 @@ class Studio:ComponentActivity(){
                                 completions?.completed(request,answer.optString("content"))
                             if(operation==CodexOperation.Review)prefs.edit().putBoolean("review.$turn",true).apply()
                             if(sky==null && !designing && agent is CodexAgent && operation!=CodexOperation.Review){
-                                binding.save(scopeId,timeline.history(dialogue),agent.threadId)
+                                binding.save(scopeId,timeline.history(dialogue,historySize),agent.threadId)
                                 if(operation==CodexOperation.Chat)prefs.edit().putString("codex.turn.$turn",agent.turnId).putString("codex.remote.$turn",agent.threadId)
                                     .putString("codex.scope.$turn",scopeId)
                                     .putStringSet("codex.tools.$turn",turnTools.toSet()).apply()
@@ -1470,7 +1505,7 @@ class Studio:ComponentActivity(){
                                 liveCall=null
                                 return@launch
                             }
-                            val interaction = operation==CodexOperation.Chat && (name in nativeInteractions ||
+                            val interaction = operation==CodexOperation.Chat && (onlineChat && !usesCodex && name in nativeChatTools ||
                                 (agent is CodexAgent && name in setOf(askUserTool,codexPlanTool)))
                             val knowledgeCall=name in knowledge?.tools.orEmpty()
                             if(!knowledgeCall && !interaction && (name !in turnTools || name !in modelTools(permittedTools(agentContext.available(currentGrants(),skill),mode,skill?.tools),mode))){
@@ -1491,56 +1526,50 @@ class Studio:ComponentActivity(){
                                 deny("工具或目标路径已被安全规则禁止。")
                                 continue
                             }
-                            if(!needsPreview && !knowledgeCall && name !in pythonActions){
+                            val directGrant=name==phoneTool && phoneIntent!=null && args.opt("task")==phoneIntent &&
+                                args.optString("app").isBlank() && phoneTool in currentGrants() &&
+                                ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty()).allowsDirectPhone()
+                            if(!directGrant && !needsPreview && !knowledgeCall && name !in pythonActions){
                                 if(!reviewCall(name,args,project=projectTitle) ||
                                     (!interaction && name!="checkpoint_goal" && name !in currentGrants())){
                                     deny("工具安全审查未通过，未执行。请勿重复请求此操作。")
+                                    if(directTask!=null)return@launch
                                     continue
                                 }
                             }
-                            if(name==phoneTool){
-                                check(calls.length()==1 && !sandbox.ready && mode==AgentMode.EXECUTE && !apkProject){"请单独发起手机操作"}
-                                val (task,app)=phoneArguments(args)
-                                // The native Codex process serves one client. Close this turn before the device session starts.
-                                turnEngine?.close()
-                                activeCodex=null
-                                val transfer=PhoneHandoff(app)
-                                phoneHandoff=transfer
-                                if(SkyDeviceService.submitChat(this@Studio,SkyRequest(task,transfer),endpoint,chosenModel,engine)){
-                                    transfer.started=true
-                                    phase="手机操作中"
-                                }else if(SkyDeviceService.inConversation(this@Studio)){
-                                    transfer.result.complete("当前手机操作尚未结束")
-                                }else {
-                                    deviceTask=task
-                                    phase=if(settings.controlsOnly())"正在连接手机" else "等待系统共享授权"
-                                }
-                                val progressJob=launch {
-                                    transfer.progress.collect {if(it.isNotBlank())timeline.phoneProgress(card,it)}
-                                }
-                                val result=try {transfer.result.await()}finally{
-                                    progressJob.cancel()
-                                    transfer.result.cancel()
-                                    if(phoneHandoff===transfer){phoneHandoff=null;deviceTask=null}
-                                }
-                                val outcome=when{
-                                    result.startsWith("助手 · ") -> "ok"
-                                    result.startsWith("本轮已停止") -> "failed"
-                                    else -> "stopped"
-                                }
-                                feedback=when(outcome){
-                                    "failed" -> ChatSignal.Failed
-                                    "ok" -> ChatSignal.Done
-                                    else -> ChatSignal.Idle
-                                }
-                                timeline.finishCall(card,outcome,result)
-                                liveCall=null
-                                append("助手 · "+result.removePrefix("助手 · "))
-                                return@launch
-                            }
                             var publishedId:String?=null
+                            var phoneReceipt:PhoneReceipt?=null
                             val execution=runCatching {
                                 when(name){
+                                    phoneTool -> {
+                                        check(calls.length()==1 && !sandbox.ready && mode==AgentMode.EXECUTE && !apkProject){
+                                            "请在普通执行模式下单独调用手机操作工具"
+                                        }
+                                        val origin=SkyBinding(ws.projectId,thread)
+                                        val parent=PhoneParent(origin,phoneHistory(timeline,dialogue,historySize))
+                                        val explicit=directTask!=null || args.opt("task")==request || args.opt("task")==phoneIntent
+                                        try {
+                                            invokePhoneTool(this@Studio,timeline,card,args,delegated,parent,explicit,
+                                                endpoint,chosenModel,engine,{value->
+                                                    if(origin==SkyBinding.current(this@Studio)){
+                                                        meter.record(value)
+                                                        if(directTask!=null)usage=value
+                                                    }
+                                                }){device->
+                                                val transfer=checkNotNull(device.handoff)
+                                                phoneHandoff=transfer
+                                                if(transfer.started)phase="手机操作中"
+                                                else {
+                                                    deviceTask=device.task
+                                                    phase=if(settings.controlsOnly())"正在连接手机" else "等待系统共享授权"
+                                                }
+                                            }.also {phoneReceipt=it}.detail
+                                        }finally{
+                                            phoneHandoff=null
+                                            deviceTask=null
+                                            phase=""
+                                        }
+                                    }
                                     in knowledgeTools -> requireNotNull(knowledge).execute(knowledgeStore,name,args){preview,automatic->
                                         toolReview.allow(name,args,preview,projectTitle,grants,automaticMemory=automatic){
                                             TaskAlerts.prompt(this@Studio,if(it)"助手需要操作授权" else null)
@@ -1768,13 +1797,14 @@ class Studio:ComponentActivity(){
                                 if(it is org.json.JSONException)"失败：工具参数与预期格式不符" else "失败："+it.message
                             }
                             if(mode==AgentMode.GOAL && local)checkpoint=(name+" · "+result).take(420)
-                            val outcome=when{
+                            val outcome=phoneReceipt?.state ?: when{
                                 execution.isSuccess && name in setOf("read_file","read_lines")->"ok"
                                 result.startsWith("失败：") || (name in setOf("gradle_build","run_project_tests","sandbox_build") && prefs.getString("repoState","")=="failed")->"failed"
                                 result=="用户已拒绝"->"stopped"
                                 else->"ok"
                             }
-                            val receipt=msg("tool",result).put("tool_call_id",call.getString("id"))
+                            val payload=if(name==phoneTool)ResearchFiles.display(result).take(12000) else result
+                            val receipt=msg("tool",payload).put("tool_call_id",call.getString("id"))
                             if(local || agent is CodexAgent)receipt.put("aideToolSucceeded",outcome=="ok")
                             history.put(receipt)
                             if(name!="gradle_build" || ws.isRepository || outcome!="ok")
@@ -1785,6 +1815,22 @@ class Studio:ComponentActivity(){
                                 },
                                     if(name=="read_file" && outcome=="ok")result else "",schemeId=publishedId)
                             liveCall=null
+                            if(name==phoneTool){
+                                if(SkyBinding(ws.projectId,thread)!=SkyBinding.current(this@Studio)){
+                                    feedback=ChatSignal.Idle
+                                    return@launch
+                                }
+                                if(directTask!=null || outcome=="stopped"){
+                                    // The card is the result for a direct call. Only a real
+                                    // assistant continuation should add an assistant message.
+                                    feedback=when(outcome){
+                                        "ok" -> ChatSignal.Done
+                                        "failed" -> ChatSignal.Failed
+                                        else -> ChatSignal.Idle
+                                    }
+                                    return@launch
+                                }
+                            }
                         }
                         frame?.takeIf {sandbox.ready && sandbox.allowInspect}?.let {jpeg->
                             // Keep only the latest frame in model context.
@@ -1813,7 +1859,7 @@ class Studio:ComponentActivity(){
                     phase="";controlling=false
                     turnEngine?.close()
                     preserveDraft()
-                    liveCall?.let {timeline.finishCall(it,"stopped","执行已停止")};liveCall=null;busy=false;agentJob=null
+                    liveCall?.let {timeline.finishCall(it,"stopped","执行已停止")};liveCall=null;studioBusy=false;agentJob=null
                     if(liveDeviceTurn==turn)liveDeviceTurn=null
                     if(remoteTurn && feedback!=ChatSignal.Idle && prefs.getString("chatBuildState","")!="building" &&
                         prefs.getString("repoState","")!="running")TaskAlerts.finished(this@Studio,feedback==ChatSignal.Failed)
@@ -1899,6 +1945,7 @@ class Studio:ComponentActivity(){
                 return true
             }
             val text=runCatching {loaded ?: ws.readSource(name)}.getOrElse {status=it.message.orEmpty();return false}
+            openingFile++
             path=name;source=text;dirty=false;issueJump=null;diskText=text;proposed=false
             if(global)browseDevice(name.substringBeforeLast('/',"")) else browserDirectory=name.substringBeforeLast('/',"")
             returnToSearch=false;editorFromFiles=fromBrowser
@@ -2024,7 +2071,7 @@ class Studio:ComponentActivity(){
         fun runScheme(scheme:ToolchainScheme){
             if(scheme.steps.isEmpty()){status="请启用至少一个步骤";return}
             if(busy || installing || repoState=="running" || chatBuildState=="building" || schemeJob.isNotEmpty() || !saveForNavigation())return
-            busy=true
+            studioBusy=true
             scope.launch{
                 try{
                     if(scheme.engine==SchemeEngine.Termux && checkSelfPermission("com.termux.permission.RUN_COMMAND")!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -2033,7 +2080,7 @@ class Studio:ComponentActivity(){
                     }
                     requestAlerts()
                     ws.startScheme(scheme)
-                }catch(e:CancellationException){throw e}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}
+                }catch(e:CancellationException){throw e}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{studioBusy=false}
             }
         }
         val buildTitle=if(selectedScheme==unboundScheme)"选择工具链" else "构建项目"
@@ -2049,7 +2096,7 @@ class Studio:ComponentActivity(){
             if(tab!=2)return
             if(ws.isRepository)scope.launch {try{repositoryJob(test)}catch(e:Exception){status=e.localizedMessage.orEmpty()}}
             else if(ws.requiresGradle() || packaging=="Gradle"){setup=false;confirmGradle=true}
-            else scope.launch {busy=true;try{try {withContext(Dispatchers.IO){ws.build()}}finally{revision++};status="构建成功"}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}}
+            else scope.launch {studioBusy=true;try{try {withContext(Dispatchers.IO){ws.build()}}finally{revision++};status="构建成功"}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{studioBusy=false}}
         }
         DialogWhen(inlineSettings){
             InlineModeDialog(inlineMode,chosenModel.takeUnless {it==offlineModel || endpoint.isBlank()},
@@ -2076,7 +2123,7 @@ class Studio:ComponentActivity(){
         val reflectedTint=MaterialTheme.colorScheme.primary.copy(alpha=.12f)
         val undoTurn:(String)->Unit={ id->
             if(!busy && !timeline.isUndone(id)){
-                busy=true
+                studioBusy=true
                 val thread=timeline.thread
                 scope.launch {
                     try {
@@ -2092,12 +2139,13 @@ class Studio:ComponentActivity(){
                         }
                         timeline.markUndone(id)
                     }catch(e:Exception){undoFeedback=e.localizedMessage.orEmpty()}
-                    finally {busy=false}
+                    finally {studioBusy=false}
                 }
             }
         }
         val codexSelected=chosenModel!=offlineModel && engine==ModelEngine.Codex
-        val stopTurn:(()->Unit)?=if(agentJob==null)null else {{
+        val stopTurn:(()->Unit)?=if(overlayCall!=null){{queue.pause();overlayCall.transfer.result.cancel()}}
+        else if(agentJob==null)null else {{
             val job=agentJob
             queue.pause()
             activeSky?.stop()
@@ -2158,7 +2206,7 @@ class Studio:ComponentActivity(){
             confirmButton={WorkbenchButton({
                 clearArchive=false
                 if(!busy){
-                    busy=true
+                    studioBusy=true
                     scope.launch {
                         try{
                             withContext(Dispatchers.IO){
@@ -2169,7 +2217,7 @@ class Studio:ComponentActivity(){
                                 check(edit.commit())
                             }
                             usage=null;plan=emptyList();status="已清除本项目 Codex 存档"
-                        }catch(e:Exception){status=e.message.orEmpty()}finally{busy=false}
+                        }catch(e:Exception){status=e.message.orEmpty()}finally{studioBusy=false}
                     }
                 }
             }){Text("清除")}},dismissButton={WorkbenchButton({clearArchive=false}){Text("取消")}})}
@@ -2180,7 +2228,7 @@ class Studio:ComponentActivity(){
             val originalTools=prefs.getStringSet("codex.tools.$id",null) ?: available
             if(!available.containsAll(originalTools)){status="本轮使用的工具权限已改变";return}
             val signature=bindingScope(originalTools,key)
-            if(signature!=prefs.getString("codex.scope.$id",null)){status="请恢复该轮的模型、模式和工具权限";return}
+            if(signature!=prefs.getString("codex.scope.$id",null)){status="请恢复该轮的模型、模式、上下文配置和工具权限";return}
             val remote=prefs.getString("codex.remote.$id",null) ?: return
             val turnId=prefs.getString("codex.turn.$id",null) ?: return
             val lines=chatLines(dialogue)
@@ -2188,7 +2236,7 @@ class Studio:ComponentActivity(){
             if(index<0)return
             val end=lines.drop(index+1).firstOrNull {it.text.startsWith("你 · ")}?.offset
             val prefix=timeline.forkTranscript(end?.let {dialogue.substring(0,it-2)} ?: dialogue)
-            busy=true
+            studioBusy=true
             scope.launch {
                 try{
                     val forked=withContext(Dispatchers.IO){
@@ -2202,9 +2250,9 @@ class Studio:ComponentActivity(){
                     prefs.edit().putString("thread."+timeline.thread,dialogue).putString("thread.$next",prefix)
                         .putString("chatThread",next).putString("chat",prefix).putLong("seen.$next",System.currentTimeMillis()).apply()
                     dialogue=prefix;activeThread=next;input="";attachments=arrayListOf();plan=emptyList();usage=null
-                    ChatBinding(prefs,next).save(signature,timeline.history(prefix),forked)
+                    ChatBinding(prefs,next).save(signature,timeline.history(prefix,historySize),forked)
                     status="已创建对话分支"
-                }catch(e:Exception){status=e.message.orEmpty()}finally{busy=false}
+                }catch(e:Exception){status=e.message.orEmpty()}finally{studioBusy=false}
             }
         }
         pendingQuestion?.let { prompt ->
@@ -2213,7 +2261,7 @@ class Studio:ComponentActivity(){
         // A failed tool is an observation the agent can recover from. Only the
         // turn itself (or its deferred build) can change the composer outcome.
         val chatBuilding=chatBuildState=="building" && lastTool!=null && lastTool==prefs.getString("chatBuildCard",null)
-        val signal=if(chatBuilding && feedback==ChatSignal.Done)ChatSignal.Running else feedback
+        val signal=if(overlayCall!=null || chatBuilding && feedback==ChatSignal.Done)ChatSignal.Running else feedback
         val prompt=PendingPrompt(input,promptTarget(),chatPath,attachments,deviceFiles,
             if(tab==1 && assistantOpen)currentView() else null,browserDirectory.takeIf {global && tab==1 && assistantOpen},deviceFolder)
         val queueActions=PromptActions(queue,prompt,insert={index,entry->
@@ -2259,10 +2307,12 @@ class Studio:ComponentActivity(){
             codexSelected,prefs.contains("codex.binding."+timeline.thread),codexSelected && repository && "git_diff" in allowed && "read_file" in allowed,
             phase,plan,measured,steerTurn,stopTurn,{cmd->
                 if(cmd=="/scheme")designToolchain(null)
-                else if(cmd.startsWith("/device "))openDevice(cmd.removePrefix("/device "),keepDraft=true)
-                else if(cmd=="/device")openDevice(input.trim().let {draft->
-                    if(draft.startsWith("/") && !draft.startsWith("/device "))"" else draft.removePrefix("/device")
-                }) else localCommand(cmd)
+                else if(cmd.startsWith("/device "))send(guideIntro=cmd)
+                else if(cmd=="/device"){
+                    val draft=input.trim()
+                    if(draft.isEmpty() || draft.startsWith("/") && !draft.startsWith("/device "))openDevice()
+                    else send(guideIntro="/device "+draft.removePrefix("/device ").trim())
+                } else localCommand(cmd)
             },{ProjectGit(ws).view(60).commits},effortLevels,effort,{chosenEffort=it},pendingQuestion?.let { {questionOpen=true} },
             deviceFiles,{deviceFiles=ArrayList(deviceFiles-it)},{
                 if(!preparingFiles && !busy && "read_file" in currentGrants() && deviceFiles.size>=maxChatFiles){
@@ -2374,7 +2424,11 @@ class Studio:ComponentActivity(){
                         AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha})
                     }else if(shown==1 && !apkProject){
                         WorkspaceDirectoryButton(previewMode,expand={afterSave{headerPanel=null;directoryState.value=false;expandWorkspace()}}){
-                            afterSave{headerPanel=null;assistantOpen=false;directoryState.value=!directoryState.value}
+                            afterSave{
+                                headerPanel=null;assistantOpen=false
+                                val dismiss=listMotion.dismissSheet
+                                if(directoryState.value && dismiss!=null)dismiss() else directoryState.value=!directoryState.value
+                            }
                         }
                         if(journal!=null){
                             val monitoring=editorTab=="Git" && changePage.value==DeviceChangePage.Monitor
@@ -2439,7 +2493,7 @@ class Studio:ComponentActivity(){
                 chatTarget=0 to false,keepIdleChat=parkChat){destination->
             val shownTab=destination.first
             if(destination.second){
-                FirstRunGuide(ws,getSharedPreferences("first-run",MODE_PRIVATE),Modifier.fillMaxSize().padding(bottom=LocalDockInset.current)){generate->
+                FirstRunGuide(ws,getSharedPreferences("first-run",MODE_PRIVATE),modelSession,Modifier.fillMaxSize().padding(bottom=LocalDockInset.current)){generate->
                     settingsPage="开发环境"
                     if(generate){guideGenerator.value=true;openBuild()}
                 }
@@ -2456,12 +2510,12 @@ class Studio:ComponentActivity(){
             }
             if(shownTab==0)TokenBackdrop(tokenFlow)
             val footerInset=if(shownTab==0 || (shownTab==1 && editorAboveDock))LocalDockInset.current else 0.dp
-            Column(Modifier.fillMaxSize().padding(horizontal=when(shownTab){0->chatGutter();1->WorkbenchGutter;else->0.dp}).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+            Column(Modifier.fillMaxSize().padding(horizontal=when(shownTab){0->chatGutter();1->workspaceGutter();else->0.dp}).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                 if(installing && !fullPreview && shownTab!=0){
                     if(shownTab==2 || shownTab==3)top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                if(shownTab==0){
+                if(shownTab==0 || shownTab==1){
                     ChatSlot(status.takeIf {!fullPreview && it.isNotBlank()}){notice->
                         Surface(onClick={status=""},shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.secondaryContainer){
                             ChatSwap(notice){message->
@@ -2469,12 +2523,10 @@ class Studio:ComponentActivity(){
                             }
                         }
                     }
-                }else if(!fullPreview && status.isNotBlank() && (shownTab==2 || shownTab==3))MiuixPanelStyle {
+                }else if(!fullPreview && status.isNotBlank())MiuixPanelStyle {
                     WorkbenchButton({status=""},Modifier.fillMaxWidth().padding(horizontal=WorkbenchGutter),emphasis=WorkbenchEmphasis.Secondary){
                         Text(status,maxLines=4,style=MaterialTheme.typography.bodySmall)
                     }
-                }else if(!fullPreview && status.isNotBlank())Surface(onClick={status=""},shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.secondaryContainer){
-                    Text(status,Modifier.padding(horizontal=12.dp,vertical=8.dp),maxLines=4,style=MaterialTheme.typography.bodySmall)
                 }
                 when(shownTab){
                     0 -> chatScreens.SaveableStateProvider(ws.projectId+"."+activeThread){ChatPage(dialogue,input,{input=it},{send()},busy,chatBuilding,chosenModel,models,{chosenModel=it},
@@ -2482,16 +2534,16 @@ class Studio:ComponentActivity(){
                         mode,{modeName=it.name},listOf(goal,checkpoint.takeIf {goal.isNotEmpty()}.orEmpty()).filter {it.isNotBlank()}.joinToString("\n"),{send(true)},{append("助手 · 已结束目标："+goal);goal="";checkpoint=""},
                         stopTurn)}
                     1 -> {
-                        PanelSwap(listMotion.mode ?: editorTab,Modifier.fillMaxSize().graphicsLayer {
+                        WorkspacePageSwap(listMotion.mode ?: editorTab,!global && diffReturn=="Git",Modifier.fillMaxSize().graphicsLayer {
                             val p=if(listMotion.active)1f else workspaceReveal.floatValue
                             alpha=.55f+.45f*p
                             translationY=(1f-p)*28.dp.toPx()
-                        },immediate=directoryState.value,direction={_,to->if(to=="Git")1 else -1}){mode->
+                        },immediate=directoryState.value){mode->
                         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                         val editActions:@Composable RowScope.()->Unit={
                                 ActionIcon("undo","撤销编辑",edits.canUndo(source)){editorAction("撤销编辑")}
                                 ActionIcon("redo","重做编辑",edits.canRedo(source)){editorAction("重做编辑")}
-                                ActionIcon("save","保存文件",dirty){editorAction("保存文件")}
+                                if(mode=="差异")ActionIcon("save","保存文件",dirty){editorAction("保存文件")}
                         }
                         if(mode=="编辑器") {
                             rememberBackPreview((editorFromFiles || returnToSearch) && tab==1 && editorCommand.isEmpty() &&
@@ -2502,7 +2554,15 @@ class Studio:ComponentActivity(){
                                 }
                             }
                             if(path.isEmpty()){
-                                SettingsAction("选择项目文件"){editorTab="文件";previewMode="文件"}
+                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                    verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+                                    WorkspaceEmpty("code","打开文件开始编辑","可从文件列表中选择已有文件，或新建文件")
+                                    WorkbenchButton({editorTab="文件";previewMode="文件"},emphasis=WorkbenchEmphasis.Secondary){
+                                        Glyph("files",18)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("选择项目文件",style=workspaceBody())
+                                    }
+                                }
                             }else EditorPreviewSplit(ws,path,source,revision,splitPreview && previewKind(path)!=null,
                                 output,tab==1 && !directoryState.value && !assistantOpen && headerPanel==null,
                                 close={splitPath=""},expand={
@@ -2603,14 +2663,30 @@ class Studio:ComponentActivity(){
                                         prefs.edit().putString("lastFile",path).apply()
                                     }
                                     revision++
-                                },editor={editorTab="编辑器";previewMode="文件"})
+                                },editor={editorTab="编辑器";previewMode="文件"},tree=projectTree)
                         } else {
                             rememberBackPreview(!directoryState.value && !assistantOpen){editorTab="编辑器";previewMode="文件"}
-                            GitGraph(ws,gitAuthor,gitEmail,gitPreview,{gitPreview=false},::showDiff){
-                            val next=path.takeIf {it.isNotEmpty() && ws.file(it).isFile} ?: ws.names().firstOrNull()
-                            if(next!=null)runCatching {ws.readSource(next)}.onSuccess {path=next;source=it}
-                            else {source="";dirty=false}
-                            revision++
+                            GitGraph(ws,gitAuthor,gitEmail,gitPreview,{gitPreview=false},::showDiff,gitPane){
+                                // A checkout can replace or remove the current file. Never block
+                                // the stage animation on a recursive workspace scan or an editor read.
+                                revision++
+                                val file=path
+                                val token=++openingFile
+                                if(!dirty && file.isNotEmpty())scope.launch {
+                                    val text=withContext(Dispatchers.IO){
+                                        runCatching {if(ws.file(file).isFile)ws.readSource(file) else null}
+                                    }
+                                    if(token==openingFile && file==path && !dirty && !saving){
+                                        text.onSuccess {latest->
+                                            if(latest==null){
+                                                path="";source="";diskText="";issueJump=null
+                                                prefs.edit().remove("lastFile").apply()
+                                            }else if(source!=latest){
+                                                source=latest;diskText=latest;proposed=false
+                                            }
+                                        }.onFailure {status=it.localizedMessage.orEmpty()}
+                                    }
+                                }
                             }
                         }
                         }}
@@ -2678,7 +2754,7 @@ class Studio:ComponentActivity(){
                                     if(jobLog.isNotBlank())Text(jobLog.lineSequence().first(),style=MaterialTheme.typography.bodySmall)
                                     GradleTaskLog(ws,gradleJob,jobLog,chatBuildState=="building")
                                     if(chatBuildState=="failed" && !prefs.getBoolean("chatBuildInstall",true))Text(prefs.getString("chatBuildMessage","").orEmpty(),color=MaterialTheme.colorScheme.error)
-                                }else WorkbenchButton({busy=true;scope.launch {try{try {withContext(Dispatchers.IO){ws.build()}}finally{revision++};status="构建成功"}catch(e:Exception){status="构建失败："+e.message}finally{busy=false}}},enabled=!busy,emphasis=WorkbenchEmphasis.Primary){Text("构建 APK")}
+                                }else WorkbenchButton({studioBusy=true;scope.launch {try{try {withContext(Dispatchers.IO){ws.build()}}finally{revision++};status="构建成功"}catch(e:Exception){status="构建失败："+e.message}finally{studioBusy=false}}},enabled=!busy,emphasis=WorkbenchEmphasis.Primary){Text("构建 APK")}
                             },sign={shown->
                                 val full=shown!=BuildTemplate.Light
                                 val release=shown==BuildTemplate.Release
@@ -2710,7 +2786,9 @@ class Studio:ComponentActivity(){
                                 }
                             })
                     }}
-                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,knowledgeStore,{next->
+                    3 -> PrefsPage(settings,ws.projectId,settingsPage,settingsScreens,knowledgeStore,
+                        PrefixInputs(agentContext,mode,enabledTools,knowledgeState,defaultKnowledgeTools,engine,
+                            customPrompt,goal,checkpoint),measured,requestSlot(ws.projectId,activeThread ?: "first"),{next->
                         when {
                             next.isEmpty() && phoneSubpage->{phoneSubpage=false;settingsPage=phonePage}
                             next.isEmpty() && phoneSetup->navigate(0)
@@ -2750,7 +2828,9 @@ class Studio:ComponentActivity(){
             })
         }
         if(tab==1 && choosing==null)WorkspaceAssistant(assistantState,currentView(),projectTitle,dialogue,trace=="开",input,{input=it},
-            {send(fromWorkspace=true)},busy,{navigate(0)})
+            {send(fromWorkspace=true)},busy,{navigate(0)}){
+            ChatModelPicker(chosenModel,models,{chosenModel=it},busy){inlineModel=true}
+        }
         SandboxPanel(sandbox,repoState=="running",build={scope.launch {
             try{flushEditor();repositoryJob(false,debugSandbox=true)}catch(e:Exception){status=e.message.orEmpty()}
         }},install={scope.launch {
@@ -2763,10 +2843,22 @@ class Studio:ComponentActivity(){
             catch(e:Exception){status=e.message.orEmpty()}
         }
         })
-        if(tab==1 && !apkProject)WorkspaceDirectorySheet(ws,browserDirectory,path,previewMode,revision,directoryState,workspaceReveal,
+        if(tab==1 && !apkProject)WorkspaceDirectorySheet(ws,browserDirectory,path,previewMode,revision,directoryState,workspaceReveal,projectTree,
             selectMode={previewMode=it},browse={browserDirectory=it},expand={changePage.value=previewPage.value;expandWorkspace()},
             showDiff={change->showDiff(change.diffRequest(if(change.worktree!=null)"工作区" else "暂存区"))},
-            open={name->if(saveForNavigation())openFile(name)},create={createDirectory=browserDirectory;fileDialog="create"},
+            open={name->
+                if(saveForNavigation()){
+                    val token=++openingFile
+                    val before=path
+                    scope.launch {
+                        val result=withContext(Dispatchers.IO){runCatching {ws.readSource(name)}}
+                        if(token==openingFile && before==path && !dirty && !saving && tab==1){
+                            result.onSuccess {openFile(name,loaded=it)}
+                                .onFailure {status=it.localizedMessage ?: "无法读取文件"}
+                        }
+                    }
+                }
+            },create={createDirectory=browserDirectory;fileDialog="create"},
             deviceContent=if(global)({git->deviceView(git,true)}) else null)
         MovingWorkspaceLabels(listMotion)
         HeaderDropdown(headerPanel,{headerPanel=null},projects={
@@ -2784,7 +2876,7 @@ class Studio:ComponentActivity(){
             } else emptyList()
             val canCompact=codexSelected && !busy && prefs.contains("codex.binding."+timeline.thread) &&
                 ChatBinding(prefs,timeline.thread).load(bindingScope(agentContext.detached(modelTools(permittedTools(allowed,mode,null),mode))+defaultKnowledgeTools,
-                    modelSession.key(this@Studio,endpoint)),timeline.history(dialogue)).isNotEmpty()
+                    modelSession.key(this@Studio,endpoint)),timeline.history(dialogue,historySize)).isNotEmpty()
             if(!busy)ChatHistory(prefs,dialogue,{headerPanel=null},forkTurns,::forkAt,
                 compact=if(canCompact)({send(compactCurrent=true)})else null,
                 clearArchive=if(prefs.all.keys.any {it.startsWith("codex.binding.")})({clearArchive=true})else null){

@@ -250,7 +250,8 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
             Popup(provider,onDismissRequest={if(!picker.dragging && picker.editing==null)picker.close()},
                 properties=PopupProperties(focusable=false,dismissOnClickOutside=!picker.dragging)){
                 val bounds=Modifier.width(with(density){width.toDp()})
-                val limit=with(density){top.toDp()-32.dp}.coerceIn(66.dp,340.dp)
+                val hint=if(picker.heldOpen)with(density){17.sp.toDp()+23.dp} else 0.dp
+                val limit=with(density){top.toDp()-32.dp-hint}.coerceIn(66.dp,340.dp)
                 val pivot=TransformOrigin(.5f,1f)
                 val enter=if(managing)fadeIn(tween(170))+slideInVertically(panelSpring()){it/8}+
                     scaleIn(panelSpring(),.94f,pivot) else fadeIn(tween(95))
@@ -258,7 +259,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                     else fadeOut(tween(145,delayMillis=160))
                 AnimatedVisibility(shown,enter=enter,exit=exit){
                     if(managing)QueueManager(queue,scroll,bounds,limit,picker::close){picker.editing=it}
-                    else QueuePanel(picker,bounds,limit,with(density){tail.toDp()},(picker.originY-top).coerceIn(0f,tail.toFloat()),actions)
+                    else QueuePanel(picker,bounds,limit,hint,with(density){tail.toDp()},(picker.originY-top).coerceIn(0f,tail.toFloat()),actions)
                 }
             }
         }
@@ -269,7 +270,7 @@ internal val queuePitch=48.dp
 internal val queueInset=9.dp
 
 @Composable private fun AnimatedVisibilityScope.QueuePanel(picker:PromptPicker,
-    modifier:Modifier,maxHeight:Dp,tail:Dp,sourceY:Float,actions:PromptActions){
+    modifier:Modifier,maxHeight:Dp,hint:Dp,tail:Dp,sourceY:Float,actions:PromptActions){
     val colors=MaterialTheme.colorScheme
     val draft=picker.entry ?: return
     val rows=picker.rows
@@ -306,8 +307,15 @@ internal val queueInset=9.dp
             }
         }
     }
-    Box(modifier.height(height+8.dp+tail)){
-        Surface(Modifier.fillMaxWidth().height(height).graphicsLayer {
+    Box(modifier.height(height+8.dp+tail+hint)){
+        if(picker.heldOpen)Box(Modifier.align(Alignment.TopCenter).graphicsLayer {
+            alpha=panel.value
+            translationY=(1f-panel.value)*8.dp.toPx()
+        }){
+            val selected=picker.selected
+            ComposerGestureHint(if(selected<0)"上滑选择队列位置，原地松开取消" else "松开插入第 ${selected+1} 位")
+        }
+        Surface(Modifier.fillMaxWidth().offset(y=hint).height(height).graphicsLayer {
             val p=panel.value
             transformOrigin=TransformOrigin(.82f,1f)
             scaleX=.96f+.04f*p
@@ -334,7 +342,7 @@ internal val queueInset=9.dp
             }
         }
         val accent=colors.primary
-        RequestBubble(draft,Modifier.padding(horizontal=queueInset).graphicsLayer {
+        RequestBubble(draft,Modifier.offset(y=hint).padding(horizontal=queueInset).graphicsLayer {
             val p=flight.value
             val start=if(tail>0.dp)(height+8.dp).toPx()+sourceY-queuePitch.toPx()/2 else height.toPx()-queuePitch.toPx()
             val y=queueInset.toPx()+position.value*queuePitch.toPx()-scroll.value

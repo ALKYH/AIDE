@@ -69,7 +69,29 @@ public class Demo extends Activity {
             list.setBackgroundColor(y > 0 ? 0xffa3cee3 : 0x00000000);
         });
         panel.addView(list, -1, -1);
-        setContentView(panel);
+        if (android.os.Build.VERSION.SDK_INT < 30 || !getIntent().getBooleanExtra("edges", false)) {
+            setContentView(panel);
+            return;
+        }
+        FrameLayout edges = new FrameLayout(this);
+        edges.addView(panel);
+        int[] sides = {Gravity.CENTER_VERTICAL | Gravity.LEFT, Gravity.CENTER_VERTICAL | Gravity.RIGHT,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL};
+        String[] labels = {"LeftEdge", "RightEdge", "TopEdge", "BottomEdge"};
+        for (int i = 0; i < sides.length; i++) {
+            String label = labels[i];
+            View edge = new View(this);
+            edge.setBackgroundColor(0xff008577);
+            edge.setContentDescription(label);
+            edge.setOnClickListener(v -> status.setText(label + " = " + (++count)));
+            edges.addView(edge, new FrameLayout.LayoutParams(i < 2 ? 8 : 180, i < 2 ? 140 : 12, sides[i]));
+        }
+        edges.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        setContentView(edges);
     }
 
     @Override public void onBackPressed() { status.setText("Back received"); }

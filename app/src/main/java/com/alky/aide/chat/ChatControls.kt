@@ -13,8 +13,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 internal class ChatControls(
@@ -39,6 +37,8 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     return remember(keyboard,focus){{keyboard?.hide();focus.clearFocus()}}
 }
 
+private enum class SubmitKey { Voice, Send, Stop }
+
 @Composable internal fun ChatSubmitActions(input:String,busy:Boolean,steer:(()->Unit)?,stop:(()->Unit)?,
     sendLabel:String,send:()->Unit){
     val c=LocalChatControls.current
@@ -47,6 +47,9 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
     val hasFiles=c!=null && (c.deviceFiles.isNotEmpty() || c.attachments.isNotEmpty() || c.folder!=null)
     val ready=(input.isNotBlank() || hasFiles) && c?.preparingFiles!=true
     val queue=LocalPromptActions.current
+    // Voice and queue are mutually exclusive targets. Never expose the voice
+    // gesture while an attachment is still being prepared.
+    val voice=LocalChatDictation.current?.takeIf {input.isBlank() && !hasFiles && c?.preparingFiles!=true}
     val holding=holdingQueueButton()
     val running=stop!=null || holding
     // Grow towards the draft, keeping the stop target stationary.
@@ -58,16 +61,25 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
         AnimatedVisibility(steering,enter=pop,exit=fold){
             ActionIcon("steer","补充本轮要求",steering){dismissInput();steer?.invoke()}
         }
+        AnimatedVisibility(running && voice!=null,enter=pop,exit=fold){
+            val action=rememberUpdatedState(voice)
+            Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
+                DictationKey {action.value?.invoke()}
+            }
+        }
         AnimatedVisibility(queuing,enter=pop,exit=fold){
             Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
                 QueueSendButton("排队发送",ready && queuing,true,submit)
             }
         }
     }
-    ContextRing(c?.usage,hint=running || !ready || queue==null){
-        ChatSwap(running,align=Alignment.Center){stopping->
-            if(stopping)WorkbenchIcon("stop","停止",stop!=null,click={stop?.invoke()})
-            else QueueSendButton(sendLabel,ready && !running && (!busy || queue!=null),busy,submit)
+    ContextRing(c?.usage,hint=running || (voice==null && (!ready || queue==null))){
+        ChatSwap(when {running->SubmitKey.Stop;voice!=null->SubmitKey.Voice;else->SubmitKey.Send},align=Alignment.Center){key->
+            when(key){
+                SubmitKey.Stop->WorkbenchIcon("stop","停止",running && stop!=null,click={stop?.invoke()})
+                SubmitKey.Voice->DictationKey {voice?.invoke()}
+                SubmitKey.Send->QueueSendButton(sendLabel,ready && !running && (!busy || queue!=null),busy,submit)
+            }
         }
     }
 }
@@ -124,27 +136,4 @@ internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
             }
         }
     }
-}
-
-@Composable internal fun EffortPicker(c:ChatControls,enabled:Boolean,compact:Boolean=false) {
-    if(!c.codex || c.levels.isEmpty())return
-    var show by remember { mutableStateOf(false) }
-    Box {
-        if(compact)ChatSwap(effortLabel(c.effort),align=Alignment.Center){label->
-            ActionIcon("effort","推理强度，当前"+label,enabled){show=true}
-        }
-        else WorkbenchButton({show=true},enabled=enabled,modifier=Modifier.semantics {
-            contentDescription="推理强度，当前"+effortLabel(c.effort)
-        }) {
-            ChatSwap(effortLabel(c.effort)){label->Text("推理 · "+label,maxLines=1)}
-            Glyph("down",14)
-        }
-        EffortMenu(c,show){show=false}
-    }
-}
-
-@Composable internal fun EffortMenu(c:ChatControls,show:Boolean,dismiss:()->Unit){
-    WorkbenchMenu(show,dismiss,(listOf("")+c.levels).distinct().map {level->
-        WorkbenchChoice(effortLabel(level),selected=level==c.effort.orEmpty()){c.chooseEffort(level)}
-    })
 }

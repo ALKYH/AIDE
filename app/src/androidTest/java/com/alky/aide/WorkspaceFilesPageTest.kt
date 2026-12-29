@@ -67,4 +67,95 @@ class WorkspaceFilesPageTest {
             WorkspaceStorage.prefs(context).edit().remove("root.$id").remove("mode.$id").remove("opened.$id").commit()
         }
     }
+
+    @Test fun diffParksGitForQuickReturnAndReleasesItForLongReads(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val target=androidx.compose.runtime.mutableStateOf("Git")
+        var enters=0
+        var leaves=0
+        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
+            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+            scenario.onActivity {activity->activity.setContent {
+                WorkspacePageSwap(target.value,true,androidx.compose.ui.Modifier,false){page->
+                    if(page=="Git")androidx.compose.runtime.DisposableEffect(Unit){
+                        enters++
+                        onDispose {leaves++}
+                    }
+                    androidx.compose.material3.Text("列表 "+page)
+                }
+            }}
+            fun show(page:String){
+                ui.runOnIdle {target.value=page}
+                ui.waitForIdle()
+                ui.onNodeWithText("列表 "+page).assertIsDisplayed()
+            }
+            show("Git")
+            show("差异")
+            ui.onNodeWithText("列表 Git").assertDoesNotExist()
+            show("Git")
+            assertEquals(1,enters)
+            assertEquals(0,leaves)
+            show("差异")
+            ui.mainClock.advanceTimeBy(13000)
+            ui.waitForIdle()
+            assertEquals(1,leaves)
+            show("Git")
+            assertEquals(2,enters)
+        }
+    }
+
+    @Test fun treeBranchesAreIndependentAndSearchRestoresTheirState(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val id=UUID.randomUUID().toString()
+        val ws=Workspace(context,id)
+        val opened=AtomicReference<String?>(null)
+        val directory=androidx.compose.runtime.mutableStateOf("")
+        val tree=ProjectTreeState()
+        try {
+            ws.write("sources/app/Test.kt","val n = 1")
+            ws.write("notes/one.md","hello")
+            ws.write("Root.txt","root")
+            ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
+                .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+                scenario.onActivity {activity->activity.setContent {
+                    AideTheme(ws.preferences,false){
+                        WorkspaceFilesPage(ws,"",directory.value,0,false,goTo={directory.value=it},
+                            open={path,_->opened.set(path)},create={},changed={_,_->},editor={},tree=tree)
+                    }
+                }}
+                fun row(name:String):SemanticsNodeInteraction {
+                    val rows=ui.onAllNodesWithContentDescription("条目操作 "+name)
+                    ui.waitUntil(6000){rows.fetchSemanticsNodes().isNotEmpty()}
+                    ui.waitForIdle()
+                    return ui.onAllNodes(hasClickAction() and hasText(name)).onLast()
+                }
+                fun gone(name:String){
+                    ui.waitUntil(5000){ui.onAllNodesWithContentDescription("条目操作 "+name).fetchSemanticsNodes().isEmpty()}
+                }
+                row("sources").performClick()
+                row("app").performClick()
+                row("Test.kt").assertIsDisplayed()
+                row("notes").performClick()
+                row("one.md").assertIsDisplayed()
+                row("sources").performClick()
+                gone("Test.kt")
+                row("Root.txt").assertIsDisplayed()
+                row("one.md").assertIsDisplayed()
+                row("sources").performClick()
+                row("Test.kt").performClick()
+                ui.waitUntil(5000){opened.get()=="sources/app/Test.kt"}
+                ui.onNode(hasContentDescription("搜索项目文件") and hasClickAction() and !hasSetTextAction()).performClick()
+                ui.onNode(hasSetTextAction()).performTextInput("one.md")
+                gone("Root.txt")
+                row("one.md").assertIsDisplayed()
+                ui.onNode(hasContentDescription("搜索项目文件") and hasClickAction() and !hasSetTextAction()).performClick()
+                row("Test.kt").assertIsDisplayed()
+            }
+        }finally{
+            ws.root.deleteRecursively()
+            privateProjectDir(context,id).deleteRecursively()
+            context.deleteSharedPreferences(projectPrefs(id))
+            WorkspaceStorage.prefs(context).edit().remove("root.$id").remove("mode.$id").remove("opened.$id").commit()
+        }
+    }
 }

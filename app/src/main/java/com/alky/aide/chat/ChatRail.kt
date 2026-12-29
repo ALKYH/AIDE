@@ -10,7 +10,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 
 internal data class RailReport(val turns:List<TurnUsage?>) {
     val total=turns.fold(TokenParts()){s,t->if(t==null)s else s+t.parts}
+    val coverage=turns.fold(CacheCoverage()){s,t->if(t==null)s else s+t.coverage}
     val estimated=turns.any {it?.estimated==true}
     val reported=turns.count {it!=null}
     val latest=turns.lastOrNull {it!=null}?.last
@@ -36,11 +37,13 @@ internal data class RailReport(val turns:List<TurnUsage?>) {
 
 @Composable private fun railReport(index:RailIndex,timeline:ChatTimeline?,thread:String):RailReport? {
     val revision=timeline?.usageEpoch?.intValue
-    val report by produceState<RailReport?>(null,index,revision,timeline,thread) {
+    // Streaming text and remeasuring rows change the height map, not the saved usage keys.
+    val offsets=remember(index){index.anchors.map {index.rows[it].offset}}
+    val report by produceState<RailReport?>(null,offsets,revision,timeline,thread) {
         value=withContext(Dispatchers.Default){
-            RailReport(index.anchors.mapIndexed {i,row->
+            RailReport(offsets.mapIndexed {i,offset->
                 if(i%64==0)ensureActive()
-                timeline?.readUsage(thread,index.rows[row].offset)
+                timeline?.readUsage(thread,offset)
             })
         }
     }
@@ -50,9 +53,11 @@ internal data class RailReport(val turns:List<TurnUsage?>) {
 internal class RailMotion {
     val open=Animatable(0f)
     var pinned by mutableStateOf(false)
+    var selectedTurn by mutableStateOf<Int?>(null)
     var dragging by mutableStateOf(false)
     var pull by mutableFloatStateOf(0f)
     fun close(){
+        selectedTurn=null
         pinned=false
         pull=0f
     }
@@ -94,6 +99,7 @@ private val trackInset=14.dp
     var dragging by motion::dragging
     var pinned by motion::pinned
     var pull by motion::pull
+    var selected by motion::selectedTurn
     var version by remember(cache){mutableIntStateOf(0)}
     val index=remember(rows,cache,version){RailIndex(rows,cache::height)}
     if(index.count==0){
@@ -109,8 +115,8 @@ private val trackInset=14.dp
             if(dirty && idle){version++;dirty=false}
         }
     }
-    var position by remember {mutableFloatStateOf(1f)}
-    var seek by remember {mutableStateOf<Float?>(null)}
+    var position by remember(motion){mutableFloatStateOf(1f)}
+    var seek by remember(motion){mutableStateOf<Float?>(null)}
     val currentIndex by rememberUpdatedState(index)
     val lastSeek=remember(list){mutableStateOf<Pair<Int,Float>?>(null)}
     val seekCallback by rememberUpdatedState(onSeek)
@@ -126,7 +132,8 @@ private val trackInset=14.dp
     }
     val rendering by remember(open){derivedStateOf {open.value>.001f}}
     val pressed=animateFloatAsState(if(active)1f else 0f,tween(175),label="交互节点")
-    val chosen by remember(index){derivedStateOf {index.turn(position)}}
+    val chosen by remember(index,motion){derivedStateOf {index.turn(position)}}
+    val selection=selected?.takeIf {it in 0 until index.count}
     val finger=remember(index,motion){derivedStateOf {if(dragging || pinned)position else null}}
     val colors=rememberRailColors()
     fun close(){
@@ -134,20 +141,21 @@ private val trackInset=14.dp
         motion.close()
     }
     BackHandler(pinned){close()}
-    val reading by list.interactionSource.collectIsDraggedAsState()
-    val direct=rememberUpdatedState(reading)
-    LaunchedEffect(list,pinned){
+    LaunchedEffect(list,motion,pinned){
         if(!pinned)return@LaunchedEffect
-        var manual=false
-        snapshotFlow {Triple(direct.value,list.isScrollInProgress,currentIndex.progress(list))}.collect {(touching,moving,p)->
-            if(touching)manual=true
-            if(manual && !dragging)position=p
-            if(!moving && !touching)manual=false
+        // A fling can start and stop between frames. Consume the gesture start itself.
+        launch {
+            list.interactionSource.interactions.collect {event->
+                if(event is DragInteraction.Start)selected=null
+            }
+        }
+        snapshotFlow {if(!dragging && selected==null)currentIndex.progress(list) else null}.collect {p->
+            if(p!=null)position=p
         }
     }
     // Drawing tracks every offset. Semantics only change when crossing a turn.
     // While scrubbing, coalesce input samples and seek directly to the measured row.
-    LaunchedEffect(list){
+    LaunchedEffect(list,motion){
         snapshotFlow {seek}.collect {pending->
             if(pending==null)return@collect
             withFrameNanos {}
@@ -205,7 +213,7 @@ private val trackInset=14.dp
                     scaleY=.80f+.20f*t
                     translationY=-20.dp.toPx()*(1f-t)
                 }){
-                UsagePanel(report,chosen,usage,colors,scene,originOfScene,bounds){close()}
+                UsagePanel(report,selection,usage,colors,scene,originOfScene,bounds,onOverview={selected=null}){close()}
             }
         }
         val preview by remember(motion){derivedStateOf {dragging && !pinned && pull<.08f}}
@@ -215,7 +223,7 @@ private val trackInset=14.dp
             exit=fadeOut(tween(105))+slideOutHorizontally(tween(145)){it/6}){
             RailPreview(chosen,index.title(chosen),scene,originOfScene)
         }
-        RailChart(railBounds.width(bounds.chart),index,list,bounds,colors,report,open.asState(),pressed,finger,trackInset)
+        RailChart(railBounds.width(bounds.chart),index,list,bounds,colors,report,open.asState(),pressed,finger,trackInset,rememberUpdatedState(selection))
         val progress by remember(index){derivedStateOf {
             if(dragging || pinned)chosen else index.turn(index.progress(list))
         }}
@@ -223,24 +231,30 @@ private val trackInset=14.dp
         Box(railBounds.padding(top=if(pinned)bounds.reserve else 0.dp).width(handle)
             .semantics {
                 contentDescription="对话时间线"
-                stateDescription="第 ${progress+1} 轮，共 ${index.count} 轮"
+                stateDescription=when {
+                    pinned && selection==null->"对话总览，共 ${index.count} 轮"
+                    else->"第 ${(selection ?: progress)+1} 轮，共 ${index.count} 轮"
+                }
                 progressBarRangeInfo=ProgressBarRangeInfo(progress.toFloat(),0f..(index.count-1).coerceAtLeast(1).toFloat())
                 setProgress {requested->
-                    val p=index.point(requested.roundToInt().coerceIn(0,index.count-1))
+                    val turn=requested.roundToInt().coerceIn(0,index.count-1)
+                    if(pinned)selected=turn
+                    val p=index.point(turn)
                     position=p;seek=p;true
                 }
                 onClick(if(pinned)"收起用量" else "展开用量热力图"){
-                    if(pinned)close() else {position=index.progress(list);pinned=true;touch?.play(TouchCue.Open)}
+                    if(pinned)close() else {selected=null;position=index.progress(list);pinned=true;touch?.play(TouchCue.Open)}
                     true
                 }
             }
-            .pointerInput(list,touch){
+            .pointerInput(list,touch,motion){
                 awaitEachGesture {
                     val down=awaitFirstDown()
                     down.consume()
                     val edge=min(trackInset.toPx(),size.height*.3f)
                     val distance=(size.height-2*edge).coerceAtLeast(1f)
                     val wasOpen=pinned
+                    if(!wasOpen)selected=null
                     val start=if(wasOpen)position else currentIndex.progress(list)
                     val range=currentIndex.visible(list)
                     val at=(down.position.y-edge)/distance
@@ -277,29 +291,40 @@ private val trackInset=14.dp
                                     touch?.play(if(expanded)TouchCue.Open else TouchCue.Close)
                                 }
                             }
-                            if(moved || !change.pressed){
+                            if(!moved && !change.pressed && wasOpen){
+                                val map=currentIndex
+                                val hit=map.hit(at.coerceIn(0f,1f),10.dp.toPx()/distance)
+                                selected=hit?.takeUnless {it==selected}
+                                selected?.let {
+                                    position=map.point(it)
+                                    seek=position
+                                    touch?.play(TouchCue.Detent)
+                                }
+                            }
+                            if(moved && abs(dy)>=slop){
                                 val map=currentIndex
                                 val y=change.position.y
-                                val raw=((y+(if(moved)grab else 0f)-edge)/distance).coerceIn(0f,1f)
+                                val raw=((y+grab-edge)/distance).coerceIn(0f,1f)
                                 val p=when {
-                                    moved && abs(dy)<slop && abs(dx)>slop->start
-                                    moved && y>=size.height-1->1f
-                                    moved && y<=1f->0f
+                                    y>=size.height-1->1f
+                                    y<=1f->0f
                                     else->map.snap(raw,5.dp.toPx()/distance)
                                 }
-                                if(moved && position!=p && abs(dy)>slop)
+                                if(position!=p)
                                     scrollMotion?.scrub(y-previousY,map.documentHeight/distance)
                                 previousY=y
                                 val now=map.turn(p)
                                 if(now!=previous)touch?.play(TouchCue.Detent)
                                 previous=now
-                                if(position!=p || !moved && wasOpen){
+                                if(wasOpen && expanded)selected=now
+                                if(position!=p){
                                     position=p
                                     seek=p
                                 }
                             }
                             if(!change.pressed){
                                 if(!moved && !wasOpen){expanded=true;touch?.play(TouchCue.Open)}
+                                if(!expanded)selected=null
                                 pinned=expanded
                                 break
                             }

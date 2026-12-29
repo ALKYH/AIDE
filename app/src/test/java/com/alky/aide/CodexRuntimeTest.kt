@@ -14,6 +14,31 @@ class CodexRuntimeTest {
     @get:Rule val temp = TemporaryFolder()
     private val sources = listOf("https://github.com/test", "https://gh-proxy.com/test")
 
+    @Test fun mobileCatalogIsDirectAndLeavesOtherSettingsIntact() {
+        val home = temp.newFolder()
+        val config = File(home, "config.toml")
+        val other = "[history]\npersistence = \"none\"\n"
+        config.writeText(other)
+        val name = "codex-direct-models.json"
+        val catalog = File("src/main/assets", name).readBytes()
+        val models = org.json.JSONObject(String(catalog)).getJSONArray("models")
+        assertTrue(models.length() > 0)
+        for (i in 0 until models.length()) {
+            val model = models.getJSONObject(i)
+            assertEquals("direct", model.getString("tool_mode"))
+            assertTrue(model.getString("base_instructions").isNotBlank())
+        }
+        installDirectCatalog(home, catalog)
+        File(home, name).writeText("stale")
+        installDirectCatalog(home, catalog)
+        assertArrayEquals(catalog, File(home, name).readBytes())
+        assertEquals("model_catalog_json = \"$name\"\nskills.bundled.enabled = false\n" + other, config.readText())
+        val custom = "model_catalog_json = \"custom.json\"\n" + other
+        config.writeText(custom)
+        installDirectCatalog(home, catalog)
+        assertEquals(custom, config.readText())
+    }
+
     @Test fun originSuccessSkipsMirror() {
         val requested = mutableListOf<String>()
         fetchCodexArchive(sources) { requested += it }

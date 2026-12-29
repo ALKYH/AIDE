@@ -1,214 +1,213 @@
 package com.alky.aide
 
-import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
-
-import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.sp
 
-@Composable internal fun FirstRunGuide(ws:Workspace,guide:SharedPreferences,modifier:Modifier,
-    logoModifier:Modifier=Modifier,finish:(generate:Boolean)->Unit){
-    val host=LocalActivity.current as ComponentActivity
-    var stepValue by pref(guide,"step","0")
-    val step=stepValue.toIntOrNull()?.coerceIn(0,2) ?: 0
-    val scope=rememberCoroutineScope()
-    var resume by remember {mutableIntStateOf(0)}
-    DisposableEffect(host){
-        val observer=LifecycleEventObserver {_,event->if(event==Lifecycle.Event.ON_RESUME)resume++}
-        host.lifecycle.addObserver(observer)
-        onDispose {host.lifecycle.removeObserver(observer)}
+internal enum class GuideStep(val label: String, val title: String, val intro: String) {
+    Look("个性化", "你的随身工作区", "写代码、整理文件，和助手一起完成任务。"),
+    Model("模型服务", "选择你的助手", "本地助手无需联网。接入在线模型后，可以让助手规划任务、修改代码和调用工具。"),
+    Assistant("助手偏好", "技能与记忆", "技能与记忆可发给模型，请勿保存敏感信息。"),
+    Workspace("工作区与权限", "划定操作范围", "全局模式可跨目录跟踪助手的文件改动。"),
+    Tools("工具与运行", "准备常用工具", "基础工具已内置，可按需扩展运行环境。");
+
+    companion object {
+        fun resume(guide: SharedPreferences): GuideStep {
+            val saved = guide.getString("guideStep", null)
+            // Both of the old environment and scheme screens now live under Tools.
+            return entries.firstOrNull { it.name == saved }
+                ?: if (guide.getString("step", "") in listOf("1","2")) Tools else Look
+        }
     }
-    val installed=remember(resume){runCatching {host.packageManager.getPackageInfo("com.termux",0).versionName}.getOrNull()}
-    val allowed=remember(resume){host.checkSelfPermission(termuxPermission)==PackageManager.PERMISSION_GRANTED}
-    val installAllowed=remember(resume){host.packageManager.canRequestPackageInstalls()}
-    val largePages=remember {android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)>4096}
-    var note by rememberSaveable {mutableStateOf("")}
-    val settings=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){resume++}
-    val command=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->
-        guide.edit().putBoolean("commandAsked",true).apply()
-        note=if(ok)"" else "可以稍后授权，文件编辑和 Git 仍可使用。"
-        resume++
-    }
-    fun grant(){
-        try {
-            if(guide.getBoolean("commandAsked",false) && !host.shouldShowRequestPermissionRationale(termuxPermission))
-                settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+host.packageName)))
-            else command.launch(termuxPermission)
-        }catch(e:Exception){note=e.localizedMessage.orEmpty()}
-    }
-    val sdk=ws.preferences.getString("compileSdk","37.2").takeIf {it in setOf("36","37.2")} ?: "37.2"
-    val env by pref(guide,"envState","")
-    val info by pref(guide,"envInfo","")
-    val details by pref(guide,"envDetails","")
-    fun environment(install:Boolean){scope.launch(Dispatchers.IO){ws.guideCommand(install,sdk)}}
-    LaunchedEffect(step,resume,allowed,installed){
-        if(step==1 && allowed && installed!=null)environment(false)
-    }
-    LaunchedEffect(step,env){
-        if(step==1 && env=="verify" && allowed)environment(false)
-        val job=guide.getString("envJob",null)
-        if(job!=null)expireGuideRequest(guide,job,env)
-    }
-    fun go(to:Int){note="";stepValue=to.toString()}
-    val sourceProject=ws.preferences.getString("projectType","")!="apk"
-    val catalog by pref(ws.preferences,"scheme.catalog","[]")
-    val schemes=remember(catalog,step==2){
-        if(step==2)runCatching {schemeCatalog(catalog)}.getOrDefault(builtinSchemes) else builtinSchemes
-    }
-    val saved by pref(ws.preferences,"scheme.selection","android")
-    var choice by rememberSaveable(ws.projectId,saved){mutableStateOf(saved)}
-    val selected=schemes.firstOrNull {it.id==choice}
-    val job by pref(ws.preferences,"scheme.job","")
-    val canChoose=sourceProject && job.isEmpty()
-    fun leave(generate:Boolean=false){
-        if(step==2 && canChoose && !generate && choice!=saved)
-            ws.preferences.edit().putString("scheme.selection",choice).apply()
-        guide.edit().remove("step").apply()
+}
+
+@Composable internal fun FirstRunGuide(
+    ws: Workspace, guide: SharedPreferences, session: ModelSession, modifier: Modifier,
+    logoModifier: Modifier = Modifier, launch: () -> Float = { 1f }, finish: (generate: Boolean) -> Unit
+) {
+    val settings = remember(ws) { ws.context.getSharedPreferences("studio", 0) }
+    val knowledge = remember(ws) { KnowledgeStore.shared(ws.context) }
+    val first = remember(guide) { !guide.getBoolean("complete", false) }
+    var step by remember { mutableStateOf(GuideStep.resume(guide)) }
+    var details by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val scrolls = rememberSaveableStateHolder()
+    val focus = LocalFocusManager.current
+    val touch = LocalTouch.current
+    var leaving by remember { mutableStateOf(false) }
+
+    fun leave(generate: Boolean = false) {
+        if (leaving) return
+        leaving = true
+        focus.clearFocus()
+        guide.edit().remove("step").remove("guideStep").apply()
         finish(generate)
     }
-    val backProgress=rememberBackPreview(step>0){go(step-1)}
-    val titles=listOf("准备你的工作区","连接构建环境","生成你的工具链")
-    val subtitles=listOf("可直接跳过设置，用 Hello World 体验读写文件、整理数据和核对结果。下列权限仅在对应功能需要时使用。",
-        "本地助手和文件操作无需安装环境。需要命令行或编译项目时，再配置 Bash 或 Termux。","通用任务可以保留「按需选择」。需要运行项目时，在产出页选用已有方案或让助手生成。")
-    MiuixPanelStyle {Surface(modifier.backPreview(backProgress),color=MaterialTheme.colorScheme.surface){
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal=24.dp),
-            horizontalAlignment=Alignment.CenterHorizontally){
-            Column(Modifier.weight(1f).widthIn(max=480.dp).fillMaxWidth().verticalScroll(key(step){rememberScrollState()}),
-                horizontalAlignment=Alignment.CenterHorizontally){
-                Spacer(Modifier.height(4.dp))
-                AideWordmark(logoModifier.size(104.dp,30.dp))
-                Spacer(Modifier.height(28.dp))
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    repeat(3){i->Box(Modifier.size(if(i==step)32.dp else 12.dp,4.dp).clip(CircleShape)
-                        .background(if(i<=step)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant))}
-                }
-                Spacer(Modifier.height(28.dp))
-                PanelSwap(step,direction={from,to->to.compareTo(from)}){page->
-                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Text(listOf("1 / 3   设备权限","2 / 3   开发环境","3 / 3   构建方案")[page],
-                            style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
-                        Text(titles[page],Modifier.semantics {heading()},style=MaterialTheme.typography.headlineMedium)
-                        Text(subtitles[page],style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(2.dp))
-                        when(page){
-                            0->{
-                                GuideItem("release","安装项目 APK",if(installAllowed)"已允许系统安装器接收 AIDE 的 APK" else "允许 AIDE 打开系统安装器"){
-                                    if(installAllowed)Glyph("check",20,"已允许") else WorkbenchButton({
-                                        runCatching {settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+host.packageName)))}
-                                            .onFailure {note=it.localizedMessage.orEmpty()}
-                                    }){Text("去开启")}
-                                }
-                                GuideItem("term","运行 Termux 命令",when{installed==null->"仅使用完整 Termux 时需要";allowed->"已允许 AIDE 调用构建工具";else->"允许 AIDE 提交构建和分析任务"}){
-                                    if(allowed)Glyph("check",20,"已授权") else if(installed!=null)WorkbenchButton(::grant){Text("授权")}
+    fun go(next: GuideStep) {
+        if (leaving || next == step) return
+        touch?.play(TouchCue.Detent)
+        focus.clearFocus()
+        step = next
+        guide.edit().remove("step").putString("guideStep",next.name).apply()
+    }
+    fun open(page: String) {
+        if (details.lastOrNull() != page) details = ArrayList(details + page)
+    }
+    fun back() {
+        focus.clearFocus()
+        when {
+            details.isNotEmpty() -> details = ArrayList(details.dropLast(1))
+            step != GuideStep.Look -> go(GuideStep.entries[step.ordinal - 1])
+            !first -> leave()
+        }
+    }
+
+    val backProgress = rememberBackPreview(details.isNotEmpty() || step != GuideStep.Look || !first) { back() }
+    val background = MaterialTheme.colorScheme.surface
+    val primary = MaterialTheme.colorScheme.primary
+    val tint by animateColorAsState(primary.copy(alpha = if (step == GuideStep.Look) .115f else .056f),
+        tween(310), label = "引导背景")
+    val wash = Brush.verticalGradient(0f to tint, .56f to background.copy(alpha = 0f))
+    MiuixPanelStyle {
+        BoxWithConstraints(modifier.backPreview(backProgress).background(background).background(wash)
+            .safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+            val compact = maxHeight < 660.dp || LocalDensity.current.fontScale > 1.16f
+            val showArtwork = maxHeight >= 440.dp
+            // The host already reserves space for the dock when reopened from settings.
+            CompositionLocalProvider(LocalDockInset provides 0.dp) {
+                PanelSwap(details.lastOrNull().orEmpty(), Modifier.widthIn(max=540.dp).fillMaxSize(),
+                    fixedSize=true, direction={from,to -> if (to.isEmpty() || from !in details) -1 else 1 }) { detail ->
+                    if (detail.isNotEmpty()) {
+                        GuideDetail(detail,ws,settings,knowledge,session,::open,::back)
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(start=22.dp,end=14.dp).heightIn(min=56.dp),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                if(first) AideWordmark(logoModifier.size(86.dp,25.dp))
+                                else Text("设置引导", style=MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.weight(1f))
+                                WorkbenchButton({leave()},emphasis=WorkbenchEmphasis.Quiet) {
+                                    Text(if(first)"稍后设置" else "退出引导",color=MaterialTheme.colorScheme.primary)
                                 }
                             }
-                            1->{
-                                if(TermuxRuntime.supported(host))SettingsCard {TermuxAccess(host)}
-                                if(installed==null){
-                                    GuideItem("term","完整 Termux · 可选",if(largePages)"此设备需要支持 16 KB 内存页的版本。" else "下载 F-Droid 版，由系统确认安装。"){}
-                                    InstallTermuxAction(host,largePages){note=it}
-                                }else if(!allowed){
-                                    GuideItem("term","Termux $installed","已安装，授权后可检测构建环境。"){WorkbenchButton(::grant){Text("授权")}}
-                                }else{
-                                    val description=when(env){
-                                        "ready"->"JDK、aapt2、SDK $sdk 和共享存储已就绪"
-                                        "missing"->"待配置："+info
-                                        "checking"->"正在检查手机上的构建工具…"
-                                        "installing"->"请在 Termux 中完成安装及 SDK 许可确认。"
-                                        "blocked"->if("allow-external-apps" in info)"请先允许 Termux 接收 AIDE 命令，再重新检测。" else "检测未完成，请检查终端提示后重试。"
-                                        else->"准备检测 SDK $sdk"
-                                    }
-                                    GuideItem("term","Termux $installed",description){
-                                        if(env=="ready")Glyph("check",20,"环境已就绪")
-                                    }
-                                    if(details.isNotBlank())Text(details,style=MaterialTheme.typography.bodySmall)
-                                    if(env=="checking" || env=="installing")LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    if(env=="missing"){
-                                        Text("将在 Termux 下载缺少的组件，请按终端提示确认 SDK 许可。Gradle 由项目在首次构建时下载。",style=MaterialTheme.typography.bodySmall)
-                                        WorkbenchButton({environment(true)},emphasis=WorkbenchEmphasis.Primary){Text("配置构建工具")}
-                                    }
-                                    if(env=="blocked"){
-                                        Text("点下方按钮，进入 Termux 后长按粘贴并回车，然后返回引导。",style=MaterialTheme.typography.bodyMedium)
-                                        WorkbenchButton({runCatching {openTermuxConfiguration(host)}.onFailure {note=it.localizedMessage.orEmpty()}},emphasis=WorkbenchEmphasis.Secondary){Text("复制配置并打开 Termux")}
-                                        if(largePages)WorkbenchButton({
-                                            runCatching {host.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.termux")))}
-                                                .onFailure {note=it.localizedMessage.orEmpty()}
-                                        }){Text("终端启动失败？查看 16 KB 兼容版")}
-                                        if(info.isNotBlank()){
-                                            var details by remember {mutableStateOf(false)}
-                                            WorkbenchButton({details=!details}){Text(if(details)"收起详情" else "查看检测详情")}
-                                            if(details)Text(info,style=MaterialTheme.typography.bodySmall)
+                            Column(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
+                                val t = launch()
+                                alpha=t
+                                translationY=(1f-t)*22.dp.toPx()
+                            }) {
+                                GuideProgress(step)
+                                Spacer(Modifier.height(6.dp))
+                                PanelSwap(step,Modifier.fillMaxWidth().weight(1f),fixedSize=true,
+                                    direction={from,to -> to.ordinal.compareTo(from.ordinal)}) { shown ->
+                                    scrolls.SaveableStateProvider(shown.name) {
+                                        val scroll = rememberScrollState()
+                                        Column(Modifier.fillMaxSize().drawWithCache {
+                                            val fade = Brush.verticalGradient(listOf(Color.Transparent,background),
+                                                startY=size.height-22.dp.toPx(),endY=size.height)
+                                            onDrawWithContent {
+                                                drawContent()
+                                                if(scroll.canScrollForward) drawRect(fade)
+                                            }
+                                        }.verticalScroll(scroll)
+                                            .padding(horizontal=18.dp).padding(top=if(compact) 6.dp else 12.dp,bottom=10.dp),
+                                            verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                            if(shown==GuideStep.Look && showArtwork) WelcomeArtwork(compact)
+                                            GuideHeading(shown,compact,ws.isHello)
+                                            when (shown) {
+                                                GuideStep.Look -> GuideAppearance(settings)
+                                                GuideStep.Model -> GuideModel(settings,::open)
+                                                GuideStep.Assistant -> GuideAssistant(settings,knowledge,::open)
+                                                GuideStep.Workspace -> GuideWorkspace(ws,settings,::open)
+                                                GuideStep.Tools -> GuideTools(ws,settings,::open) { leave(true) }
+                                            }
                                         }
                                     }
-                                    if(env !in setOf("checking","installing"))WorkbenchButton({environment(false)}){Text("重新检测")}
                                 }
-                            }
-                            else->if(!sourceProject){
-                                GuideItem("files","切换到源码项目","在源码项目的「产出 → 构建」中选择或生成工具链。"){}
-                            }else{
-                                SettingsCard {
-                                    SettingsChoice("现有方案",listOf(unboundTitle)+schemes.map {it.name},selected?.name ?: unboundTitle,enabled=canChoose,
-                                        startAction={Box(Modifier.padding(end=12.dp)){Glyph("tools",20)}}){name->
-                                        choice=schemes.firstOrNull {it.name==name}?.id ?: unboundScheme
+                                Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=10.dp),
+                                    verticalAlignment=Alignment.CenterVertically,
+                                    horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    androidx.compose.animation.AnimatedVisibility(step!=GuideStep.Look,
+                                        enter=expandHorizontally(expandFrom=Alignment.Start)+fadeIn(),
+                                        exit=shrinkHorizontally(shrinkTowards=Alignment.Start)+fadeOut()) {
+                                        WorkbenchButton(::back,Modifier.heightIn(min=52.dp).widthIn(min=98.dp),
+                                            emphasis=WorkbenchEmphasis.Secondary) { Text("上一步") }
                                     }
-                                    if(selected==null)SettingsInfo("通用工作区","不绑定构建环境，可直接开始对话。","files")
-                                    else SettingsInfo(selected.engine.title,selected.steps.joinToString(" → "){it.title}
-                                        .ifBlank {"选择构建模板，配置签名并生成 APK。"},"play")
+                                    WorkbenchButton({
+                                        if (step==GuideStep.Tools) leave()
+                                        else go(GuideStep.entries[step.ordinal+1])
+                                    }, Modifier.weight(1f).heightIn(min=52.dp),enabled=!leaving,
+                                        emphasis=WorkbenchEmphasis.Primary) {
+                                        Text(when {
+                                            step!=GuideStep.Tools -> "下一步"
+                                            first -> "开始使用"
+                                            else -> "完成设置"
+                                        })
+                                        Spacer(Modifier.width(6.dp))
+                                        Glyph(if(step==GuideStep.Tools)"check" else "right",18)
+                                    }
                                 }
-                                SettingsCard {
-                                    SettingsLink("skill","AI 生成方案","进入对话，和助手一起确定构建步骤、产物与面板布局。",enabled=canChoose){leave(true)}
-                                }
-                                Text(if(canChoose)"选择现有方案无需联网。生成新方案需配置在线模型，保存后不会自动执行。"
-                                    else "工具链正在运行，完成后可在产出页切换方案。",style=MaterialTheme.typography.bodySmall,
-                                    color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        if(note.isNotBlank())Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(12.dp))
                     }
-                }
-            }
-            Column(Modifier.widthIn(max=480.dp).fillMaxWidth().padding(vertical=8.dp)){
-                WorkbenchButton({if(step==2)leave() else go(step+1)},Modifier.fillMaxWidth().heightIn(min=48.dp),emphasis=WorkbenchEmphasis.Primary){
-                    Text(if(step==2)if(guide.getBoolean("complete",false))"完成设置" else "开始使用" else "下一步")
-                }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                    if(step>0)WorkbenchButton({go(step-1)}){Text("上一步")} else Spacer(Modifier.width(1.dp))
-                    if(step<2)WorkbenchButton({leave()}){Text("稍后设置")}
                 }
             }
         }
     }
-}}
+}
 
-@Composable private fun GuideItem(icon:String,title:String,detail:String,action:@Composable ()->Unit){
-    SettingsCard {
-        top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=detail,
-            startAction={Box(Modifier.padding(end=12.dp)){Glyph(icon,20,tint=MaterialTheme.colorScheme.primary)}},
-            endActions={action()})
+@Composable private fun GuideProgress(step: GuideStep) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal=22.dp).padding(top=6.dp)
+        .semantics(mergeDescendants=true) {
+            progressBarRangeInfo=ProgressBarRangeInfo(step.ordinal+1f,0f..GuideStep.entries.size.toFloat())
+        }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        GuideStep.entries.forEach { item ->
+            val color by animateColorAsState(when {
+                item > step -> scheme.onSurface.copy(alpha=.10f)
+                item == step -> scheme.primary
+                else -> scheme.primary.copy(alpha=.48f)
+            },tween(280),label="引导进度")
+            Spacer(Modifier.weight(1f).height(4.dp).background(color,CircleShape))
+        }
+    }
+}
+
+@Composable private fun GuideHeading(step: GuideStep, compact: Boolean, hello: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(horizontal=5.dp),
+        verticalArrangement=Arrangement.spacedBy(7.dp)) {
+        Text("0${step.ordinal+1}  /  0${GuideStep.entries.size}    ${step.label}",
+            fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=MaterialTheme.colorScheme.primary)
+        Text(step.title,Modifier.semantics { heading() },
+            fontSize=if(compact) 24.sp else 29.sp,lineHeight=if(compact) 31.sp else 37.sp,
+            fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
+        val intro = if (hello && step == GuideStep.Tools) "无需安装组件，发送 /hello 即可试用。" else step.intro
+        Text(intro,style=MaterialTheme.typography.bodyMedium,
+            color=lerp(MaterialTheme.colorScheme.onSurfaceVariant,MaterialTheme.colorScheme.onSurface,.22f))
     }
 }

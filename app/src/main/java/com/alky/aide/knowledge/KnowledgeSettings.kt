@@ -107,6 +107,23 @@ private class LibraryActions<T>(
     return false
 }
 
+@Composable internal fun <T> GuideLibrary(
+    store: LocalLibrary<T>, title: String, summary: String, automatic: String, icon: String,
+    manage: String, open: () -> Unit
+) = with(rememberActions(store)) {
+    val state by store.state.collectAsState()
+    if (!loaded(state.revision, title)) return@with
+    SettingsCard {
+        SettingsSwitch(title, state.enabled, !busy, summary) { on -> change { it.copy(enabled = on) } }
+        PanelExpansion(state.enabled) {
+            Column {
+                SettingsSwitch(automatic, state.automatic, !busy) { on -> change { it.copy(automatic = on) } }
+                SettingsLink(icon, manage, enabled = !busy, open = open)
+            }
+        }
+    }
+}
+
 @Composable internal fun SkillSettings(store: LocalLibrary<UserSkill>) = with(rememberActions(store)) {
     val state by store.state.collectAsState()
     if (!loaded(state.revision,skillsPage)) return@with

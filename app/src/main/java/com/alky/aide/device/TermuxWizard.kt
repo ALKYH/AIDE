@@ -49,7 +49,7 @@ internal fun InstallTermuxAction(context:ComponentActivity,largePages:Boolean,fe
 }
 
 @Composable
-fun TermuxWizard(ws:Workspace,sdk:String,actionLabel:String="安装 SDK 和工具链",setup:()->Unit) {
+fun TermuxWizard(ws:Workspace,sdk:String,actionLabel:String="安装 SDK 和工具链",requireGrant:Boolean=false,setup:()->Unit) {
     val context=requireNotNull(androidx.activity.compose.LocalActivity.current) as ComponentActivity
     fun installed()=try {context.packageManager.getPackageInfo("com.termux",0).versionName} catch(_:PackageManager.NameNotFoundException){null}
     val largePages=remember { android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)>4096 }
@@ -109,7 +109,7 @@ fun TermuxWizard(ws:Workspace,sdk:String,actionLabel:String="安装 SDK 和工�
         if(!allowed || state=="blocked")SettingsAction("复制配置并打开 Termux","首次配置时，在 Termux 中粘贴并回车"){
             runCatching {openTermuxConfiguration(context)}.onFailure {feedback=it.localizedMessage.orEmpty()}
         }
-        SettingsAction(actionLabel,click=setup)
+        SettingsAction(actionLabel,enabled=!waiting && (!requireGrant || allowed),click=setup)
     }
     if(feedback.isNotBlank())SettingsCard {SettingsInfo("操作结果",feedback)}
 }

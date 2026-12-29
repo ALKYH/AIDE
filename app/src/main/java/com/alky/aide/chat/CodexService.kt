@@ -45,7 +45,41 @@ internal fun deleteCodexArchive(home:File) {
     })
 }
 
-class CodexService : Service() {
+// The downloadable 3.1 engine gives the model catalog precedence over feature
+// flags. Keep its reasoning and context metadata but use Android dynamic tools.
+internal fun installDirectCatalog(home: File, catalog: ByteArray) {
+    val name = "codex-direct-models.json"
+    val config = File(home, "config.toml")
+    val setting = "model_catalog_json = \"$name\""
+    val current = if (config.exists()) config.readText() else ""
+    val existing = Regex("""(?m)^[ \t]*model_catalog_json\s*=.*""").find(current)
+    if (existing != null && existing.value != setting) return
+    fun replace(file: File, data: ByteArray) {
+        val tmp = File.createTempFile("catalog", ".tmp", home)
+        try {
+            tmp.writeBytes(data)
+            check(tmp.renameTo(file))
+        } finally {
+            tmp.delete()
+        }
+    }
+    val target = File(home, name)
+    if (!target.exists() || !target.readBytes().contentEquals(catalog)) replace(target, catalog)
+    // Desktop bundled skills need a filesystem/exec host. AIDE's own skill
+    // catalog is supplied per turn, including user revocation and approvals.
+    val prefix = buildString {
+        if (existing == null) appendLine(setting)
+        if (!Regex("""(?m)^\s*(?:\[+\s*)?skills\b""").containsMatchIn(current))
+            appendLine("skills.bundled.enabled = false")
+    }
+    if (prefix.isNotEmpty()) replace(config, (prefix + current).toByteArray())
+}
+
+// The embedded server accepts a single socket per process. Keep a parent waiting
+// on operate_phone alive while its ephemeral device worker serves the tool.
+class PhoneCodexService : CodexService()
+
+open class CodexService : Service() {
     private external fun runServer(socketFd: Int): Int
     private external fun setRuntimeVariable(name: String, value: ByteArray): Boolean
 
@@ -89,6 +123,7 @@ class CodexService : Service() {
                     val work = codexWorkDir(this, projectKey)
                     check(work.isDirectory || work.mkdirs())
                     val home = work.parentFile!!.canonicalPath
+                    installDirectCatalog(File(home), assets.open("codex-direct-models.json").use { it.readBytes() })
                     CodexRuntime.load(this) {
                         configure("HOME", home)
                         configure("CODEX_HOME", home)

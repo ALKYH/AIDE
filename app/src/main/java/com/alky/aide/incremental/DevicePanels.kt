@@ -8,13 +8,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -24,14 +22,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -67,17 +69,36 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
 
 @Composable internal fun DeviceSection(title:String,detail:String=""){
     val colors=MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(start=13.dp,end=12.dp,top=12.dp,bottom=5.dp),
+    Row(Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,top=12.dp,bottom=5.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-        Text(title,Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=colors.primary,
+        Text(title,Modifier.weight(1f).semantics { heading() },style=workspaceMeta(),fontWeight=FontWeight.SemiBold,color=colors.primary,
             maxLines=1,overflow=TextOverflow.Ellipsis)
-        if(detail.isNotEmpty())Text(detail,fontSize=12.sp,color=colors.onSurfaceVariant,maxLines=1)
+        if(detail.isNotEmpty())Text(detail,style=workspaceMeta(),color=colors.onSurfaceVariant,maxLines=1)
+    }
+}
+
+@Composable internal fun DeviceNotice(message:String){
+    Text(message,Modifier.padding(horizontal=12.dp,vertical=10.dp),style=workspaceMeta(),
+        color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable internal fun DeviceRetry(title:String,detail:String,retry:()->Unit){
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role=Role.Button,onClickLabel="重试",onClick=retry)
+        .heightIn(min=56.dp).padding(start=12.dp,end=16.dp,top=8.dp,bottom=8.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        WorkspaceIcon("warning",tint=colors.error)
+        Column(Modifier.weight(1f)){
+            Text(title,style=workspaceBody(),color=colors.onSurface)
+            Text(detail,style=workspaceMeta(),color=colors.onSurfaceVariant)
+        }
+        Glyph("refresh",18,tint=colors.primary)
     }
 }
 
 /** Shared touch targets for the compact sheet and the full file and history pages. */
 @Composable internal fun DeviceRow(icon:String,title:String,summary:String,compact:Boolean,modifier:Modifier=Modifier,
-    selected:Boolean=false,mark:String="",tint:Color=MaterialTheme.colorScheme.primary,
+    selected:Boolean=false,mark:String="",warning:Boolean=false,
     choices:(()->List<WorkbenchChoice>)?=null,checked:Boolean?=null,enabled:Boolean=true,click:()->Unit){
     var menu by remember(choices!=null) {mutableStateOf(false)}
     val touch=LocalTouch.current
@@ -86,55 +107,33 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
     fun expand(){menuUsed=true;menu=true;touch?.play(TouchCue.Open)}
     val highlighted=checked ?: selected
     val action=if(checked!=null)Modifier.toggleable(checked,enabled=enabled,role=Role.Checkbox,onValueChange={click()})
-        else Modifier.combinedClickable(enabled=enabled,onLongClickLabel=if(choices!=null)"条目操作" else null,
+        else Modifier.semantics {if(highlighted)this.selected=true}.combinedClickable(enabled=enabled,onLongClickLabel=if(choices!=null)"条目操作" else null,
             onLongClick=if(choices==null)null else { {expand()} },onClick=click)
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
-        .background(if(highlighted)palette.primary.copy(.085f) else Color.Transparent)
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .background(if(highlighted)palette.primary.copy(.10f) else Color.Transparent)
         .then(action)
-        .heightIn(min=if(compact)48.dp else 58.dp).padding(start=12.dp,end=2.dp),
+        .heightIn(min=if(compact)48.dp else 56.dp).padding(start=12.dp,end=2.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        Box(Modifier.size(if(compact)29.dp else 34.dp).background(tint.copy(alpha=.09f),RoundedCornerShape(10.dp)),
-            contentAlignment=Alignment.Center){
-            if(mark.isNotEmpty())Text(mark,color=tint,fontSize=14.sp,fontWeight=FontWeight.Bold)
-            else Glyph(icon,if(compact)17 else 19,tint=tint)
-        }
+        if(icon=="files" || icon=="file")WorkspaceFileIcon(title,icon=="files",compact=compact)
+        else WorkspaceIcon(icon,compact=compact,tint=if(enabled && icon!="warning")palette.primary else palette.onSurfaceVariant)
         Column(Modifier.weight(1f).padding(vertical=5.dp)){
-            Text(title,fontWeight=FontWeight.Medium,fontSize=if(compact)14.sp else 15.sp,maxLines=1,
-                lineHeight=20.sp,color=if(highlighted)palette.primary else palette.onSurface,overflow=TextOverflow.Ellipsis)
-            if(summary.isNotEmpty())Text(summary,fontSize=12.sp,lineHeight=17.sp,maxLines=1,
-                color=palette.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
+            Text(title,style=workspaceBody(),maxLines=1,overflow=TextOverflow.MiddleEllipsis,
+                color=when{
+                    !enabled->palette.onSurfaceVariant
+                    highlighted->palette.primary
+                    else->palette.onSurface
+                })
+            if(summary.isNotEmpty())Text(summary,style=workspaceMeta(),maxLines=1,
+                color=if(warning)palette.error else palette.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
         }
+        if(mark.isNotEmpty())GitStatusMark(mark)
         if(checked==null && selected)Glyph("check",15,tint=palette.primary)
-        if(checked!=null)Box(Modifier.width(44.dp),contentAlignment=Alignment.Center){
+        if(checked!=null)Box(Modifier.width(48.dp),contentAlignment=Alignment.Center){
             Checkbox(state=ToggleableState(checked),onClick=null,enabled=enabled,modifier=Modifier.clearAndSetSemantics {})
         } else if(choices!=null)Box{
             ActionIcon("more","条目操作 "+title){expand()}
             if(menuUsed)WorkbenchMenu(menu,{menu=false},choices(),alignEnd=true)
-        } else if(enabled)Box(Modifier.padding(end=15.dp)){Glyph("right",16,tint=palette.onSurfaceVariant)}
-    }
-}
-
-@Composable private fun Breadcrumbs(path:String,roots:Map<String,String>,go:(String)->Unit,modifier:Modifier){
-    val scroll=rememberScrollState()
-    LaunchedEffect(path,scroll.maxValue){scroll.scrollTo(scroll.maxValue)}
-    Row(modifier.horizontalScroll(scroll),verticalAlignment=Alignment.CenterVertically){
-        val segments=remember(path){if(path.isEmpty())emptyList() else path.split('/')}
-        val colors=MaterialTheme.colorScheme
-        for(index in -1..segments.lastIndex){
-            val target=if(index<0)"" else segments.take(index+1).joinToString("/")
-            if(index>=0)Glyph("right",14,tint=colors.onSurfaceVariant)
-            val selected=target==path
-            val label=when(index){
-                -1->"设备"
-                0->roots[target] ?: target
-                else->segments[index]
-            }
-            Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled=!selected){go(target)}
-                .heightIn(min=44.dp).padding(horizontal=7.dp),contentAlignment=Alignment.Center){
-                Text(label,Modifier.widthIn(max=178.dp),fontSize=14.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines=1,color=if(selected)colors.onSurface else colors.primary,overflow=TextOverflow.Ellipsis)
-            }
-        }
+        } else if(enabled)Box(Modifier.width(48.dp),contentAlignment=Alignment.Center){Glyph("right",16,tint=palette.onSurfaceVariant)}
     }
 }
 
@@ -265,10 +264,10 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
     }
     Column(modifier.fillMaxSize().backPreview(back)){
         val header:@Composable ()->Unit={
-            Row(Modifier.fillMaxWidth().padding(start=if(home)10.dp else 0.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.fillMaxWidth().padding(start=if(home)7.dp else 2.dp,end=2.dp,top=2.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){
                 if(!home)ActionIcon("up","上一级目录"){visit(directory.deviceParent())}
-                Breadcrumbs(directory,labels,::visit,Modifier.weight(1f))
-                ActionIcon("search","筛选当前目录"){searching=!searching;query=""}
+                WorkspaceBreadcrumbs(directory,labels,::visit,Modifier.weight(1f))
+                ActionIcon(if(searching)"back" else "search","筛选当前目录"){searching=!searching;query=""}
                 if(!selecting)Box{
                     ActionIcon("plus","新建或添加位置",!locked){menu=true}
                     WorkbenchMenu(menu,{menu=false},buildList {
@@ -283,15 +282,18 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                 ActionIcon("refresh","刷新目录"){refresh++;error=""}
             }
             PanelExpansion(searching){
-                AideInput(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp),
-                    hint="筛选当前目录",clearable=true)
+                val focus=remember {FocusRequester()}
+                AideInput(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp)
+                    .focusRequester(focus),hint="筛选当前目录",icon="search",clearable=true)
+                LaunchedEffect(Unit){if(active)focus.requestFocus()}
             }
         }
-        if(compact)header() else GroupCard {header()}
+        if(compact)header() else WorkspaceSurface {header()}
         PanelExpansion(!selecting && clipboard!=null){
             clipboard?.let {clip->
-                Row(Modifier.fillMaxWidth().padding(start=12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(clip.entry.name,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().padding(start=12.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
+                    WorkspaceFileIcon(clip.entry.name,false,Modifier.padding(end=10.dp),compact=true)
+                    Text(clip.entry.name,Modifier.weight(1f),style=workspaceBody(),maxLines=1,overflow=TextOverflow.MiddleEllipsis)
                     WorkbenchButton({task=BrowserTask(clip.action,directory,clip.entry,clip.bytes)},enabled=canCreate && !locked){
                         Text(if(clip.action==BrowserAction.Copy)"复制到这里" else "移动到这里")
                     }
@@ -299,8 +301,8 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                 }
             }
         }
-        if(error.isNotEmpty())SettingsAction("操作未完成",error){refresh++;error=""}
-        if(waiting)Text("正在读取…",Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall)
+        if(error.isNotEmpty())DeviceRetry("操作未完成",error){refresh++;error=""}
+        if(waiting)DeviceNotice("正在读取…")
         PanelSwap(directory,Modifier.fillMaxWidth().weight(1f),direction={old,new->if(new.length>old.length)1 else -1},fixedSize=true){path->
             var page by remember(path){mutableStateOf<Listing?>(null)}
             val atHome=path.isEmpty()
@@ -315,7 +317,7 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                 catch(e:Exception){Listing(emptyList(),emptyList(),e.localizedMessage ?: "暂时无法访问此目录")}
             }
             val data=page
-            if(data==null)Text("正在读取目录…",Modifier.padding(16.dp),style=MaterialTheme.typography.bodySmall)
+            if(data==null)DeviceNotice("正在读取目录…")
             else {
                 val initial=remember {remembered[path]}
                 val list=rememberLazyListState(initial?.first ?: 0, initial?.second ?: 0)
@@ -325,16 +327,16 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                 }}
                 var sortMenu by remember {mutableStateOf(false)}
                 val filtered=remember(query,data){if(query.isEmpty())data.rows else data.rows.filter {it.name.contains(query,true)}}
-                LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=if(compact)6.dp else LocalDockInset.current+64.dp)){
-                    if(data.error!=null)item {SettingsAction("重新读取目录",data.error){refresh++}}
+                LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(top=if(compact)0.dp else WorkbenchGap,bottom=if(compact)6.dp else LocalDockInset.current+64.dp)){
+                    if(data.error!=null)item {DeviceRetry("重新读取目录",data.error){refresh++}}
                     else {
                         if(!atHome && !compact)item{
-                            Row(Modifier.fillMaxWidth().padding(start=14.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.fillMaxWidth().padding(start=12.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
                                 Text(filtered.size.toString()+" 项"+if(canCreate)"" else " · 只读",Modifier.weight(1f),
-                                    color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp)
+                                    color=MaterialTheme.colorScheme.onSurfaceVariant,style=workspaceMeta())
                                 Box {
                                     WorkbenchButton({sortMenu=true}){
-                                        Text(orderNames[order],fontSize=13.sp)
+                                        Text(orderNames[order],style=workspaceMeta())
                                         Spacer(Modifier.width(5.dp));Glyph("down",14)
                                     }
                                     WorkbenchMenu(sortMenu,{sortMenu=false},orderNames.mapIndexed {index,name->
@@ -344,12 +346,12 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                             }
                         }
                         if(filtered.isEmpty())item {
-                            if(query.isNotBlank())SettingsInfo("没有匹配的条目","可尝试更短的名称","search")
-                            else if(!atHome)SettingsInfo("目录为空",when {
+                            if(query.isNotBlank())WorkspaceEmpty("search","没有匹配的条目","可尝试更短的名称")
+                            else if(!atHome)WorkspaceEmpty("files","目录为空",when {
                                 selecting->"返回上一级选择其他文件"
                                 canCreate->"点上方加号创建文件或文件夹"
                                 else->"此位置为只读"
-                            },"files")
+                            })
                         }
                         itemsIndexed(filtered,key={_,it->it.path}){index,entry->
                             val label=if(entry.directory)"打开文件夹" else "打开编辑器"
@@ -406,14 +408,14 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                                 })){visitEntry()}
                         }
                         if(atHome && query.isBlank()){
-                            if(access!=DeviceMode.STANDARD)item(key="privileged"){Box(Modifier.workspaceArrival(filtered.size+1)){
-                                SettingsLink("files",access.title+" · 浏览根目录","只读 · 系统授权范围",enabled=!locked){showRoot=true}
-                            }}
-                            if(!selecting || roots.none {it.available})item {
-                                Box(Modifier.workspaceArrival(filtered.size+2)){
-                                    SettingsLink("plus","授权文件夹",if(selecting)"通过系统选择器添加工作区位置，可在文件页移除"
-                                        else "通过系统文件选择器添加位置",enabled=!locked){addRoot()}
-                                }
+                            if(access!=DeviceMode.STANDARD)item(key="privileged"){
+                                DeviceRow("files",access.title+" · 浏览根目录","只读 · 系统授权范围",compact,
+                                    Modifier.workspaceArrival(filtered.size+1),enabled=!locked){showRoot=true}
+                            }
+                            if(!selecting || roots.none {it.available})item(key="grant"){
+                                DeviceRow("plus","授权文件夹",if(selecting)"通过系统选择器添加工作区位置，可在文件页移除"
+                                    else "通过系统文件选择器添加位置",compact,
+                                    Modifier.workspaceArrival(filtered.size+2),enabled=!locked){addRoot()}
                             }
                             if(favorites.isNotEmpty()){
                                 item {DeviceSection("收藏位置")}
@@ -425,7 +427,7 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                             if(data.recent.isNotEmpty()){
                                 item {DeviceSection("最近修改","全局")}
                                 items(data.recent,key={"recent-"+it.id}){record->
-                                    DeviceRow("history",record.path.substringAfterLast('/'),deviceDate(record.time)+" · "+record.path.deviceParent().deviceLabel(labels),
+                                    DeviceRow("file",record.path.substringAfterLast('/'),deviceDate(record.time)+" · "+record.path.deviceParent().deviceLabel(labels),
                                         compact,selected=record.path==current,checked=selection?.contains(record.path)){
                                         if(selection!=null)selection.toggle(record.path) else open(record.path)
                                     }

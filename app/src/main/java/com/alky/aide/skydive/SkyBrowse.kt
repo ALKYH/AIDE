@@ -55,7 +55,7 @@ internal object SkyBrowse {
         val (l,t,r,b)=row.slice(2..5).map {it.toIntOrNull() ?: return null}
         val x=(l+r)/2
         val y=(t+b)/2
-        if(l<0 || t<0 || r>480 || b>800 || x !in 5..474 || y !in 41..752 ||
+        if(l<0 || t<0 || r>480 || b>800 || !frame.area.contains(x,y) ||
             SkyDeviceRules.restrictedTap(frame.controls,x,y) || SkyDeviceRules.buttonAt(frame.controls,x,y)!=row[6].take(18))return null
         return JSONObject().put("frame",frame.id).put("x",x).put("y",y)
     }
@@ -87,7 +87,7 @@ internal object SkyBrowse {
         val regions=frame.controls.lineSequence().mapNotNull {line->
             val m=area.matchEntire(line) ?: return@mapNotNull null
             val (l,t,r,b)=m.groupValues.slice(1..4).map {it.toIntOrNull() ?: return@mapNotNull null}
-            if(l<5 || r>475 || t<41 || b>753 || r-l<55 || b-t<96)return@mapNotNull null
+            if(!frame.area.contains(l,t) || !frame.area.contains(r-1,b-1) || r-l<55 || b-t<96)return@mapNotNull null
             val flags=m.groups[5]?.value
             Region(l,t,r,b,flags)
         }.toList()

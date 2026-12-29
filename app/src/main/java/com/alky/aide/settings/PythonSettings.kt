@@ -21,12 +21,21 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
+@Composable internal fun PythonPermission(settings: SharedPreferences) {
+    var groups by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
+    var denied by pref(settings,"agentDeniedTools","")
+    SettingsSwitch("允许助手运行 Python",pythonGroup in groups.split(',') && pythonTool !in denied.split(','),
+        summary="授权后，工具调用仍遵循助手审批规则"){on->
+        val enabled=groups.split(',').filter(String::isNotBlank).toMutableSet()
+        if(on){enabled.add(pythonGroup);denied=denied.split(',').filter {it!=pythonTool}.joinToString(",")}else enabled.remove(pythonGroup)
+        groups=enabled.joinToString(",")
+    }
+}
+
 @Composable internal fun PythonSettings(settings:SharedPreferences,project:String,extensions:()->Unit) {
     val ctx=LocalContext.current
     val engine=remember(ctx,project){AgentPython(ctx,project)}
     val scope=rememberCoroutineScope()
-    var groups by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
-    var denied by pref(settings,"agentDeniedTools","")
     var persist by pref(settings,"pythonPersist","开")
     var heap by pref(settings,"pythonHeap","2")
     var quota by pref(settings,"pythonQuota","128")
@@ -108,12 +117,7 @@ import java.io.ByteArrayOutputStream
         }
     }
     SettingsSection("解释器"){
-        SettingsSwitch("允许助手运行 Python",pythonGroup in groups.split(',') && pythonTool !in denied.split(','),
-            summary="授权后，工具调用仍遵循助手审批规则"){on->
-            val enabled=groups.split(',').filter(String::isNotBlank).toMutableSet()
-            if(on){enabled.add(pythonGroup);denied=denied.split(',').filter {it!=pythonTool}.joinToString(",")}else enabled.remove(pythonGroup)
-            groups=enabled.joinToString(",")
-        }
+        PythonPermission(settings)
         SettingsChoice("运行引擎",listOf("自动","CPython","MicroPython"),choice,
             "自动模式优先使用已安装的 CPython，未安装时使用内置 MicroPython。"){choice=it;checkResult=""}
         SettingsLink("code",pythonExtensionsPage,"安装 CPython · 扩展库 · 项目工具",open=extensions)

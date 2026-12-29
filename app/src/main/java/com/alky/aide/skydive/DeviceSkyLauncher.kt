@@ -41,8 +41,12 @@ internal class SkyLaunch(val voice:Boolean,val model:String,val endpoint:String,
         OfflineDictation {kotlinx.coroutines.withContext(Dispatchers.Main.immediate){onset()}}.listen(ctx,ready,partial)
     })
 
-internal class PhoneHandoff(val firstApp:String){
+internal class PhoneHandoff(val firstApp:String,val parent:PhoneParent?=null,
+    val direct:Boolean=false,reportUsage:((ContextUsage)->Unit)?=null){
+    @Volatile var reportUsage=reportUsage
+        private set
     val result=CompletableDeferred<String>()
+    init {result.invokeOnCompletion {this.reportUsage=null}}
     val progress=kotlinx.coroutines.flow.MutableStateFlow("")
     var started=false
 }
@@ -135,6 +139,15 @@ internal fun List<SkyTarget>.naturalPhoneTask(text:String,active:Boolean=false):
     return text
 }
 
+// Keep the no-model fast path narrow. A broader goal may also require the
+// parent to resolve earlier references, use project tools or deliver a file.
+internal fun List<SkyTarget>.localPhoneShortcut(task:String):Boolean {
+    if(SkyQuickTap.parse(task)!=null)return true
+    if(skyLaunchName(task)?.let(::resolveApp)!=null)return true
+    val first=firstRequestedApp(task) ?: return false
+    return SkyQuickTap.parse(first.tapInstruction(task))!=null
+}
+
 internal fun Context.launchSkyApp(target:SkyTarget){
     check(skyTarget(target.pkg)?.uid==target.uid){"应用已变更，请重新选择"}
     val intent=packageManager.getLaunchIntentForPackage(target.pkg) ?: error("找不到应用入口")
@@ -224,11 +237,12 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
     configure:(String)->Unit,standalone:Boolean=false){
     if(task==null)return
     val context=LocalContext.current
-    val binding=remember(task,handoff){SkyBinding.current(context)}
+    val binding=remember(task,handoff){handoff?.parent?.binding ?: SkyBinding.current(context)}
     val request=remember(task,handoff){SkyRequest(task.trim(),handoff,!standalone)}
     var pending by remember {mutableStateOf<SkyLaunch?>(null)}
     fun fail(message:String){
-        android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
+        if(handoff!=null)handoff.result.complete("本轮已停止 · "+message)
+        else android.widget.Toast.makeText(context,message,android.widget.Toast.LENGTH_SHORT).show()
         dismiss()
     }
     fun launchSession(config:SkyLaunch,data:Intent?){
@@ -246,7 +260,8 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
         pending=null
         val data=result.data
         if(config==null || result.resultCode!=Activity.RESULT_OK || data==null){
-            fail("未共享屏幕，任务未启动")
+            if(handoff!=null){handoff.result.complete("未共享屏幕，任务未启动");dismiss()}
+            else fail("未共享屏幕，任务未启动")
         }else launchSession(config,data)
     }
     var choices by remember(request){mutableStateOf(emptyList<SkyTarget>())}

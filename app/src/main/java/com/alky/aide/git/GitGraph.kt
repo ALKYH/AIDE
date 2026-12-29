@@ -1,106 +1,261 @@
 package com.alky.aide
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.CompositingStrategy
+import java.lang.ref.WeakReference
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import java.text.DateFormat
+import java.util.Date
+
+// The same file can also be present in the other section. Only lift the
+// destination row, and share one clock for a bulk stage.
+private class GitTransfer(val staged:Boolean,val paths:Set<String>){
+    val lift=Animatable(1f)
+}
 
 private data class GitPrompt(val action:String,val target:String="",val label:String=target)
 private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","分支" to "graph","远程" to "cloud","储藏" to "save")
 
-@Composable fun GitGraph(ws:Workspace,author:String,email:String,preview:Boolean,consumePreview:()->Unit,openDiff:(WorkspaceDiffRequest)->Unit,changed:()->Unit) {
+private val gitOptions=gitPages.map {(name,icon)->RailOption(name,icon)}
+
+// Kept by the workspace across a trip to a diff. Persist only primitive scroll
+// coordinates, not LazyListState (which holds measured rows) or the repository.
+internal class GitPaneState {
+    val positions=mutableMapOf<String,Pair<Int,Int>>()
+    var horizontal=0
+    var limit=100
+    var expanded=false
+    var returning:WeakReference<GitView>?=null
+}
+
+// A single render-layer entrance for the visible viewport. Avoid independent
+// clocks on rows and avoid a full-screen offscreen alpha buffer.
+@Composable internal fun Modifier.gitArrival(key:Any,enabled:Boolean=true,direction:Int=0):Modifier {
+    var settled by remember(key){mutableStateOf(!enabled)}
+    if(settled)return this
+    val progress=remember(key){Animatable(0f)}
+    LaunchedEffect(progress){
+        progress.animateTo(1f,tween(205))
+        settled=true
+    }
+    return graphicsLayer {
+        compositingStrategy=CompositingStrategy.ModulateAlpha
+        val left=1f-progress.value
+        alpha=1f-.62f*left
+        translationY=left*(if(direction==0)10.dp else 3.dp).toPx()
+        translationX=left*direction*16.dp.toPx()
+    }
+}
+
+@Composable internal fun GitLoading(loading:Boolean){
+    // Most local reads complete before the first transition finishes.
+    var show by remember {mutableStateOf(false)}
+    LaunchedEffect(loading){
+        if(loading)delay(125)
+        show=loading
+    }
+    if(show && loading)top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
+}
+
+@Composable internal fun GitGraph(ws:Workspace,author:String,email:String,preview:Boolean,consumePreview:()->Unit,openDiff:(WorkspaceDiffRequest)->Unit,pane:GitPaneState=remember(ws){GitPaneState()},changed:()->Unit) {
     val git=remember(ws){ProjectGit(ws)}
     var page by pref(ws.preferences,"gitPanelPage","提交图")
-    var expanded by rememberSaveable {mutableStateOf(false)}
+    var expanded by rememberSaveable {mutableStateOf(pane.expanded)}
     var compact by pref(ws.preferences,"gitGraphCompact","关")
-    var view by remember(ws){mutableStateOf<GitView?>(null)}
+    var view by remember(ws){mutableStateOf(pane.returning?.get().takeUnless {preview})}
+    var loading by remember(ws){mutableStateOf(true)}
     var status by remember {mutableStateOf("")}
     var failed by remember {mutableStateOf(false)}
-    var running by remember {mutableStateOf(false)}
+    var modifying by remember {mutableStateOf(false)}
+    val running=modifying || loading
+    var stageMessage by remember {mutableStateOf("")}
+    LaunchedEffect(stageMessage){
+        if(stageMessage.isNotEmpty()){delay(1800);stageMessage=""}
+    }
     var prompt by remember {mutableStateOf<GitPrompt?>(null)}
     var detail by remember(ws){mutableStateOf<GitNode?>(null)}
-    var limit by rememberSaveable {mutableIntStateOf(100)}
+    var limit by rememberSaveable {mutableIntStateOf(pane.limit)}
+    SideEffect {pane.limit=limit;pane.expanded=expanded}
+    fun inspect(request:WorkspaceDiffRequest){
+        pane.returning=view?.let { WeakReference(it) }
+        openDiff(request)
+    }
     val scope=rememberCoroutineScope()
-    fun execute(result:String,operation:()->Unit){
-        if(running)return
-        running=true;status="";failed=false
+    var transfer by remember(ws){mutableStateOf<GitTransfer?>(null)}
+    LaunchedEffect(transfer){
+        val flight=transfer ?: return@LaunchedEffect
+        flight.lift.animateTo(0f,tween(durationMillis=180,delayMillis=190))
+        if(transfer===flight)transfer=null
+    }
+    fun execute(result:String,anchor:LazyListState?=null,move:GitTransfer?=null,operation:()->Unit){
+        if(modifying || loading)return
+        modifying=true;status="";stageMessage="";failed=false
         scope.launch {
-            try {withContext(Dispatchers.IO){operation()};status=result}
+            try {withContext(Dispatchers.IO){operation()}}
             catch(e:CancellationException){throw e}
             catch(e:Exception){failed=true;status=e.localizedMessage ?: "Git 操作失败"}
             finally {
-                try {view=withContext(Dispatchers.IO){git.view(limit)};changed()}
+                try {
+                    val refreshed=withContext(Dispatchers.IO){git.view(limit)}
+                    // Don't let LazyColumn follow the first visible key all the way to
+                    // the other section when staging that row far down a large list.
+                    if(anchor!=null && !anchor.isScrollInProgress && anchor.firstVisibleItemIndex>0){
+                        anchor.requestScrollToItem(anchor.firstVisibleItemIndex,anchor.firstVisibleItemScrollOffset)
+                    }
+                    transfer=move.takeUnless {failed}
+                    view=refreshed
+                    if(!failed){
+                        if(anchor!=null)stageMessage=result else status=result
+                    }
+                    changed()
+                }
                 catch(e:CancellationException){throw e}
-                catch(e:Exception){failed=true;status=e.localizedMessage.orEmpty()}
-                finally{running=false}
+                catch(e:Exception){failed=true;status=e.localizedMessage ?: "读取 Git 信息失败"}
+                finally{modifying=false}
             }
         }
     }
     val motion=LocalWorkspaceListMotion.current
-    var refresh by remember {mutableIntStateOf(0)}
     LaunchedEffect(preview){
         if(preview){
             page="变更";expanded=false
+            pane.positions.remove("变更")
             consumePreview()
-            refresh++
         }
     }
-    LaunchedEffect(ws,limit,refresh,motion?.active){
-        if(preview || (motion?.active==true && motion.seed!=null))return@LaunchedEffect
-        try {view=withContext(Dispatchers.IO){git.view(limit)}}
+    val handoff=preview || motion?.active==true
+    val active=LocalPanelActive.current
+    LaunchedEffect(ws,limit,handoff,active){
+        if(handoff || !active)return@LaunchedEffect
+        pane.returning=null
+        loading=true
+        val count=limit
+        try {view=withContext(Dispatchers.IO){git.view(count)}}
         catch(e:CancellationException){throw e}
-        catch(e:Exception){failed=true;status=e.localizedMessage.orEmpty()}
+        catch(e:Exception){failed=true;status=e.localizedMessage ?: "读取 Git 信息失败"}
+        finally {loading=false}
     }
     LaunchedEffect(view,motion?.active){if(view!=null && motion?.active==false)motion.seed=null}
-    val selectedPage=if(preview || motion?.active==true)"变更" else page
+    val selectedPage=if(preview || motion?.active==true)"变更" else page.takeIf {it in gitPages} ?: "提交图"
     val seeded=remember(motion?.seed){motion?.seed?.let {
         GitView(it.branch,emptyList(),it.changes,emptyList(),emptyList(),emptyList(),emptyList(),null,null)
     }}
     val data=if(selectedPage=="变更")view.takeUnless {motion?.active==true} ?: seeded ?: view else view
-    GroupCard {
-        Row(Modifier.fillMaxWidth().then(incomingPanelAction()),verticalAlignment=Alignment.CenterVertically){
-            Row(Modifier.weight(1f).clickable {expanded=!expanded}.heightIn(min=52.dp).padding(horizontal=12.dp),
-                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Glyph(gitPages.getValue(selectedPage),19,tint=MaterialTheme.colorScheme.primary)
-                Text(selectedPage,style=MaterialTheme.typography.titleMedium)
-                Text(data?.branch.orEmpty(),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
-                Glyph(if(expanded)"up" else "down",16)
+    WorkspaceSurface(Modifier.fillMaxWidth().then(incomingPanelAction())) {
+        val rotation=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="Git 导航")
+        Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.weight(1f).clickable(onClickLabel=if(expanded)"收起 Git 菜单" else "展开 Git 菜单"){
+                expanded=!expanded
+            }.semantics {stateDescription=if(expanded)"已展开" else "已收起"}
+                .heightIn(min=60.dp).padding(start=12.dp,end=4.dp,top=8.dp,bottom=8.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                ChatSwap(selectedPage,Modifier.weight(1f)){shown->
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        WorkspaceIcon(gitPages.getValue(shown))
+                        Column(Modifier.weight(1f)){
+                            Text(shown,style=workspaceTitle(),maxLines=1,modifier=Modifier.semantics {heading()})
+                            if(!data?.branch.isNullOrBlank())ChatSwap(stageMessage.takeIf {shown=="变更" && it.isNotBlank()} ?: data.branch){detailText->
+                                Text(detailText,style=workspaceMeta(),maxLines=1,overflow=TextOverflow.MiddleEllipsis,
+                                    color=if(detailText==data.branch)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.graphicsLayer {rotationZ=rotation.value}){
+                    Glyph("down",17,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            ActionIcon("redo","刷新 Git",!running){execute("已刷新"){}}
+            ActionIcon("refresh","刷新 Git",!running){execute("已刷新"){}}
         }
         PanelExpansion(expanded){
-            OptionRail(gitPages.map {(name,icon)->RailOption(name,icon)},page,Modifier.padding(start=6.dp,end=6.dp,bottom=6.dp)){
-                page=it;status=""
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(start=8.dp,end=8.dp,bottom=8.dp)){
+                val short=maxWidth < (46*LocalDensity.current.fontScale*gitOptions.size).dp
+                OptionRail(gitOptions,selectedPage,iconOnly=short){page=it;status="";stageMessage=""}
             }
         }
+        Box(Modifier.fillMaxWidth().height(3.dp)){
+            GitLoading(!handoff && running)
+        }
     }
-    if(running || (data==null && !failed))LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(status.isNotBlank())Text(status.take(500),Modifier.padding(vertical=4.dp),style=MaterialTheme.typography.bodySmall,
-        color=if(failed)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-    if(data!=null)PanelSwap(selectedPage,Modifier.fillMaxSize(),immediate=preview || motion?.active==true,direction={from,to->gitPages.keys.indexOf(to).compareTo(gitPages.keys.indexOf(from))}){shownPage->
-        val graphScroll=rememberScrollState()
-        val lanes=remember(data.commits){data.commits.maxOfOrNull {maxOf(it.before.size,it.after.size)} ?: 1}
-        val staged=data.changes.filter {it.index!=null}
-        val unstaged=data.changes.filter {it.worktree!=null}
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=LocalDockInset.current+64.dp)){
+    ChatSlot(status.takeIf {it.isNotBlank()}?.let {it to failed}){(message,error)->
+        val ink=if(error)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+        Row(Modifier.fillMaxWidth().background(ink.copy(alpha=.08f),workspaceShape())
+            .padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(9.dp)){
+            Glyph(if(error)"warning" else "check",16,tint=ink)
+            SelectionContainer(Modifier.weight(1f).heightIn(max=110.dp).verticalScroll(rememberScrollState()).padding(vertical=8.dp)){
+                Text(message.take(500),style=workspaceMeta(),color=ink)
+            }
+            ActionIcon("close","关闭提示"){status=""}
+        }
+    }
+    if(data!=null)PanelSwap(selectedPage,Modifier.fillMaxSize().gitArrival(Unit,enabled=!handoff && !loading),
+        immediate=handoff,fixedSize=true,direction={from,to->gitPages.keys.indexOf(to).compareTo(gitPages.keys.indexOf(from))}){shownPage->
+        val position=pane.positions[shownPage].takeUnless {handoff}
+        val list=rememberLazyListState(position?.first ?: 0,position?.second ?: 0)
+        val graphScroll=rememberScrollState(pane.horizontal)
+        DisposableEffect(pane,shownPage){
+            onDispose {
+                pane.positions[shownPage]=list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+                if(shownPage=="提交图")pane.horizontal=graphScroll.value
+            }
+        }
+        val lanes=if(shownPage=="提交图")remember(data.commits){data.commits.maxOfOrNull {maxOf(it.before.size,it.after.size)} ?: 1} else 1
+        val staged=if(shownPage=="变更")remember(data.changes){data.changes.filter {it.index!=null}} else emptyList()
+        val unstaged=if(shownPage=="变更")remember(data.changes){data.changes.filter {it.worktree!=null}} else emptyList()
+        val locale=LocalConfiguration.current.locales[0]
+        val dates=remember(locale){DateFormat.getDateInstance(DateFormat.SHORT,locale)}
+        val density=LocalDensity.current
+        val title=workspaceBody()
+        val meta=workspaceMeta()
+        val compactRows=compact=="开"
+        val targetHeight=with(density){
+            maxOf(if(compactRows)48.dp else 66.dp,title.lineHeight.toDp()+maxOf(meta.lineHeight.toDp(),15.sp.toDp()+6.dp)+(if(compactRows)5.dp else 14.dp))
+        }
+        val rowHeight=animateDpAsState(targetHeight,panelSpring(),label="提交图行距")
+        LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=LocalDockInset.current+64.dp)){
             when(shownPage){
                 "提交图"->{
-                    item {GitSection("提交记录",if(compact=="开")"标准视图" else "紧凑视图"){compact=if(compact=="开")"关" else "开"}}
-                    if(data.commits.isEmpty())item {GitEmpty("尚无提交","前往变更，暂存文件后即可创建第一次提交。"){page="变更"}}
-                    items(data.commits,key={it.id}){node->CommitRow(node,compact=="开",lanes,graphScroll,!running,
+                    item {GitSection("提交记录",null,if(compact=="开")"标准视图" else "紧凑视图"){compact=if(compact=="开")"关" else "开"}}
+                    if(data.commits.isEmpty())item {
+                        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+                            WorkspaceEmpty("history","尚无提交","暂存文件后即可创建第一次提交")
+                            WorkbenchButton({page="变更"}){Text("查看变更")}
+                        }
+                    }
+                    items(data.commits,key={it.id},contentType={"commit"}){node->CommitRow(node,data.branch,dates,compactRows,rowHeight.value,lanes,graphScroll,!running,
                         click={detail=node},select={action->
                             when(action){
                                 "查看提交详情"->detail=node
@@ -108,39 +263,48 @@ private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","�
                                 else->prompt=GitPrompt(action,node.id,node.title)
                             }
                         })}
-                    if(data.commits.size==limit)item {WorkbenchButton({limit+=100},enabled=!running){Text("加载更多提交")}}
+                    if(data.commits.size==limit)item {WorkbenchButton({limit+=100},Modifier.fillMaxWidth(),enabled=!running){Text("加载更多提交")}}
                 }
-                "变更"->{
-                    item {GitSection("暂存区 · "+staged.size,"提交",staged.isNotEmpty() && !running){prompt=GitPrompt("提交暂存内容")}}
-                    items(staged,key={"i/"+it.path}){change->ChangeRow(change,true,!running,
-                        {openDiff(change.diffRequest("暂存区"))},{execute("已取消暂存"){git.stage(change.path,false,change.indexFrom)}})}
-                    item {GitSection("工作区 · "+unstaged.size,"全部暂存",unstaged.isNotEmpty() && !running){
-                        execute("已暂存工作区变更"){git.useRepo {g->g.add().addFilepattern(".").call();g.add().setUpdate(true).addFilepattern(".").call()}}
-                    }}
-                    items(unstaged,key={"w/"+it.path}){change->ChangeRow(change,false,!running,
-                        {openDiff(change.diffRequest("工作区"))},{execute("已暂存"){git.stage(change.path,true,change.worktreeFrom)}})}
-                    if(data.changes.isEmpty())item {GitEmpty("工作区干净","所有变更都已提交。")}
+                "变更"->if(data.changes.isEmpty()){
+                    item("empty"){WorkspaceEmpty("check","工作区干净","没有待提交的变更",incomingPanelAction().animateItem())}
+                }else{
+                    item("index"){GitSection("暂存区",staged.size,"提交",staged.isNotEmpty() && !running){prompt=GitPrompt("提交暂存内容")}}
+                    // One stable key follows a file between sections. A file present in
+                    // both gets a second key only for its extra index row.
+                    items(staged,key={if(it.worktree==null)"file/"+it.path else "index/"+it.path},contentType={"change"}){change->
+                        ChangeRow(change,true,!running,changeMotion(handoff,transfer?.takeIf {it.staged && change.path in it.paths}),
+                            {inspect(change.diffRequest("暂存区"))},{execute("已取消暂存",list,GitTransfer(false,setOf(change.path))){git.stage(change.path,false,change.indexFrom)}})}
+                    item("work"){
+                        Box(changeMotion(handoff)){
+                            GitSection("工作区",unstaged.size,"全部暂存",unstaged.isNotEmpty() && !running){
+                                execute("已暂存工作区变更",list,GitTransfer(true,unstaged.mapTo(hashSetOf()){it.path})){git.useRepo {g->g.add().addFilepattern(".").call();g.add().setUpdate(true).addFilepattern(".").call()}}
+                            }
+                        }
+                    }
+                    items(unstaged,key={"file/"+it.path},contentType={"change"}){change->
+                        ChangeRow(change,false,!running,changeMotion(handoff,transfer?.takeIf {!it.staged && change.path in it.paths}),
+                            {inspect(change.diffRequest("工作区"))},{execute("已暂存",list,GitTransfer(true,setOf(change.path))){git.stage(change.path,true,change.worktreeFrom)}})}
                 }
                 "分支"->{
-                    item {GitSection("本地分支 · "+data.branches.size,"新建分支",!running && data.commits.isNotEmpty()){prompt=GitPrompt("新建分支")}}
-                    if(data.branches.isEmpty())item {GitEmpty("当前分支 "+data.branch,"首次提交后可创建和切换分支。")}
+                    item {GitSection("本地分支",data.branches.size,"新建分支",!running && data.commits.isNotEmpty()){prompt=GitPrompt("新建分支")}}
+                    if(data.branches.isEmpty())item {WorkspaceEmpty("graph","当前分支 "+data.branch,"首次提交后可创建和切换分支")}
                     items(data.branches,key={it}){branch->GitActionsRow("graph",branch,if(branch==data.branch)"当前分支" else "本地分支",
-                        if(branch==data.branch)listOf("重命名分支") else listOf("切换分支","合并到当前分支","重命名分支","删除分支"),!running){prompt=GitPrompt(it,branch)}}
-                    if(data.trackingBranches.isNotEmpty())item {Text("远程跟踪分支",Modifier.padding(12.dp),style=MaterialTheme.typography.titleSmall)}
+                        if(branch==data.branch)listOf("重命名分支") else listOf("切换分支","合并到当前分支","重命名分支","删除分支"),!running,active=branch==data.branch){prompt=GitPrompt(it,branch)}}
+                    if(data.trackingBranches.isNotEmpty())item {GitSection("远程跟踪分支",data.trackingBranches.size)}
                     items(data.trackingBranches,key={"remote/"+it}){branch->GitActionsRow("graph",branch,"远程跟踪分支",listOf("检出远程分支"),!running){
                         prompt=GitPrompt(it,branch)
                     }}
                 }
                 "远程"->{
-                    item {GitSection("远程仓库 · "+data.remotes.size,"添加远程",!running){prompt=GitPrompt("添加远程")}}
-                    if(data.remotes.isEmpty())item {GitEmpty("尚未连接远程","添加 HTTPS 仓库地址即可获取、拉取和推送。")}
-                    items(data.remotes,key={it.name}){remote->GitActionsRow("release",remote.name,remote.url,listOf("获取","拉取","推送","编辑远程","移除远程"),!running,primary="拉取"){
+                    item {GitSection("远程仓库",data.remotes.size,"添加远程",!running){prompt=GitPrompt("添加远程")}}
+                    if(data.remotes.isEmpty())item {WorkspaceEmpty("cloud","尚未连接远程","添加 HTTPS 仓库地址即可获取、拉取和推送")}
+                    items(data.remotes,key={it.name}){remote->GitActionsRow("cloud",remote.name,remote.url,listOf("获取","拉取","推送","编辑远程","移除远程"),!running,primary="拉取"){
                         prompt=GitPrompt(it,remote.name,remote.url)
                     }}
                 }
                 "储藏"->{
-                    item {GitSection("储藏 · "+data.stashes.size,"新建储藏",!running && data.changes.isNotEmpty() && data.commits.isNotEmpty()){prompt=GitPrompt("新建储藏")}}
-                    if(data.stashes.isEmpty())item {GitEmpty("暂无储藏","可暂存当前修改和未跟踪文件，稍后再恢复。")}
+                    item {GitSection("储藏",data.stashes.size,"新建储藏",!running && data.changes.isNotEmpty() && data.commits.isNotEmpty()){prompt=GitPrompt("新建储藏")}}
+                    if(data.stashes.isEmpty())item {WorkspaceEmpty("save","暂无储藏","暂存当前修改和未跟踪文件，稍后再恢复")}
                     itemsIndexed(data.stashes,key={i,stash->"$i/"+stash.id}){i,stash->GitActionsRow("save",stash.title,"stash@{"+i+"} · "+stash.id.take(7),
                         listOf("应用储藏","弹出储藏","删除储藏"),!running){prompt=GitPrompt(it,stash.id,stash.title)}}
                 }
@@ -157,7 +321,7 @@ private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","�
             "从此创建分支","从此创建并切换分支","创建标签"->p.label+"\n"+p.target.take(12)
             "新建分支"->"从 "+data?.branch.orEmpty()+" 创建并切换到新分支"
             "合并到当前分支"->p.target+" → "+data?.branch
-            "推送","拉取"->p.target+" · "+(if(data?.trackingRemote==p.target)data?.trackingBranch else null).orEmpty().ifBlank {data?.branch.orEmpty()}
+            "推送","拉取"->p.target+" · "+(if(data?.trackingRemote==p.target)data.trackingBranch else null).orEmpty().ifBlank {data?.branch.orEmpty()}
             "应用储藏"->p.label+"\n恢复变更并保留储藏。"
             "弹出储藏"->p.label+"\n恢复成功后移除此条储藏。"
             "删除储藏"->p.label+"\n删除后无法从储藏列表恢复。"
@@ -167,7 +331,7 @@ private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","�
             else->if(field==null)p.target else ""
         }
         WorkspaceDialog(onDismissRequest={prompt=null},title=action,text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            if(message.isNotEmpty())Text(message)
+            if(message.isNotEmpty())Text(message,style=workspaceBody(),color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(field!=null)Field(value,{value=it},field)
             if(action=="添加远程")Field(url,{url=it},"HTTPS 仓库地址")
         }},confirmButton={WorkbenchButton({
@@ -193,73 +357,98 @@ private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","�
         },enabled=!running && (field==null || value.isNotBlank() || action=="新建储藏") && (action!="添加远程" || url.isNotBlank())){Text(when(action){"新建分支"->"创建并切换";"提交暂存内容"->"提交";else->"确认"})}},
             dismissButton={WorkbenchButton({prompt=null}){Text("取消")}})
     }}
-    DialogRequest(detail){node->CommitDetails(git,node,openDiff){detail=null}}
+    DialogRequest(detail){node->CommitDetails(git,node,::inspect){detail=null}}
 }
 
-@Composable private fun GitSection(title:String,action:String,enabled:Boolean=true,onAction:()->Unit){
-    Row(Modifier.fillMaxWidth().then(incomingPanelAction()).padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){
-        Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-        WorkbenchButton(onAction,enabled=enabled){Text(action)}
+@Composable private fun GitSection(title:String,count:Int?,action:String?=null,enabled:Boolean=true,onAction:()->Unit={}){
+    Row(Modifier.fillMaxWidth().then(incomingPanelAction()).heightIn(min=48.dp).padding(start=12.dp,end=4.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(title,Modifier.weight(1f,fill=false).semantics {heading()},style=workspaceBody().copy(fontWeight=FontWeight.SemiBold))
+            if(count!=null)ChatSwap(count){WorkspaceBadge(it.toString())}
+        }
+        if(action!=null)WorkbenchButton(onAction,enabled=enabled){Text(action,style=workspaceMeta())}
     }
 }
-@Composable private fun GitEmpty(title:String,note:String,open:(()->Unit)?=null){
-    GroupCard {Column(Modifier.padding(16.dp)){
-        Text(title,style=MaterialTheme.typography.titleSmall)
-        Text(note,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        if(open!=null)WorkbenchButton(open){Text("查看变更")}
-    }}
+
+@Composable private fun LazyItemScope.changeMotion(handoff:Boolean,flight:GitTransfer?=null):Modifier{
+    if(handoff)return Modifier
+    val position=Modifier.animateItem(fadeInSpec=tween(150),placementSpec=tween(255),fadeOutSpec=tween(105))
+    if(flight==null)return position
+    val paper=workspacePaper()
+    val accent=MaterialTheme.colorScheme.primary
+    val outline=workspaceShape()
+    return position.zIndex(1f).graphicsLayer {
+        shape=outline
+        clip=true
+        shadowElevation=4.dp.toPx()*flight.lift.value
+    }.drawBehind {
+        val lift=flight.lift.value
+        drawRect(paper.copy(alpha=lift))
+        drawRect(accent.copy(alpha=.085f*lift))
+    }
 }
-@Composable private fun ChangeRow(change:GitChange,staged:Boolean,enabled:Boolean,diff:()->Unit,toggle:()->Unit){
-    Row(Modifier.fillMaxWidth().clickable(onClick=diff).heightIn(min=60.dp).padding(start=12.dp,end=4.dp),
+
+@Composable private fun ChangeRow(change:GitChange,staged:Boolean,enabled:Boolean,modifier:Modifier,diff:()->Unit,toggle:()->Unit){
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClickLabel="查看差异",enabled=enabled,onClick=diff)
+        .heightIn(min=60.dp).padding(start=12.dp,end=4.dp,top=3.dp,bottom=3.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         MovingChangeLabel(change,if(staged)"暂存区" else "工作区",Modifier.weight(1f))
         Box(incomingPanelAction()){ActionIcon(if(staged)"undo" else "plus",(if(staged)"取消暂存 " else "暂存 ")+change.path,enabled,toggle)}
     }
 }
-@Composable private fun GitActionsRow(icon:String,title:String,subtitle:String,actions:List<String>,enabled:Boolean,primary:String?=null,select:(String)->Unit){
+
+@Composable private fun GitActionsRow(icon:String,title:String,subtitle:String,actions:List<String>,enabled:Boolean,
+    primary:String?=null,active:Boolean=false,select:(String)->Unit){
     var open by remember {mutableStateOf(false)}
-    ListItem(headlineContent={Text(title)},supportingContent={Text(subtitle,maxLines=2,overflow=TextOverflow.Ellipsis)},
-        leadingContent={Glyph(icon,tint=MaterialTheme.colorScheme.primary)},trailingContent={Row(verticalAlignment=Alignment.CenterVertically){
+    val colors=MaterialTheme.colorScheme
+    BasicComponent(
+        modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .then(if(active)Modifier.background(colors.primary.copy(alpha=.065f)) else Modifier).heightIn(min=60.dp),
+        enabled=enabled,onClick={open=true},
+        insideMargin=PaddingValues(start=12.dp,end=4.dp,top=5.dp,bottom=5.dp),
+        startAction={WorkspaceIcon(icon,Modifier.padding(end=10.dp))},
+        endActions={
             if(primary!=null)ActionIcon("down","$primary $title",enabled){select(primary)}
+            if(active)Glyph("check",16,tint=colors.primary)
             Box{
                 ActionIcon("more",title+" 操作",enabled){open=true}
-                WorkbenchMenu(open,{open=false},actions.map { a->WorkbenchChoice(a){select(a)} },alignEnd=true)
+                WorkbenchMenu(open,{open=false},actions.map {a->WorkbenchChoice(a,enabled=enabled){select(a)}},alignEnd=true)
             }
-        }},modifier=Modifier.clickable(enabled){open=true})
+        }){
+        Column(Modifier.fillMaxWidth().padding(end=8.dp)){
+            Text(title,style=workspaceBody(),maxLines=1,overflow=TextOverflow.MiddleEllipsis)
+            Text(subtitle,style=workspaceMeta(),maxLines=2,overflow=TextOverflow.Ellipsis,
+                color=if(active)colors.primary else colors.onSurfaceVariant)
+        }
+    }
 }
 
-@Composable private fun CommitRow(node:GitNode,compact:Boolean,lanes:Int,scroll:ScrollState,enabled:Boolean,click:()->Unit,select:(String)->Unit){
+@Composable private fun CommitRow(node:GitNode,branch:String,dates:DateFormat,compact:Boolean,height:androidx.compose.ui.unit.Dp,lanes:Int,scroll:ScrollState,
+    enabled:Boolean,click:()->Unit,select:(String)->Unit){
     val scheme=MaterialTheme.colorScheme
-    val colors=listOf(scheme.primary,scheme.tertiary,scheme.secondary,scheme.onSurfaceVariant)
+    val current=branch in node.refs
+    val title=workspaceBody()
+    val meta=workspaceMeta().copy(fontSize=11.sp)
+    val refs=remember(node.refs,branch){
+        val first=if(current)branch else node.refs.firstOrNull().orEmpty()
+        if(node.refs.size>1)"$first +"+(node.refs.size-1) else first
+    }
     var menu by remember(node.id){mutableStateOf(false)}
-    val lane=node.before.indexOf(node.id)
-    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel="提交操作",onLongClick={menu=true},onClick=click).height(if(compact)48.dp else 68.dp),verticalAlignment=Alignment.CenterVertically){
-        Box(Modifier.width((16+lanes.coerceAtMost(6)*12).dp).horizontalScroll(scroll)){
-        Canvas(Modifier.width((16+lanes*12).dp).fillMaxHeight()){
-            fun x(i:Int)=(12+i*12).dp.toPx()
-            val mid=size.height/2
-            fun edge(i:Int,j:Int,from:Float,to:Float){
-                val c=(from+to)/2
-                val path=Path().apply {moveTo(x(i),from);cubicTo(x(i),c,x(j),c,x(j),to)}
-                drawPath(path,colors[j%colors.size],style=Stroke(2.dp.toPx()))
-            }
-            node.before.forEachIndexed {i,id->
-                val j=node.after.indexOf(id)
-                if(id==node.id){if(node.hasChild)edge(i,i,0f,mid)} else if(j>=0)edge(i,j,0f,size.height)
-            }
-            node.parents.forEach {p->val j=node.after.indexOf(p);if(j>=0)edge(lane,j,mid,size.height)}
-            drawCircle(colors[lane%colors.size],5.dp.toPx(),Offset(x(lane),mid))
-            if(node.parents.size>1)drawCircle(scheme.surface,2.5.dp.toPx(),Offset(x(lane),mid))
-        }
-        }
-        Column(Modifier.weight(1f).padding(horizontal=6.dp),verticalArrangement=Arrangement.Center){
-            Text(node.title,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                if(node.refs.isNotEmpty())Surface(shape=CircleShape,color=scheme.secondaryContainer,modifier=Modifier.widthIn(max=110.dp)){
-                    Text(node.refs.joinToString(", "),Modifier.padding(horizontal=7.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall)
+    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel="提交操作",onLongClick={menu=true},
+        onClickLabel="查看提交详情",onClick=click).height(height).padding(start=5.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+        CommitLanes(node,current,lanes,scroll)
+        Column(Modifier.weight(1f).padding(horizontal=6.dp),verticalArrangement=Arrangement.spacedBy(if(compact)1.dp else 4.dp)){
+            Text(node.title,maxLines=1,overflow=TextOverflow.Ellipsis,style=title)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                Text(node.id.take(7),fontFamily=FontFamily.Monospace,style=meta,maxLines=1,color=scheme.primary)
+                if(refs.isNotEmpty())WorkspaceBadge(refs,Modifier.widthIn(max=100.dp),
+                    tint=if(current)scheme.primary else scheme.onSurfaceVariant)
+                if(!compact){
+                    val date=remember(node.time,dates){dates.format(Date(node.time))}
+                    Text(node.author+" · "+date,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        style=meta,color=scheme.onSurfaceVariant)
                 }
-                Text(node.id.take(7),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.labelSmall,color=scheme.primary)
-                if(!compact)Text(node.author+" · "+java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date(node.time)),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall)
             }
         }
         Box{
@@ -268,5 +457,39 @@ private val gitPages=linkedMapOf("提交图" to "history","变更" to "file","�
                 WorkbenchChoice(it,enabled=enabled || it=="查看提交详情" || it=="复制提交 SHA"){select(it)}
             },alignEnd=true)
         }
+    }
+}
+
+// Keep all rows on the same scroll offset. Cache Bézier paths in layout coordinates
+// so dragging a wide graph does not allocate a path for every lane on each frame.
+@Composable private fun CommitLanes(node:GitNode,current:Boolean,lanes:Int,scroll:ScrollState){
+    val scheme=MaterialTheme.colorScheme
+    val colors=remember(scheme){listOf(scheme.primary,scheme.tertiary,scheme.secondary,scheme.onSurfaceVariant)}
+    Box(Modifier.width((16+lanes.coerceAtMost(5)*13).dp).horizontalScroll(scroll)){
+        Spacer(Modifier.width((16+lanes*13).dp).fillMaxHeight().drawWithCache {
+            val lane=node.before.indexOf(node.id).coerceAtLeast(0)
+            fun x(i:Int)=(14+i*13).dp.toPx()
+            val mid=size.height/2
+            val paths=List(colors.size){Path()}
+            val stroke=Stroke(1.8.dp.toPx())
+            fun edge(i:Int,j:Int,from:Float,to:Float){
+                val c=(from+to)/2
+                paths[j%colors.size].apply {moveTo(x(i),from);cubicTo(x(i),c,x(j),c,x(j),to)}
+            }
+            node.before.forEachIndexed {i,id->
+                val j=node.after.indexOf(id)
+                if(id==node.id){if(node.hasChild)edge(i,i,0f,mid)} else if(j>=0)edge(i,j,0f,size.height)
+            }
+            node.parents.forEach {p->val j=node.after.indexOf(p);if(j>=0)edge(lane,j,mid,size.height)}
+            val center=Offset(x(lane),mid)
+            val color=colors[lane%colors.size]
+            onDrawBehind {
+                paths.forEachIndexed {i,path->if(!path.isEmpty)drawPath(path,colors[i].copy(alpha=.68f),style=stroke)}
+                if(current)drawCircle(color.copy(alpha=.14f),10.dp.toPx(),center)
+                drawCircle(scheme.surface,6.5.dp.toPx(),center)
+                drawCircle(color,5.dp.toPx(),center)
+                if(node.parents.size>1)drawCircle(scheme.surface,2.5.dp.toPx(),center)
+            }
+        })
     }
 }

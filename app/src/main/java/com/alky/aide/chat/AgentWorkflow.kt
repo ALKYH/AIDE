@@ -5,15 +5,6 @@ import org.json.JSONObject
 
 internal enum class AgentMode(val title: String) { EXECUTE("执行"), PLAN("计划"), GOAL("目标") }
 
-internal const val phoneTool="operate_phone"
-internal fun phoneArguments(args:JSONObject):Pair<String,String>{
-    require(args.keys().asSequence().all {it=="task" || it=="app"}){"手机任务参数无效"}
-    val task=(args.opt("task") as? String)?.trim().orEmpty()
-    val app=if(args.has("app"))args.opt("app") as? String ?: error("应用名无效") else ""
-    require(task.length in 1..1200 && app.length<=128 && app.none {it.isISOControl()}){"手机任务或应用名无效"}
-    return task to app.trim()
-}
-
 // Short examples are conditional on the actual tool grants. They contain
 // no application names, project data, shell snippets or preapproved actions.
 internal fun toolExamples(tools:Set<String>)=buildList {

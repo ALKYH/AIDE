@@ -104,10 +104,10 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         if(arrivals.size>=64)arrivals.remove(arrivals.keys.first())
         arrivals[id]=Arrival()
         val prompt=if(name==askUserTool)arguments.optString("question").trim().take(500) else ""
-        val detail=prompt.ifEmpty {toolArguments(arguments)}
+        val detail=if(name==phoneTool)phoneToolArguments(arguments) else prompt.ifEmpty {toolArguments(arguments)}
         val record=JSONObject().put("name",name).put("turn",turn).put("state","running")
             .put("start",System.currentTimeMillis()).put("arguments",detail)
-            .put("detail",detail.ifBlank {"正在执行 $name"})
+            .put("detail",detail.ifBlank {if(name==phoneTool)phonePreparing else "正在执行 $name"})
         thinking.value?.takeIf {it.turn==turn}?.takePrelude()?.takeIf {it.isNotEmpty()}?.let {
             record.put("prelude",encodeParts(it))
         }
@@ -120,23 +120,30 @@ internal class ChatTimeline(val prefs:SharedPreferences){
     }
     fun phoneProgress(id:String,progress:String){
         val record=tool(id)
-        if(record.optString("name")==phoneTool && record.optString("state")=="running")
-            prefs.edit {putString("call.$id",record.put("detail",progress).toString())}
+        if(record.appendPhoneProgress(progress))prefs.edit {putString("call.$id",record.toString())}
     }
     fun finishCall(id:String,state:String,detail:String,tail:String="",schemeId:String?=null){
         val record=tool(id)
         if(record.optString("state")!="running")return
         if(schemeId!=null && state=="ok")record.put("schemeId",schemeId)
-        val summary=if(record.optString("name")=="list_files" && state=="ok")"已列出 "+detail.lineSequence().count {it.isNotBlank()}+" 个文件"
-            else detail.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
+        val output=if(record.optString("name")==phoneTool)record.phoneOutput(detail) else detail
+        val summary=if(record.optString("name")=="list_files" && state=="ok")"已列出 "+output.lineSequence().count {it.isNotBlank()}+" 个文件"
+            else output.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
         if(tail.isNotEmpty())record.put("tail",tail.takeLast(8000))
-        record.put("state",state).put("detail",detail.take(6000)).put("summary",summary).put("end",System.currentTimeMillis())
+        record.put("state",state).put("detail",output.take(6000)).put("summary",summary).put("end",System.currentTimeMillis())
         prefs.edit {putString("call.$id",record.toString())}
     }
     fun interruptOrphans(){
         val saved=prefs.all
-        val delegated=saved.filterKeys {it.startsWith("gradleCard.")}.values.toSet()
+        val delegated=saved.filterKeys {it.startsWith("gradleCard.")}.values.toSet()+PhoneOverlayCall.activeCard
         saved.keys.filter {it.startsWith("call.") && it.removePrefix("call.") !in delegated}.forEach {key->finishCall(key.removePrefix("call."),"stopped","上一次执行已中断")}
+    }
+    // Direct device calls used to append a second, identical assistant message.
+    // Never suppress a parent's own follow-up or infer duplication from the title.
+    fun phoneEcho(id:String,body:String):Boolean {
+        if(toolKind(id).family!=toolFamily(phoneTool))return false
+        val record=tool(id)
+        return record.optString("name")==phoneTool && record.optString("detail")=="助手 · "+body
     }
     fun finishJob(job:String,ok:Boolean,detail:String,tail:String=""){
         val key="gradleCard.$job"
@@ -158,11 +165,11 @@ internal class ChatTimeline(val prefs:SharedPreferences){
             if(withdrawn)null else encodeChatLine(line)
         }.joinToString("\n\n")
     }
-    fun history(transcript:String):String {
+    fun history(transcript:String, limit:Int=12000):String {
         // At the newest end of each turn undoOffset identifies its owner.
         // Stop before reading tool JSON for turns outside the context window.
         val chunks=ArrayList<String>()
-        var remaining=12000
+        var remaining=limit.coerceIn(1,48000)
         var withdrawn=false
         for(row in rows.read(transcript,false)){
             row.undoOffset?.let {offset->

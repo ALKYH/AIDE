@@ -16,6 +16,24 @@ internal const val skyStaleFrame="画面已变化，请重新观察"
 // A fixed set of operations for a visible, selected window. No command strings cross Binder.
 internal val sensitiveLabel=Regex("验证码|支付密码|确认支付|确认转账|付款码|一次性口令|verification code|one.time password|confirm payment",RegexOption.IGNORE_CASE)
 
+/** Half-open bounds in the same coordinate system as the model's frame. */
+internal data class SkyArea(val left:Int=0,val top:Int=0,val right:Int=480,val bottom:Int=800) {
+    fun contains(x:Int,y:Int)=x in left until right && y in top until bottom
+    fun clip(l:Int,t:Int,r:Int,b:Int):SkyArea? {
+        val v=SkyArea(maxOf(left,l),maxOf(top,t),minOf(right,r),minOf(bottom,b))
+        return v.takeIf {it.left<it.right && it.top<it.bottom}
+    }
+    // Exclude only genuine window-spanning system bars. Gesture insets are
+    // not occlusions. Their underlying application nodes remain actionable.
+    fun excludeBar(l:Int,t:Int,r:Int,b:Int,w:Int,h:Int):SkyArea=when {
+        l<=0 && r>=w && t==0 && b in 1..h/4 -> copy(top=maxOf(top,(b*800+h-1)/h))
+        l<=0 && r>=w && b==h && t in h*3/4 until h -> copy(bottom=minOf(bottom,t*800/h))
+        t<=0 && b>=h && l==0 && r in 1..w/4 -> copy(left=maxOf(left,(r*480+w-1)/w))
+        t<=0 && b>=h && r==w && l in w*3/4 until w -> copy(right=minOf(right,l*480/w))
+        else -> this
+    }
+}
+
 internal object SkyDeviceRules {
     private val sensitive=Regex("bank|wallet|authenticator|password|keychain|payment|alipay|permissioncontroller|packageinstaller",RegexOption.IGNORE_CASE)
     fun candidate(pkg:String,uid:Int,caller:Int):Boolean =
@@ -104,6 +122,23 @@ internal object SkyDeviceRules {
         return (top*800/height-6).coerceAtLeast(0)
     }
 
+    private val barType=Regex("""\b(?:mType|type)=(?:statusBars|navigationBars|ITYPE_STATUS_BAR|ITYPE_NAVIGATION_BAR)\b""",RegexOption.IGNORE_CASE)
+    fun visibleArea(displays:String,geo:Geometry,ime:Int):SkyArea {
+        var area=SkyArea(top=geo.top,bottom=minOf(geo.bottom,ime))
+        var recognized=false
+        for(line in displays.lineSequence()){
+            if(!barType.containsMatchIn(line))continue
+            if(line.contains("visible=false",true)){recognized=true;continue}
+            if(!line.contains("visible=true",true))continue
+            val bar=box(line.substringAfter("frame=",line.substringAfter("mFrame=",""))) ?: continue
+            recognized=true
+            area=area.excludeBar(bar.l,bar.t,bar.r,bar.b,geo.w,geo.h)
+        }
+        // Older dump formats cannot establish which parts belong to the system.
+        if(!recognized)area=area.copy(top=maxOf(41,area.top),bottom=minOf(753,area.bottom))
+        return area
+    }
+
     private val restricted=Regex("""删除|卸载|格式化|清空|付款|支付|转账|下单|购买|发布|发送|提交|授权|允许|登录|注销|\b(delete|uninstall|erase|pay|purchase|transfer|order now|send|submit|publish|allow|grant|sign in)\b""",RegexOption.IGNORE_CASE)
     fun restrictedTap(controls:String,x:Int,y:Int):Boolean {
         val row=Regex("""\w+ \[(\d+),(\d+),(\d+),(\d+)] (.+)""")
@@ -133,7 +168,6 @@ internal object SkyDeviceRules {
         require(width in 240..8192 && height in 240..8192)
         fun point(a:Int,b:Int):List<String>{
             require(a in 0..479 && b in 0..799){"坐标越界"}
-            require(b in 41..752 && a in 5..474){"不允许操作系统边缘"}
             require(b<keyboardTop){"目标被键盘遮挡，请先返回"}
             return listOf((a*(width-1)/479).toString(),(b*(height-1)/799).toString())
         }
@@ -173,7 +207,7 @@ internal class SkyDeviceBridge(preferLive:Boolean=true,private val viaSu:Boolean
     }
 
     private data class Snapshot(val caller:Int,val pkg:String,val uid:Int,val window:String,val w:Int,val h:Int,
-        val controls:String,val editor:Boolean,val appTop:Int,val keyboardTop:Int,val digest:ByteArray,val id:String=UUID.randomUUID().toString(),val at:Long=SystemClock.elapsedRealtime())
+        val controls:String,val editor:Boolean,val area:SkyArea,val digest:ByteArray,val id:String=UUID.randomUUID().toString(),val at:Long=SystemClock.elapsedRealtime())
     private val ticket=AtomicReference<Snapshot?>()
     @Volatile private var cancelled=false
     private val executing=AtomicReference<Snapshot?>()
@@ -224,15 +258,18 @@ internal class SkyDeviceBridge(preferLive:Boolean=true,private val viaSu:Boolean
         return SkyDeviceRules.focus(run(listOf("/system/bin/dumpsys","window","displays")),pkg,uid)
     }
     private val space=Regex("\\s+")
-    private val number=Regex("""\d+""")
+    private val number=Regex("""-?\d+""")
 
     private fun inspect(pkg:String,uid:Int,key:String,caller:Int,generation:Long):Snapshot {
         require(SkyDeviceRules.candidate(pkg,uid,caller))
         val displays=run(listOf("/system/bin/dumpsys","window","displays"))
         check(SkyDeviceRules.focus(displays,pkg,uid)==key){"前台窗口已改变"}
         val windows=run(listOf("/system/bin/dumpsys","window","windows"))
-        val (w,h,appTop,appBottom)=SkyDeviceRules.geometry(windows,key,pkg,uid)
-        val keyboard=minOf(appBottom,SkyDeviceRules.keyboardTop(displays,windows,h))
+        val geometry=SkyDeviceRules.geometry(windows,key,pkg,uid)
+        val (w,h)=geometry
+        fun currentArea(dump:String)=SkyDeviceRules.visibleArea(dump,geometry,SkyDeviceRules.keyboardTop(dump,windows,h))
+        val area=currentArea(displays)
+        val keyboard=area.bottom
         val raw=hierarchy(pkg,w,h,generation)
         check(raw.contains("<hierarchy") && raw.contains("</hierarchy>")){"暂时无法读取控件，请关闭其他自动化工具"}
         val parser=Xml.newPullParser()
@@ -260,15 +297,15 @@ internal class SkyDeviceBridge(preferLive:Boolean=true,private val viaSu:Boolean
             check(!sensitiveLabel.containsMatchIn(label)){"敏感页面，已停止"}
             if(lines.length>7800 || label.isBlank() && attr("clickable")!="true")continue
             val (l,t,r,b)=number.findAll(attr("bounds")).map {it.value.toInt()}.toList().takeIf {it.size==4} ?: continue
-            if(r<=l || b<=t || r>w || b>h || b*800/h>keyboard || t*800/h<appTop)continue
+            val visible=area.clip(l*480/w,t*800/h,r*480/w,b*800/h) ?: continue
             lines.append(if(attr("clickable")=="true")"button" else role).append(" [")
-                .append(l*480/w).append(',').append(t*800/h).append(',').append(r*480/w).append(',').append(b*800/h)
+                .append(visible.left).append(',').append(visible.top).append(',').append(visible.right).append(',').append(visible.bottom)
                 .append("] ").append(label).append('\n')
         }
         check(count>0 && run(listOf("/system/bin/dumpsys","window","displays")).let {
-            SkyDeviceRules.focus(it,pkg,uid)==key && minOf(appBottom,SkyDeviceRules.keyboardTop(it,windows,h))==keyboard
+            SkyDeviceRules.focus(it,pkg,uid)==key && currentArea(it)==area
         }){"窗口在观察时发生变化"}
-        return Snapshot(caller,pkg,uid,key,w,h,lines.toString(),editor,appTop,keyboard,MessageDigest.getInstance("SHA-256").digest(tree.toByteArray()))
+        return Snapshot(caller,pkg,uid,key,w,h,lines.toString(),editor,area,MessageDigest.getInstance("SHA-256").digest(tree.toByteArray()))
     }
     fun observe(pkg:String,uid:Int,window:String,caller:Int):String {
         val generation=epoch.get()
@@ -279,19 +316,20 @@ internal class SkyDeviceBridge(preferLive:Boolean=true,private val viaSu:Boolean
             ticket.compareAndSet(f,null)
             error("观察已中断")
         }
-        return JSONObject().put("editor",f.editor).put("live",liveConnected).put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.appTop).put("keyboardTop",f.keyboardTop).toString()
+        return JSONObject().put("editor",f.editor).put("live",liveConnected).put("frame",f.id).put("controls",f.controls).put("w",f.w).put("h",f.h).put("appTop",f.area.top).put("keyboardTop",f.area.bottom)
+            .put("appLeft",f.area.left).put("appRight",f.area.right).toString()
     }
     fun act(id:String,op:Int,x:Int,y:Int,endX:Int,endY:Int,text:String,caller:Int){
         val generation=epoch.get()
         val f=ticket.get()
         check(f!=null && f.caller==caller && f.id==id && !cancelled){"操作凭据已失效"}
-        if(op==1 || op==2)require(y>=f.appTop && (op!=2 || endY>=f.appTop)){"操作超出应用边界"}
-        val args=SkyDeviceRules.input(op,x,y,endX,endY,text,f.w,f.h,f.keyboardTop)
+        if(op==1 || op==2)require(f.area.contains(x,y) && (op!=2 || f.area.contains(endX,endY))){"操作超出应用边界"}
+        val args=SkyDeviceRules.input(op,x,y,endX,endY,text,f.w,f.h,f.area.bottom)
         check(executing.compareAndSet(null,f)){"已有动作正在执行"}
         try {
             check(ticket.compareAndSet(f,null)){"动作已中断"}
             val live=inspect(f.pkg,f.uid,f.window,caller,generation)
-            check(f.w==live.w && f.h==live.h && f.appTop==live.appTop && f.keyboardTop==live.keyboardTop &&
+            check(f.w==live.w && f.h==live.h && f.area==live.area &&
                 f.digest.contentEquals(live.digest) && f.editor==live.editor &&
                 SystemClock.elapsedRealtime()-f.at in 0..60000){skyStaleFrame}
             if(op==3)check(live.editor){"请先聚焦普通文本输入框"}

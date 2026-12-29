@@ -21,6 +21,18 @@ import org.json.JSONArray
 
 internal const val offlineModel = "本地助手"
 
+internal fun android.content.SharedPreferences.saveModelService(
+    url:String, id:String, choices:String, engine:ModelEngine
+) {
+    edit().putString("url",url).putString("model",id).putString("modelList",choices)
+        .putString("chatModel",id).putString("modelEngine",engine.name).apply()
+}
+
+internal fun android.content.SharedPreferences.clearModelService() {
+    edit().putString("url","").putString("model","").putString("modelList","")
+        .putString("chatModel",offlineModel).remove("modelEngine").apply()
+}
+
 internal class ModelSession : ViewModel() {
     private var sessionEndpoint = ""
     private var sessionKey = ""
@@ -47,11 +59,11 @@ internal class ModelSession : ViewModel() {
 @Composable
 internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives: String, selected: String,
     savedEngine: ModelEngine, session: ModelSession, onLocal: () -> Unit, onClear: () -> Unit,
-    onSave: (String, String, String, ModelEngine) -> Unit) {
+    guideEngine: ModelEngine? = null, onSave: (String, String, String, ModelEngine) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs=context.getSharedPreferences("studio",Context.MODE_PRIVATE)
     var suggest by pref(prefs,"chatSuggestions","开")
-    var remote by remember { mutableStateOf(selected != offlineModel) }
+    var remote by remember { mutableStateOf(guideEngine != null || selected != offlineModel) }
     var address by remember { mutableStateOf(endpoint) }
     var model by remember { mutableStateOf(defaultModel) }
     var otherModels by remember { mutableStateOf(alternatives) }
@@ -67,7 +79,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     val hasCodex = bundled || pack != null
     val download by CodexRuntime.status.collectAsState()
     var engine by remember(savedEngine, endpoint) {
-        mutableStateOf(if (endpoint.isBlank() && bundled) ModelEngine.Codex else savedEngine)
+        mutableStateOf(guideEngine ?: if (endpoint.isBlank() && bundled) ModelEngine.Codex else savedEngine)
     }
 
     fun serviceUrl() = if(engine == ModelEngine.Codex) codexBaseUrl(address) else chatEndpoint(address)
@@ -110,15 +122,15 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
         }
     }
 
-    SettingsSection("服务提供方"){
+    if (guideEngine == null) SettingsSection("服务提供方"){
         top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=offlineModel,selected=!remote,
             summary="离线处理项目文件、构建和安装指令",enabled=!busy,onClick={remote=false;feedback=""})
         top.yukonga.miuix.kmp.preference.RadioButtonPreference(title="远程模型",selected=remote,
             enabled=!busy,onClick={remote=true;feedback=""})
     }
     PanelExpansion(remote){Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-        SettingsSection("对话引擎"){
-            ModelEngine.entries.forEach { option ->
+        if (guideEngine == null || guideEngine == ModelEngine.Codex && !bundled) SettingsSection("对话引擎"){
+            if (guideEngine == null) ModelEngine.entries.forEach { option ->
                 top.yukonga.miuix.kmp.preference.RadioButtonPreference(
                     title=option.title,selected=engine==option,enabled=!busy && (option!=ModelEngine.Codex || hasCodex),
                     summary=when(option) {
@@ -156,19 +168,19 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     enabled=!busy,singleLine=true,label="API 密钥（可选）",visualTransformation=PasswordVisualTransformation(),
                     keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
             }
-            ToggleRow("在此设备加密保存密钥",persist,enabled=!busy){persist=it}
+            ToggleRow(if(guideEngine!=null)"加密保存密钥" else "在此设备加密保存密钥",persist,enabled=!busy){persist=it}
         }
-        SettingsSection("输入联想"){
+        if (guideEngine == null) SettingsSection("输入联想"){
             ToggleRow("使用当前模型联想",suggest=="开",enabled=!busy){suggest=if(it)"开" else "关"}
-            SettingsInfo("灰字预览","停顿输入或任务完成时，会将未发送的短草稿和最近一轮的请求、回复片段发给模型服务，可能产生费用。点灰字采纳。")
+            SettingsInfo("灰字预览","停顿输入或任务完成时，会将未发送的短草稿和最近一轮的请求、回复片段发给模型服务，可能产生费用。点右侧按钮填入。")
         }
         SettingsSection("模型"){
             SettingsForm {
                 AideInput(model,{model=it;feedback=""},enabled=!busy,label="默认模型 ID")
-                AideInput(otherModels,{otherModels=it;feedback=""},enabled=!busy,label="快捷切换的模型（每行一个）",maxLines=8)
+                if (guideEngine == null) AideInput(otherModels,{otherModels=it;feedback=""},enabled=!busy,label="快捷切换的模型（每行一个）",maxLines=8)
             }
             val levels=listOf("")+options
-            top.yukonga.miuix.kmp.preference.WindowDropdownPreference(
+            if (guideEngine == null || options.isNotEmpty() && normalized.isNotBlank() && target.isNotBlank()) top.yukonga.miuix.kmp.preference.WindowDropdownPreference(
                 title="推理强度",items=levels.map(::effortLabel),
                 selectedIndex=levels.indexOf(selectedEffort.orEmpty()),
                 enabled=!busy && normalized.isNotBlank() && options.isNotEmpty(),
@@ -178,8 +190,17 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     advertisedEfforts(capabilities,target)==null->"未声明支持的档位，默认由服务决定"
                     else->"只应用于此模型的对话"
                 },onSelectedIndexChange={draftEffort=levels[it];feedback=""})
-            SettingsAction("获取模型列表",enabled=!busy && address.isNotBlank()){online(true)}
-            SettingsAction("测试连接",enabled=!busy && address.isNotBlank() && model.isNotBlank()){online(false)}
+            val ready = !busy && address.isNotBlank()
+            if (guideEngine == null) {
+                SettingsAction("获取模型列表",enabled=ready){online(true)}
+                SettingsAction("测试连接",enabled=ready && model.isNotBlank()){online(false)}
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=12.dp),
+                    horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    WorkbenchButton({online(true)},Modifier.weight(1f),enabled=ready) { Text("获取模型") }
+                    WorkbenchButton({online(false)},Modifier.weight(1f),enabled=ready && model.isNotBlank()) { Text("测试连接") }
+                }
+            }
         }
     }}
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -200,8 +221,9 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
             } else onLocal()
             feedback = if (remote) "已保存，当前使用 " + model.trim() else "已使用本地助手"
         } catch (e: Exception) { feedback = e.localizedMessage ?: "保存失败" }
-    }, enabled = !busy,emphasis=WorkbenchEmphasis.Primary) { Text("保存模型配置") }
-    if (endpoint.isNotEmpty()) SettingsCard {
+    }, modifier=if (guideEngine == null) Modifier else Modifier.fillMaxWidth(), enabled = !busy,
+        emphasis=WorkbenchEmphasis.Primary) { Text(if (guideEngine == null) "保存模型配置" else "保存并使用") }
+    if (guideEngine == null && endpoint.isNotEmpty()) SettingsCard {
         SettingsAction("移除远程配置",enabled=!busy){confirmClear=true}
     }
     DialogWhen(confirmClear){WorkspaceDialog(onDismissRequest = { confirmClear = false },

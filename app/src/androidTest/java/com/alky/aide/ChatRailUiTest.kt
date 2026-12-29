@@ -51,7 +51,7 @@ class ChatRailUiTest {
                     val amount=1400L+(i*3389L)%9300
                     val parts=TokenParts(amount*3,(i*1267L)%22000,1820+i*80L,(i*1707L)%9500)
                     saved.putString(timeline.turnKey(length),"turn-$i")
-                    saved.putString("tokens.turn-$i",TurnUsage(parts,ContextUsage(parts.total,128000),false).encode())
+                    saved.putString("tokens.turn-$i",TurnUsage(parts,ContextUsage(parts.total,128000,parts=parts,cacheReported=true),false).encode())
                 }
                 if(vary){
                     append("你 · ${i+1} · 检查模块 ${i+1} 的构建配置")
@@ -105,12 +105,29 @@ class ChatRailUiTest {
             ui.onNodeWithContentDescription("回到底部").assertIsDisplayed()
             expand()
             ui.onNodeWithText("上下文窗口").assertIsDisplayed()
+            ui.onNodeWithText("对话累计").assertIsDisplayed()
+            ui.waitUntil(5000){ui.onAllNodesWithText("37.3%").fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("2.17M").assertIsDisplayed()
+            ui.onNodeWithText("1.65M").assertIsDisplayed()
+            ui.onNodeWithText("526,690").assertIsDisplayed()
+            ui.onNodeWithText("39,159 / 128,000").assertIsDisplayed()
+            capture("overview")
             rail.performSemanticsAction(SemanticsActions.SetProgress){assertTrue(it(30f))}
             ui.onNodeWithText("第 31 轮").assertIsDisplayed()
+            ui.onNodeWithText("34.6%").assertIsDisplayed()
+            ui.onNodeWithText("46,220").assertIsDisplayed()
+            ui.onNodeWithText("7,930").assertIsDisplayed()
+            ui.onNodeWithText("54,150 / 128,000").assertIsDisplayed()
             capture("heat")
             ui.waitUntil(4000){ui.onAllNodesWithText("128,000",substring=true).fetchSemanticsNodes().isNotEmpty()}
             rail.performTouchInput {click(Offset(centerX,1f))}
+            ui.onNodeWithText("0.0%").assertIsDisplayed()
+            ui.onNodeWithText("第 1 轮").performClick()
+            ui.onNodeWithText("对话累计").assertIsDisplayed()
+            rail.performTouchInput {click(Offset(centerX,1f))}
             ui.onNodeWithText("第 1 轮").assertIsDisplayed()
+            rail.performTouchInput {click(Offset(centerX,1f))}
+            ui.onNodeWithText("对话累计").assertIsDisplayed()
             ui.onNodeWithContentDescription("收起时间线").performClick()
             ui.onNodeWithText("上下文窗口").assertDoesNotExist()
             ui.onNodeWithContentDescription("回到底部").performClick()
@@ -125,11 +142,33 @@ class ChatRailUiTest {
             rail.performSemanticsAction(SemanticsActions.SetProgress){assertTrue(it(30f))}
             capture("night")
             ui.waitUntil(4000){ui.onAllNodesWithText("缓存命中").fetchSemanticsNodes().isNotEmpty()}
-            val stats=TurnUsage(TokenParts(98765,12,380,22),ContextUsage(99179,128000),false)
+            val counts=TokenParts(98765,12,380,22)
+            val stats=TurnUsage(counts,ContextUsage(99179,128000,parts=counts,cacheReported=true),false)
             timeline.saveUsage("turn-30",stats)
-            ui.waitUntil(4000){ui.onAllNodesWithText("98,765").fetchSemanticsNodes().isNotEmpty()}
+            ui.waitUntil(4000){ui.onAllNodesWithText("98,777").fetchSemanticsNodes().isNotEmpty()}
             rail.performTouchInput {swipe(Offset(2f,centerY),Offset(width+45f,centerY),320)}
             ui.onNodeWithText("上下文窗口").assertDoesNotExist()
+        }
+    }
+
+    @Test fun directTouchOpensOverviewAndScrollingReleasesTheSelection(){
+        history(dark=true,turns=7).use {
+            val list=ui.onNode(hasScrollToIndexAction())
+            rail.performTouchInput {click(Offset(centerX,1f))}
+            ui.waitUntil(5000){ui.onAllNodesWithText("缓存命中").fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("对话累计").assertIsDisplayed()
+            ui.onNodeWithContentDescription("回到底部").assertDoesNotExist()
+            capture("overview-dark")
+            rail.performTouchInput {click(Offset(centerX,1f))}
+            ui.onNodeWithText("第 1 轮").assertIsDisplayed()
+            // The floating composer covers the very bottom of the list.
+            list.performTouchInput {swipe(Offset(centerX,height*.55f),Offset(centerX,height*.25f),330)}
+            ui.onNodeWithText("对话累计").assertIsDisplayed()
+            rail.performTouchInput {click(Offset(centerX,1f))}
+            ui.onNodeWithText("第 1 轮").assertIsDisplayed()
+            ui.onNodeWithContentDescription("收起时间线").performClick()
+            rail.performClick()
+            ui.onNodeWithText("对话累计").assertIsDisplayed()
         }
     }
 
@@ -148,12 +187,37 @@ class ChatRailUiTest {
         }
     }
 
+    @Test fun nativePartialOverviewAndMissingTurnDoNotBorrowDetails(){
+        history(turns=3).use {
+            prefs.edit().remove("tokens.turn-2").commit()
+            val values=mutableListOf<TurnUsage>()
+            val meter=TurnMeter(null,values::add)
+            meter.record(ContextUsage(105,parts=TokenParts(25,75,5),cacheReported=true))
+            meter.record(ContextUsage(20,parts=TokenParts(input=15,output=5)))
+            timeline.saveUsage("turn-1",values.last())
+            rail.performClick()
+            ui.waitUntil(5000){ui.onAllNodesWithText("命中率·部分").fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("最近请求").assertIsDisplayed()
+            ui.onNodeWithText("1.7%").assertIsDisplayed()
+            rail.performSemanticsAction(SemanticsActions.SetProgress){assertTrue(it(1f))}
+            ui.onNodeWithText("本轮末次请求").assertIsDisplayed()
+            ui.onNodeWithText("75.0%").assertIsDisplayed()
+            ui.onNodeWithText("115").assertIsDisplayed()
+            capture("partial-coverage")
+            rail.performSemanticsAction(SemanticsActions.SetProgress){assertTrue(it(2f))}
+            ui.onNodeWithText("本轮没有用量记录").assertIsDisplayed()
+            ui.onNodeWithText("暂无用量").assertIsDisplayed()
+            ui.onNodeWithText("75.0%").assertDoesNotExist()
+        }
+    }
+
     @Test fun missingUsageIsNotZeroAndAccessibilityCanSeek(){
         history(record=false,turns=7).use {
             rail.performClick()
-            ui.onNodeWithText("本轮没有用量记录").assertIsDisplayed()
+            ui.waitUntil(5000){ui.onAllNodesWithText("此对话暂无用量记录").fetchSemanticsNodes().isNotEmpty()}
             rail.performSemanticsAction(SemanticsActions.SetProgress){assertTrue(it(0f))}
             ui.onNodeWithText("第 1 轮").assertIsDisplayed()
+            ui.onNodeWithText("本轮没有用量记录").assertIsDisplayed()
             ui.onNodeWithText("输入").assertDoesNotExist()
             ui.onNodeWithContentDescription("收起时间线").performClick()
             capture("first")

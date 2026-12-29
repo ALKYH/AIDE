@@ -19,7 +19,7 @@ internal data class SkyQuickTap(val label:String,val count:Int){
             .filter {it[5].equals(label,true)}.singleOrNull() ?: return null
         val x=(m[1].toInt()+m[3].toInt())/2
         val y=(m[2].toInt()+m[4].toInt())/2
-        if(!label.equals(SkyDeviceRules.buttonAt(frame.controls,x,y),true) ||
+        if(!frame.area.contains(x,y) || !label.equals(SkyDeviceRules.buttonAt(frame.controls,x,y),true) ||
             SkyDeviceRules.restrictedTap(frame.controls,x,y))return null
         return JSONObject().put("frame",frame.id).put("x",x).put("y",y)
     }

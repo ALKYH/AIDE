@@ -80,6 +80,7 @@ private fun toolStateLabel(state:String,pending:Boolean)=when(state){
     "running"->if(pending)"待审批" else "执行中"
     "ok"->"已完成"
     "failed"->"失败"
+    "recorded"->"历史记录"
     else->"已停止"
 }
 
@@ -157,7 +158,7 @@ internal fun resultTint(progress:Float):Float {
     val detail=animateFloatAsState(if(expanded)1f else 0f,tween(if(expanded)360 else 290),label="工具详情")
     val showingDetail by remember {derivedStateOf {detail.value>.12f}}
     val output=when {
-        arriving && outcome!="running"->record.optString("arguments").ifBlank {"正在执行 $name"}
+        arriving && outcome!="running"->record.optString("arguments").ifBlank {if(name==phoneTool)phonePreparing else "正在执行 $name"}
         running || expanded || showingDetail->toolOutput(timeline,id,record)
         else->record.optString("detail")
     }
@@ -190,7 +191,7 @@ internal fun resultTint(progress:Float):Float {
     val unfold=remember(entry){derivedStateOf {
         FastOutSlowInEasing.transform((entry.value*1.12f).coerceAtMost(1f))
     }}
-    Box(Modifier.fillMaxWidth().padding(vertical=4.dp).bringIntoViewRequester(reveal)
+    Column(Modifier.fillMaxWidth().padding(vertical=4.dp).bringIntoViewRequester(reveal)
         .then(if(fresh)Modifier.onPlaced {placed=true} else Modifier)){
         val base=if(nested)colors.surface else colors.surfaceContainerLow
         Card(Modifier.fillMaxWidth().layout {measurable,limits->
@@ -279,5 +280,13 @@ internal fun resultTint(progress:Float):Float {
                 Spacer(Modifier.height(10.dp))
             }
         }
+        if(name==phoneTool && !running)PhoneNote(record.optString("noteId"))
+    }
+}
+
+@Composable internal fun PhoneNote(id:String){
+    ChatSlot(id.takeIf {it.isNotBlank()}){noteId->
+        val ctx=androidx.compose.ui.platform.LocalContext.current
+        MenuRow("file","打开资料笔记","离线阅读 · 查看来源 · 导出"){ResearchFiles.open(ctx,noteId)}
     }
 }

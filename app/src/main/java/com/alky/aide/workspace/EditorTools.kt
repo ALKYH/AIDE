@@ -58,28 +58,32 @@ internal fun selectedMatch(source:String,start:Int,hits:List<SourceIssue>):Int {
     var query by rememberSaveable {mutableStateOf(initialQuery)}
     var replacement by rememberSaveable {mutableStateOf("")}
     val lineMode=action=="跳至行"
-    val lines=remember(source){source.lines()}
+    val lineCount=remember(source,lineMode){if(lineMode)source.lineSequence().count() else 0}
     val target=query.toIntOrNull()
     val hits=remember(source,query){if(lineMode || query.isBlank())emptyList() else findInText(path,source,query,1000)}
     var selected by rememberSaveable {mutableIntStateOf(selectedMatch(source,selectionStart,hits))}
     val index=selected.coerceIn(-1,(hits.size-1).coerceAtLeast(0))
     val hit=hits.getOrNull(index)
     WorkspaceDialog(onDismissRequest=close,title=action,text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Field(query,{query=it;selected=0},if(lineMode)"行号（1–${lines.size}）" else "查找文本")
+        AideInput(query,{query=it;selected=0},label=if(lineMode)"行号（1–$lineCount）" else "查找文本",
+            icon=if(lineMode)"code" else "search",clearable=true,
+            keyboardType=if(lineMode)androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text)
         if(!lineMode){
-            Field(replacement,{replacement=it},"替换为")
+            AideInput(replacement,{replacement=it},label="替换为",icon="diff",clearable=true)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                Text(if(index<0)"选区不在结果中" else if(hit==null)"0 处匹配" else "${index+1} / ${hits.size} · 第 ${hit.line} 行",Modifier.weight(1f))
+                Text(if(index<0)"选区不在结果中" else if(hit==null)"0 处匹配" else "${index+1} / ${hits.size} · 第 ${hit.line} 行",Modifier.weight(1f),style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 ActionIcon("back","上一处",index>0){selected=index-1}
                 ActionIcon("right","下一处",index+1<hits.size){selected=index+1}
             }
-            if(hit!=null) Text(hit.message,style=MaterialTheme.typography.bodySmall)
+            if(hit!=null)WorkspaceSurface {
+                Box(Modifier.padding(12.dp)){MatchPreview(hit.message,query)}
+            }
         }
     }},confirmButton={WorkbenchButton({
         val issue=if(lineMode)SourceIssue(path,requireNotNull(target),1,"") else requireNotNull(hit)
         close();jump(issue)
-    },enabled=if(lineMode)target!=null && target in 1..lines.size else hit!=null){Text("定位")}},
-    dismissButton={Row{
+    },enabled=if(lineMode)target!=null && target in 1..lineCount else hit!=null){Text("定位")}},
+    dismissButton={Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         WorkbenchButton(close){Text("取消")}
         if(!lineMode)WorkbenchButton({
             if(hit!=null){

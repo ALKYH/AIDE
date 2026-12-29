@@ -35,7 +35,8 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
     val engine = remember(ctx, project) { AgentPython(ctx, project) }
     val library = remember(ctx) { PythonExtensions(ctx) }
     val engineChoice by pref(settings, "pythonEngine", "自动")
-    var installed by remember { mutableStateOf(false) }
+    var installedVersion by remember { mutableStateOf<String?>(null) }
+    val installed = installedVersion != null
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     var toolReceipt by remember(project) { mutableStateOf("") }
@@ -58,11 +59,12 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
     LaunchedEffect(revision, project) {
         try {
             val status = withContext(Dispatchers.IO) {
-                val present = runCatching { CPython.installed(ctx) }
-                if (present.getOrNull() == true) PythonInstaller.clear(ctx)
+                val present = runCatching { CPython.installedVersion(ctx) }
+                // While upgrading, the system installer may still need the staged APK.
+                if (present.getOrNull() == CPython.version) PythonInstaller.clear(ctx)
                 present to library.catalog.map { BundleState(it, library.present(it), library.installed(it), library.enabled(it)) }
             }
-            installed = status.first.getOrDefault(false)
+            installedVersion = status.first.getOrNull()
             status.first.exceptionOrNull()?.let { notice = it.localizedMessage.orEmpty() }
             bundles = status.second
             val data = engine.storage { PythonModules.names(it.libraries()) to it.tools() }
@@ -105,7 +107,7 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
     }
     val apk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> prepare(uri) } }
     SettingsSection("运行组件") {
-        SettingsInfo(if (installed) "CPython " + CPython.version else "内置 MicroPython",
+        SettingsInfo(if (installed) "CPython $installedVersion" else "内置 MicroPython",
             when {
                 !installed && engineChoice == "CPython" -> "当前指定 CPython，安装后可执行。"
                 installed && engineChoice == "MicroPython" -> "当前仍使用 MicroPython，返回上级切换运行引擎。"
@@ -116,9 +118,12 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
             SettingsAction("管理组件", "在系统应用信息中查看占用或卸载", !busy) {
                 ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + CPython.pkg)))
             }
-        } else {
-            SettingsAction("下载并安装 CPython", "约 9 MiB · GitHub 与镜像 · 验证签名", !busy && PythonInstaller.abi != null) { prepare(null) }
-            SettingsAction("从本地安装组件", "选择与 AIDE 签名一致的 APK", !busy) { apk.launch(arrayOf("*/*")) }
+        }
+        if (installedVersion != CPython.version) {
+            val label = if (installed) "更新至 CPython ${CPython.version}" else "下载并安装 CPython"
+            SettingsAction(label, "约 9 MiB · GitHub 与镜像 · 验证签名", !busy && PythonInstaller.abi != null) { prepare(null) }
+            SettingsAction(if (installed) "从本地更新组件" else "从本地安装组件",
+                "选择与 AIDE 签名一致的 ${CPython.version} APK", !busy) { apk.launch(arrayOf("*/*")) }
         }
         if (busy || notice.isNotBlank()) SettingsInfo(if (busy) "正在处理…" else "操作结果", if (busy) "请保持此页面打开" else notice)
     }

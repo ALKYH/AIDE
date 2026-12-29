@@ -10,6 +10,21 @@ import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
 
 class SkyApiTest {
+    @Test fun parentContextStaysInUserDataAcrossReplanningAndImageFallback(){
+        val parent=PhoneParent(SkyBinding("project","thread"),"你 · 沿用薄荷色\n助手 · 明白")
+        for(only in listOf(true,false)){
+            val frame=SkyFrame("new",if(only)"" else "/9j/"+"a".repeat(80),"button [0,0,22,32] Open",only)
+            val original=JSONArray().put(msg("system","device")).put(skyInitialRequest("查看",frame))
+            val scoped=parent.scope(original)
+            val messages=skyChatRequest("test",scoped,setOf(SkyTool.Observe.wire)).getJSONArray("messages")
+            assertEquals("device",messages.getJSONObject(0).getString("content"))
+            assertTrue(messages.getJSONObject(1).toString().contains("薄荷色"))
+            assertEquals(scoped.toString(),parent.scope(original).toString())
+            assertFalse(original.toString().contains("薄荷色"))
+            if(!only)assertEquals(3,messages.getJSONObject(1).getJSONArray("content").length())
+        }
+    }
+
     @Test fun planningDoesNotAdvertisePerStepCallsOrLeakClientFlags(){
         val system=msg("system","device").put("aidePlanOnly",true)
         val first=JSONArray().put(system).put(skyInitialRequest("查询",SkyFrame("id","/9j/xyz","")))

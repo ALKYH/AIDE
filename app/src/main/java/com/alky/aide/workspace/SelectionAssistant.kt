@@ -2,7 +2,6 @@ package com.alky.aide
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -167,15 +166,14 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
         SelectionReviewPane(path,state.action,review,font,state.running || busy,state.error,::decide,::finish)
     }else editor {
         PanelExpansion((readable && selected!=null) || state!=null || notice.isNotBlank()){
-            Surface(Modifier.fillMaxWidth().padding(top=6.dp),shape=RoundedCornerShape(18.dp),
-                color=MaterialTheme.colorScheme.surfaceContainer){
+            WorkspaceSurface(Modifier.padding(top=WorkbenchGap)){
                 when {
                     state!=null->SelectionPanel(state,busy,run={generate(state)},close=::finish,settings={configure=true},follow={
                         followUp(state.target,state.reply)
                         finish()
                     })
                     notice.isNotBlank()->Row(Modifier.padding(start=14.dp),verticalAlignment=Alignment.CenterVertically){
-                        Text(notice,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        Text(notice,Modifier.weight(1f),style=workspaceBody())
                         ActionIcon("close","关闭提示"){notice=""}
                     }
                     else->Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -188,7 +186,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
                                     SelectionAction.Refactor->"skill"
                                 },17)
                                 Spacer(Modifier.width(6.dp))
-                                Text(action.label,maxLines=1)
+                                Text(action.label,maxLines=1,style=workspaceBody())
                             }
                         }
                     }
@@ -219,7 +217,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
             Glyph("skill",17,tint=colors.primary)
             Spacer(Modifier.width(6.dp))
             Text(if(session.running)"正在"+session.action.label+"选区…" else "选区"+session.action.label,
-                Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Modifier.weight(1f),style=workspaceBody(),color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(session.running)ActionIcon("stop","停止生成",onClick=close)
             else {
                 if(session.error.isNotEmpty()){

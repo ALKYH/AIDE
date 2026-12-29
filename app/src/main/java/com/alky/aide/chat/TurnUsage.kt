@@ -7,7 +7,9 @@ import org.json.JSONObject
 internal data class TokenParts(
     val input:Long=0, val cached:Long=0, val output:Long=0, val reasoning:Long=0, val other:Long=0
 ){
-    val total get()=input+cached+output+reasoning+other
+    val prompt get()=input+cached
+    val completion get()=output+reasoning
+    val total get()=prompt+completion+other
     operator fun plus(b:TokenParts)=TokenParts(input+b.input,cached+b.cached,output+b.output,
         reasoning+b.reasoning,other+b.other)
 
@@ -33,11 +35,27 @@ internal fun codexUsage(usage:JSONObject):ContextUsage? {
         cacheReported=cached in 0..input && input<=total)
 }
 
-internal data class TurnUsage(val parts:TokenParts, val last:ContextUsage, val estimated:Boolean) {
+/** The denominator only includes inputs for which the server actually reported cache usage. */
+internal data class CacheCoverage(val input:Long=0,val hits:Long=0,val partial:Boolean=false) {
+    val rate get()=if(input>0)hits.toDouble()/input else null
+    operator fun plus(b:CacheCoverage)=CacheCoverage(input+b.input,hits+b.hits,partial || b.partial)
+
+    companion object {
+        fun from(request:ContextUsage):CacheCoverage {
+            val p=request.parts
+            if(p==null || request.estimated || !request.cacheReported)return CacheCoverage(partial=true)
+            return CacheCoverage(p.prompt,p.cached)
+        }
+    }
+}
+
+internal data class TurnUsage(val parts:TokenParts, val last:ContextUsage, val estimated:Boolean,
+    val coverage:CacheCoverage=CacheCoverage.from(last)) {
     // Store numbers only. No prompt, model URL or session identifiers.
     fun encode():String=with(parts){
         JSONArray().put(input).put(cached).put(output).put(reasoning).put(other)
-            .put(last.used).put(last.capacity ?: 0L).put(last.estimated).put(estimated).toString()
+            .put(last.used).put(last.capacity ?: 0L).put(last.estimated).put(estimated)
+            .put(coverage.input).put(coverage.hits).put(coverage.partial).toString()
     }
 
     companion object {
@@ -49,7 +67,11 @@ internal data class TurnUsage(val parts:TokenParts, val last:ContextUsage, val e
                 val parts=TokenParts(count(0),count(1),count(2),count(3),count(4))
                 val last=ContextUsage(count(5),count(6).takeIf {it>0},data.getBoolean(7))
                 require(last.used<=parts.total)
-                TurnUsage(parts,last,data.getBoolean(8))
+                // Legacy records saved the hit count but omitted the reporting status.
+                val coverage=if(data.length()==9)CacheCoverage(partial=true) else
+                    CacheCoverage(count(9),count(10),data.getBoolean(11))
+                require(coverage.input<=parts.prompt && coverage.hits<=minOf(coverage.input,parts.cached))
+                TurnUsage(parts,last,data.getBoolean(8),coverage)
             }.getOrNull()
         }
     }
@@ -58,6 +80,7 @@ internal data class TurnUsage(val parts:TokenParts, val last:ContextUsage, val e
 /** One accumulator per user turn, including all model requests after tool results. */
 internal class TurnMeter(private val capacity:Long?,private val save:(TurnUsage)->Unit) {
     private var sum=TokenParts()
+    private var coverage=CacheCoverage()
     private var estimated=false
     private var previous:Long?=null
 
@@ -72,6 +95,8 @@ internal class TurnMeter(private val capacity:Long?,private val save:(TurnUsage)
         val parts=value.parts ?: TokenParts(other=value.used)
         sum+=parts.copy(other=parts.other+(delta-value.used).coerceAtLeast(0))
         estimated=estimated || value.estimated
-        save(TurnUsage(sum,value.copy(capacity=value.capacity ?: capacity),estimated))
+        coverage+=CacheCoverage.from(value)
+        if(delta>value.used)coverage=coverage.copy(partial=true)
+        save(TurnUsage(sum,value.copy(capacity=value.capacity ?: capacity),estimated,coverage))
     }
 }

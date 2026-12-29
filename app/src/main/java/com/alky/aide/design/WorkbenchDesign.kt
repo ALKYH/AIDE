@@ -78,7 +78,9 @@ internal val LocalButtonEmphasis=staticCompositionLocalOf {WorkbenchEmphasis.Qui
     val tint = androidx.compose.animation.animateColorAsState(
         if (prominent && enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = if (enabled) 1f else .38f),
         androidx.compose.animation.core.tween(155), label = "图标可用状态").value
-    IconButton(click, modifier = if (enabled) Modifier else Modifier.semantics { disabled() },
+    // Miuix drops clickable semantics when disabled. Keep the glyph label and
+    // disabled state on the same accessibility node, including the full target.
+    IconButton(click, modifier = if (enabled) Modifier else Modifier.semantics(mergeDescendants = true) { disabled() },
         enabled = enabled, backgroundColor = background, minWidth = 48.dp, minHeight = 48.dp) {
         Glyph(icon, description = label, tint = tint)
     }
@@ -101,15 +103,15 @@ internal data class WorkbenchChoice(val label: String, val enabled: Boolean = tr
     }
 }
 
-@Composable internal fun WorkspacePanelHeader(title:String,detail:String?,actions:@Composable RowScope.()->Unit){
-    val colors=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-    val styles=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles
-    Row(Modifier.fillMaxWidth().padding(start=16.dp,end=6.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f).padding(end=8.dp,top=4.dp,bottom=4.dp)){
-            androidx.compose.material3.Text(title,style=styles.subtitle,color=colors.onSurface,maxLines=1,
-                modifier=Modifier.semantics {heading()})
-            if(!detail.isNullOrBlank())androidx.compose.material3.Text(detail,style=styles.footnote1,
-                color=colors.onSurfaceVariantSummary,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+@Composable internal fun WorkspacePanelHeader(title:String,detail:String?,icon:String?=null,actions:@Composable RowScope.()->Unit){
+    val colors=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(start=WorkbenchGutter,end=4.dp).heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
+        if(icon!=null)WorkspaceIcon(icon,Modifier.padding(end=10.dp))
+        Column(Modifier.weight(1f).padding(end=6.dp,top=5.dp,bottom=5.dp)){
+            androidx.compose.material3.Text(title,style=workspaceTitle(),color=colors.onSurface,maxLines=1,
+                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,modifier=Modifier.semantics {heading()})
+            if(!detail.isNullOrBlank())androidx.compose.material3.Text(detail,style=workspaceMeta(),
+                color=colors.onSurfaceVariant,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         actions()
     }

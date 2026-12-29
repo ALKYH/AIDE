@@ -18,18 +18,27 @@ import kotlin.coroutines.resumeWithException
 
 internal object CPython {
     const val pkg = "com.alky.aide.python"
-    const val version = "3.13.16-1"
-    private val service = ComponentName(pkg, "$pkg.PythonService")
+    const val version = "3.13.16-2"
+    private val service by lazy { ComponentName(pkg, "$pkg.PythonService") }
 
-    fun installed(ctx: Context): Boolean {
+    fun isCurrent(code: Long, name: String?) = code == 2L && name == version
+
+    // Both releases speak the same Binder protocol. Only offer the current APK for installation.
+    fun isSupported(code: Long, name: String?) =
+        isCurrent(code, name) || (code == 1L && name == "3.13.16-1")
+
+    fun installed(ctx: Context): Boolean = installedVersion(ctx) != null
+
+    fun installedVersion(ctx: Context): String? {
         val pm = ctx.packageManager
         return try {
             val info = pm.getServiceInfo(service, 0)
+            val app = pm.getPackageInfo(pkg, 0)
             check(pm.checkSignatures(ctx.packageName, pkg) == PackageManager.SIGNATURE_MATCH &&
                 info.flags and ServiceInfo.FLAG_ISOLATED_PROCESS != 0 && info.permission == "$pkg.RUN" &&
-                pm.getPackageInfo(pkg, 0).longVersionCode == 1L) { "CPython 组件签名、版本或隔离配置不匹配" }
-            true
-        } catch (_: PackageManager.NameNotFoundException) { false }
+                isSupported(app.longVersionCode, app.versionName)) { "CPython 组件签名、版本或隔离配置不匹配" }
+            app.versionName
+        } catch (_: PackageManager.NameNotFoundException) { null }
     }
 
     fun selected(ctx: Context, prefs: SharedPreferences): Boolean =

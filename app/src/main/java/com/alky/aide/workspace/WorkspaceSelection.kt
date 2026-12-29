@@ -12,7 +12,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -80,19 +79,20 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
             current.purpose==SelectionPurpose.Attach && current.initial.isNotEmpty())
         val latestAccept by rememberUpdatedState(accept)
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).then(background)
-            .padding(horizontal=WorkbenchGutter).padding(bottom=WorkbenchGap),
+            .padding(horizontal=workspaceGutter()).padding(bottom=WorkbenchGap),
             verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             Row(Modifier.fillMaxWidth().heightIn(min=ProjectBarHeight),verticalAlignment=Alignment.CenterVertically){
                 ActionIcon("close","取消选择",!adding || !current.reading){current.cancel()}
                 Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
-                    Text(if(adding)"添加监控文件" else if(injecting)"选择文件加入对话" else "选择工作区文件",style=chatBody().copy(fontWeight=FontWeight.SemiBold),color=colors.onSurface)
+                    Text(if(adding)"添加监控文件" else if(injecting)"选择文件加入对话" else "选择工作区文件",
+                        style=workspaceTitle(),color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
                     ChatSwap(when{
                         current.reading->"正在检查文件…"
                         current.paths.isEmpty() && adding->"仅记录位置，不发送内容"
                         current.paths.isEmpty() && injecting->"仅将所选文本加入草稿"
                         current.paths.isEmpty()->"可跨目录多选文本文件"
                         else->"已选 "+current.paths.size+" 个文件"
-                    },align=Alignment.Center){Text(it,style=chatLabel(),color=colors.onSurfaceVariantSummary)}
+                    },align=Alignment.Center){Text(it,style=workspaceMeta(),color=colors.onSurfaceVariantSummary,maxLines=1,overflow=TextOverflow.Ellipsis)}
                 }
                 WorkbenchIcon("check","确认选择",ready,prominent=true){
                     if(!ready || current.reading)return@WorkbenchIcon
@@ -130,7 +130,7 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
             }
             ChatSlot(current.error.takeIf {it.isNotEmpty()}){error->
                 Text(error,Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer,RoundedCornerShape(14.dp))
-                    .padding(horizontal=14.dp,vertical=10.dp),style=chatLabel(),color=MaterialTheme.colorScheme.onErrorContainer,
+                    .padding(horizontal=14.dp,vertical=10.dp),style=workspaceMeta(),color=MaterialTheme.colorScheme.onErrorContainer,
                     maxLines=3,overflow=TextOverflow.Ellipsis)
             }
             val visit:(String)->Unit={current.directory=it}
@@ -147,9 +147,9 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
                         val filtered=remember(members,query){if(query.isBlank())members else members.filter {it.contains(query,true)}}
                         Column(Modifier.fillMaxSize().backPreview(back)){
                             if(members.size>6)AideInput(query,{query=it},Modifier.fillMaxWidth().padding(bottom=6.dp),
-                                hint="筛选监控文件",clearable=true)
+                                hint="筛选监控文件",icon="search",clearable=true)
                             LazyColumn(Modifier.fillMaxSize()){
-                                if(filtered.isEmpty())item {SettingsInfo("没有匹配的文件","可尝试更短的名称","search")}
+                                if(filtered.isEmpty())item {WorkspaceEmpty("search","没有匹配的文件","可尝试更短的名称")}
                                 items(filtered,key={it}){path->
                                     DeviceRow("file",path.substringAfterLast('/'),path.deviceParent().deviceLabel(emptyMap()),
                                         false,checked=current.contains(path),enabled=!current.reading){current.toggle(path)}

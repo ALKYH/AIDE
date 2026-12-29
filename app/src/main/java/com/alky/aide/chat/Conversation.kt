@@ -160,7 +160,8 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
     // for the final size hides the entire transition for the last visible row.
     val detailsIndex=remember(visibleRows,toolDetails){
         if(toolDetails==null)-1 else visibleRows.indexOfFirst {
-            it.role=="工具" && (it.body=="@$toolDetails" || grouped.batches[it.offset]?.contains(toolDetails)==true)
+            it.role=="工具" && (it.body=="@$toolDetails" || grouped.batches[it.offset]?.contains(toolDetails)==true) ||
+                it.role=="助手" && toolDetails=="phone-history-"+it.offset
         }
     }
     LaunchedEffect(toolDetails,detailsIndex,available,scrollMotion){
@@ -291,8 +292,15 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
     val density=LocalDensity.current
     val bounds=remember(columnPx,density,viewport){RailBounds(with(density){columnPx.toDp()},viewport)}
     Box(modifier){
-        val message: @Composable (ConversationRow,Int?) -> Unit = { row,thought ->
+        val message: @Composable (Int,Int?) -> Unit = { index,thought ->
+            val row=visibleRows[index]
             val (offset,role,body,undoOffset)=row
+            val legacyPhone=role=="助手" && body.legacyPhoneReply()
+            val previous=visibleRows.getOrNull(index-1)
+            val priorCall=if(previous?.role=="工具" && previous.body.startsWith('@'))
+                grouped.batches[previous.offset]?.lastOrNull() ?: previous.body.drop(1) else null
+            val echo=if(actions!=null && role=="助手" && priorCall!=null && body.isNotBlank())
+                remember(actions.data,priorCall,body){actions.data.phoneEcho(priorCall,body)} else false
             Column {
                 when(role) {
                     "你" -> {
@@ -341,8 +349,18 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                 askUserTool -> PanelExpansion(state!="running"){
                                     QuestionReceipt(record.optString("prompt"),record.optString("detail"))
                                 }
-                                else -> PanelExpansion(showTools || actions.pendingCall==id){
-                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
+                                else -> {
+                                    PanelExpansion(showTools || actions.pendingCall==id){
+                                        ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
+                                    }
+                                    // A direct call can be the entire answer. Hiding the trace
+                                    // must not leave this turn showing only the user's question.
+                                    if(!showTools && actions.pendingCall!=id && record.optString("name")==phoneTool){
+                                        PanelExpansion(state!="running" && undoOffset!=null && !(hasDraft && offset==grouped.rows.lastOrNull()?.offset)){
+                                            Text(record.optString("detail"),Modifier.padding(vertical=8.dp),style=chatBody())
+                                        }
+                                        PhoneNote(record.optString("noteId"))
+                                    }
                                 }
                             }
                         }
@@ -369,7 +387,12 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             }
                         }
                     }
-                    else -> Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=10.dp)){
+                    else -> if(echo && showTools)Unit
+                    else if(legacyPhone && actions!=null && showTools){
+                        val id="phone-history-$offset"
+                        val record=remember(body){legacyPhoneRecord(body)}
+                        ToolActivityCard(id,actions.data,record,false,toolDetails==id,viewport){toggleTool(id)}
+                    }else Column(Modifier.fillMaxWidth().padding(horizontal=2.dp,vertical=10.dp)){
                         Row(Modifier.padding(bottom=7.dp),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             Glyph("chat",14,tint=MaterialTheme.colorScheme.primary)
@@ -381,14 +404,13 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             role=="助手" && body.startsWith("Skydive · ") -> "phone-use · "+body.removePrefix("Skydive · ")
                             else -> body
                         }
-                        if(content.isNotEmpty())AssistantReply(ResearchFiles.display(content),renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset,
+                        val display=if(legacyPhone)ResearchFiles.display(content).removePrefix("phone-use · ") else content
+                        if(display.isNotEmpty())AssistantReply(display,renderer,marker?.takeIf {it.offset==offset},streaming=stream?.offset==offset,
                             resume=restored!=null && marker===restored && restored.offset==offset,rail=rail,documents=documents,offset=offset)
-                        ChatSlot(ResearchFiles.id(content)){noteId->
-                            val ctx=androidx.compose.ui.platform.LocalContext.current
-                            MenuRow("file","打开资料笔记","离线阅读 · 查看来源 · 导出"){ResearchFiles.open(ctx,noteId)}
-                        }
+                        if(!echo)PhoneNote(ResearchFiles.id(content).orEmpty())
                         val guide=if(phone!=null && actions?.busy==false && stream==null && rows.firstOrNull()?.offset==offset &&
-                            role=="助手" && !content.startsWith("phone-use · ") && phoneGuide.containsMatchIn(content))
+                            role=="助手" && !legacyPhone && priorCall?.let {actions.data.toolKind(it).family}!=toolFamily(phoneTool) &&
+                            phoneGuide.containsMatchIn(content))
                             rows.firstOrNull {it.role=="你"}?.body?.takeIf {it.isNotBlank()} else null
                         ChatSlot(guide){goal->
                             MenuRow("device","交给 phone-use 执行"){phone?.command?.invoke("/device "+skyGuidedTask(goal,content))}
@@ -405,13 +427,15 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                 MenuRow("file",loc.path+" · "+loc.line){actions.locate(loc)}
                             }
                         val undone=actions.data.isUndone(id)
+                        val phoneKind=remember(actions.data,id,offset){grouped.phoneTurn(index,actions.data::toolKind)}
+                        val phoneTurn=phoneKind!=PhoneTurnKind.None
                         val pendingJob by pref(actions.data.prefs,"pendingTurn.$id","")
                         // Opening the assistant must not require a healthy snapshot
                         // repository. A deleted or unreadable object affects this turn only.
                         var retry by remember(thread,id){mutableIntStateOf(0)}
                         var unavailable by remember(thread,id){mutableStateOf(false)}
                         val changed by produceState<List<TurnChange>>(emptyList(),thread,id,actions.busy,undone,retry,actions.data.changeRevision.intValue){
-                            if(!actions.busy){
+                            if(!actions.busy && phoneKind!=PhoneTurnKind.DeviceOnly){
                                 try {
                                     value=actions.changes(id)
                                     unavailable=false
@@ -448,9 +472,12 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                 }
                             }
                             ChatSwap(undone to unavailable,align=Alignment.CenterEnd){(reverted,failed)->
-                                if(reverted)Text("本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                                if(reverted)Text(if(phoneTurn)"文件修改已撤销" else "本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
                                     color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                 else if(failed)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
+                                else if(phoneTurn){
+                                    if(changed.isNotEmpty())ActionIcon("undo","撤销本轮文件修改",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
+                                }
                                 else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
                             }
                         }
@@ -475,7 +502,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                 // row in once without a placement spring chasing every streamed line.
                 val arrival=if(row.role=="助手" || row.body.startsWith("已补充 · "))Modifier.animateItem(fadeInSpec=tween(170),
                     placementSpec=null,fadeOutSpec=tween(135)) else Modifier
-                Box(arrival){message(row,thoughtOwner(grouped.rows,i))}
+                Box(arrival){message(i,thoughtOwner(grouped.rows,i))}
             }
         }
     val detailsOffscreen by remember(list,detailsIndex){

@@ -31,7 +31,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
     private val thread=HandlerThread("sky-capture").also {it.start()}
     private val reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3)
     private var display:VirtualDisplay?=null
-    private class Frame(val mask:Rect,val appTop:Int,val keyboardTop:Int,val result:CompletableDeferred<String> = CompletableDeferred())
+    private class Frame(val mask:Rect,val area:SkyArea,val result:CompletableDeferred<String> = CompletableDeferred())
     private val pending=AtomicReference<Frame?>()
     // Only a coarse luminance grid survives between frames. Never encode or queue
     // unsolicited buffers. The approved observation supplies the reference and masks.
@@ -90,8 +90,8 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
                     val plane=it.planes.first()
                     check(plane.pixelStride==4 && it.width==width && it.height==height)
                     val mask=Rect(request.mask).apply {inset(-w/40,-h/40)}
-                    val top=maxOf(41,request.appTop)
-                    val bottom=minOf(753,request.keyboardTop)
+                    val top=request.area.top
+                    val bottom=request.area.bottom
                     val grid=Grid(mask,top,bottom,sample(plane,mask,top,bottom))
                     reference.set(grid)
                     if(!request.result.isActive)reference.compareAndSet(grid,null)
@@ -103,8 +103,10 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
                         val paint=Paint(Paint.FILTER_BITMAP_FLAG)
                         canvas.drawBitmap(bitmap,Rect(0,0,width,height),Rect(0,0,480,800),paint)
                         paint.color=Color.BLACK
-                        canvas.drawRect(0f,0f,480f,maxOf(41,request.appTop).toFloat(),paint)
-                        canvas.drawRect(0f,minOf(753,request.keyboardTop).toFloat(),480f,800f,paint)
+                        canvas.drawRect(0f,0f,480f,top.toFloat(),paint)
+                        canvas.drawRect(0f,bottom.toFloat(),480f,800f,paint)
+                        canvas.drawRect(0f,0f,request.area.left.toFloat(),800f,paint)
+                        canvas.drawRect(request.area.right.toFloat(),0f,480f,800f,paint)
                         val r=request.mask
                         canvas.drawRect(r.left*480f/w-6,r.top*800f/h-6,r.right*480f/w+6,r.bottom*800f/h+6,paint)
                         val bytes=ByteArrayOutputStream()
@@ -118,8 +120,8 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
             context.resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,null,null))
     }
-    suspend fun jpeg(overlay:SkyOverlay,appTop:Int,keyboardTop:Int):String {
-        val request=Frame(overlay.mask(),appTop,keyboardTop)
+    suspend fun jpeg(overlay:SkyOverlay,area:SkyArea):String {
+        val request=Frame(overlay.mask(),area)
         check(pending.compareAndSet(null,request))
         try {
             // Invalidate the masked status area so static screens also produce a new buffer.

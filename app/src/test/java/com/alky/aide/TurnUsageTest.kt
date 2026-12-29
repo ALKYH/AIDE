@@ -50,6 +50,77 @@ class TurnUsageTest {
         assertNull(TurnUsage.decode("[-2,5,0,0,0,2,1,false,true]"))
     }
 
+    @Test fun nativeUsageAcrossStreamingPacketsUsesLatestTotalsAndKeepsDetails(){
+        val events=listOf(
+            """{"choices":[{"delta":{"content":"ok"}}],"usage":{"prompt_tokens":800,"cached_tokens":600,"context_window":10000}}""",
+            """{"usage":{"completion_tokens":7,"total_tokens":807}}""",
+            """{"usage":{"completion_tokens":25,"completion_tokens_details":{},"reasoning_tokens":8}}""",
+            """{"usage":{"total_tokens":825}}""","[DONE]")
+        val reports=mutableListOf<ContextUsage>()
+        readChatEvents(events.joinToString(""){"data: "+it+"\n\n"}.reader(),{},reports::add)
+        val last=reports.last()
+        assertEquals(TokenParts(200,600,17,8),last.parts)
+        assertEquals(825L,last.used)
+        assertEquals(10000L,last.capacity)
+        assertTrue(last.cacheReported)
+        val early=NativeUsageReader()
+        early.read(JSONObject("""{"usage":{"total_tokens":120}}"""))
+        val late=early.read(JSONObject("""{"usage":{"prompt_tokens":90}}"""))!!
+        assertEquals(120L,late.used)
+        assertEquals(TokenParts(input=90,other=30),late.parts)
+        val next=nativeUsage(JSONObject("""{"usage":{"prompt_tokens":90,"completion_tokens":4}}"""))!!
+        assertFalse(next.cacheReported)
+        assertEquals(TokenParts(90,0,4),next.parts)
+    }
+
+    @Test fun inconsistentNativeCacheDoesNotColorTheHeatmapOrPolluteRate(){
+        val bad=nativeUsage(JSONObject("""{"usage":{"prompt_tokens":300,"prompt_cache_hit_tokens":280,"prompt_cache_miss_tokens":100}}"""))!!
+        assertEquals(TokenParts(300),bad.parts)
+        assertFalse(bad.cacheReported)
+        assertNull(CacheCoverage.from(bad).rate)
+        val split=nativeUsage(JSONObject("""{"usage":{"prompt_cache_hit_tokens":280,"prompt_cache_miss_tokens":100,"completion_tokens":4}}"""))!!
+        assertEquals(TokenParts(100,280,4),split.parts)
+    }
+
+    @Test fun cacheRateWeightsOnlyReportedRequestsAcrossToolCallsAndReloads(){
+        val records=mutableListOf<TurnUsage>()
+        val meter=TurnMeter(16000,records::add)
+        meter.record(ContextUsage(110,parts=TokenParts(0,100,10),cacheReported=true))
+        meter.record(ContextUsage(903,parts=TokenParts(900,0,3),cacheReported=true))
+        val first=TurnUsage.decode(records.last().encode())!!
+        assertEquals(CacheCoverage(1000,100),first.coverage)
+        assertEquals(903L,first.last.used)
+        assertEquals(1013L,first.parts.total)
+        assertEquals(0.1,first.coverage.rate!!,0.0001)
+        val second=TurnMeter(null,records::add)
+        second.record(ContextUsage(500,parts=TokenParts(250,250),cacheReported=true))
+        second.record(ContextUsage(403,parts=TokenParts(400,0,3)))
+        val report=RailReport(listOf(first,null,TurnUsage.decode(records.last().encode())))
+        assertEquals(CacheCoverage(1500,350,true),report.coverage)
+        assertEquals(350.0/1500,report.coverage.rate!!,0.0001)
+        assertEquals(1900L,report.total.prompt)
+        assertEquals(16L,report.total.completion)
+        assertEquals(403L,report.latest?.used)
+        val legacy=TurnUsage.decode("[200,100,3,0,0,303,0,false,false]")!!
+        assertEquals(100L,legacy.parts.cached)
+        assertNull(legacy.coverage.rate)
+        assertTrue(legacy.coverage.partial)
+        assertNull(TurnUsage.decode("[200,100,3,0,0,303,0,false,false,100,101,false]"))
+    }
+
+    @Test fun nativeTextFallbackSkipsBinaryDataButIncludesToolsAndMultimodalText(){
+        val message=JSONObject("""{"role":"user","content":[{"text":"你好"},{"type":"image_url","image_url":"abc"}]}""")
+        val payload=JSONObject().put("messages",org.json.JSONArray().put(message))
+        val answer=JSONObject().put("content","test")
+        val first=estimateNativeUsage(payload,answer)
+        assertTrue(first.estimated)
+        assertEquals(TokenParts(input=5,output=1),first.parts)
+        message.getJSONArray("content").getJSONObject(1).put("image_url","x".repeat(100000))
+        assertEquals(first,estimateNativeUsage(payload,answer))
+        payload.put("tools",org.json.JSONArray().put("get_weather"))
+        assertTrue(estimateNativeUsage(payload,answer).used>first.used)
+    }
+
     @Test fun denseHeatmapPreservesAllTokensAndSeparatesUnknownUsage(){
         val sample=TurnUsage(TokenParts(25,40,80,5),ContextUsage(150),false)
         val turns=List(5000){if(it%5==0)null else sample}
@@ -81,6 +152,10 @@ class TurnUsageTest {
         assertEquals(.65f,index.point(1),.0001f)
         assertEquals(.8f,index.point(2),.0001f)
         assertEquals(.65f,index.snap(.648f,.005f),.0001f)
+        assertEquals(1,index.hit(.648f,.005f))
+        assertEquals(1,index.hit(.653f,.005f))
+        assertNull(index.hit(.4f,.005f))
+        assertNull(index.hit(1f,.005f))
         assertEquals(4f,index.target(.65f),.0001f)
         assertEquals(3f,index.target(.11f),.0001f)
         assertEquals(0,index.turn(.6499f))

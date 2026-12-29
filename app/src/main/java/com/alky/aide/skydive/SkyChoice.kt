@@ -147,7 +147,7 @@ internal class SkyChoice(task:String) {
         fun accepts(button:Row,request:Request)=texts(button).any {request.accepts(it.label)}
         fun checked(button:Row)=texts(button).any {it.check=="checked"}
         fun tap(hit:Row):SkyAction? {
-            if(hit !in buttons || hit.x !in 5..474 || hit.y !in 41..752 ||
+            if(hit !in buttons || !frame.area.contains(hit.x,hit.y) ||
                 rows.lastOrNull {it.covers(hit) && (it.role in setOf("button","tab","link") || it==hit)}!=hit ||
                 rows.any {it.covers(hit) && (it.role=="Input" || it.label=="[input]" || it.check=="partial" ||
                     bad.containsMatchIn(it.label) || sensitiveLabel.containsMatchIn(it.label))} ||

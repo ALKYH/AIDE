@@ -75,7 +75,9 @@ class SkyFormTest {
         assertNull(SkyForm.next(task,frame("Web content",title)))
         assertNull(SkyForm.next(task,frame("Focused search field",title)))
         assertNull(SkyForm.next(task,frame(title,"button [10,80,320,110] Submit")))
-        assertNull(SkyForm.next(task,frame(title.replace("70,310,130","756,310,797"))))
+        val bottom=frame(title.replace("70,310,130","756,310,797"))
+        assertNotNull(SkyForm.next(task,bottom))
+        assertNull(SkyForm.next(task,bottom.copy(area=SkyArea(bottom=755))))
         assertNull(SkyForm.next(task,frame(title,"Input [10,70,310,130] Description (empty)")))
     }
     @Test fun mapsOnlyAnUnambiguousBodyAlias(){

@@ -7,9 +7,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // One provider per turn. Providers do not need to know the app-server transport.
-internal data class SkyFrame(val id:String, val jpeg:String, val controls:String, val controlsOnly:Boolean=false,val windowImage:Boolean=false,val windowKey:String="",val ime:Boolean=false)
+internal data class SkyFrame(val id:String, val jpeg:String, val controls:String, val controlsOnly:Boolean=false,val windowImage:Boolean=false,val windowKey:String="",val ime:Boolean=false,val area:SkyArea=SkyArea())
 internal data class SkyPrompt(val detail:String,val frame:SkyFrame,val action:SkyAction)
 internal data class SkyAction(val op:SkyTool, val frame:String, val coordinates:Map<String,Int>, val text:String)
+internal fun SkyAction.fits(area:SkyArea):Boolean {
+    if(op!=SkyTool.Tap && op!=SkyTool.Swipe)return true
+    return area.contains(coordinates.getValue("x"),coordinates.getValue("y")) &&
+        (op!=SkyTool.Swipe || area.contains(coordinates.getValue("endX"),coordinates.getValue("endY")))
+}
 internal interface SkydivePort {
     val target:String
     fun authorized(tool:SkyTool):Boolean
@@ -102,7 +107,10 @@ internal class SkydiveTurn(private val port:SkydivePort, private val clock:()->L
         val acting=tool!=SkyTool.Observe
         if(acting) {
             check(before!=null && action.frame==before.id){"需要最新画面，请重新观察"}
-            fun fresh()=check(clock()-issued in 0..60000){"画面已过期，请重新观察"}
+            if(!action.fits(before.area))throw SkyUnsent()
+            fun fresh(){
+                if(clock()-issued !in 0..60000)throw SkyUnsent()
+            }
             fresh()
             val detail=when(tool){
                 SkyTool.Tap -> "点击 "+action.coordinates.values.joinToString()

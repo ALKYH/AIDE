@@ -3,6 +3,8 @@ package com.alky.aide
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import kotlinx.coroutines.*
 
@@ -121,18 +123,49 @@ class GhostMapping(private val cursor:Int,private val size:Int):OffsetMapping {
     }
 }
 
+// Style the source in place. Keep every delimiter and offset usable for IME,
+// selection, diagnostics and inline suggestions, even in unfinished Markdown.
+private val mdLine=Regex("""(?m)^[ \t]{0,3}(#{1,6}(?=[ \t]|$)|[>]|(?:[-+*]|\d{1,9}[.)])[ \t](?:\[[ xX]\](?=[ \t]|$))?|`{3,}|~{3,})""")
+private val mdCode=Regex("""`[^`\r\n]+`""")
+private fun markdownSource(source:AnnotatedString,dark:Boolean,accent:Color):TransformedText {
+    val result=AnnotatedString.Builder(source)
+    val marker=SpanStyle(color=accent,fontWeight=FontWeight.SemiBold)
+    val heading=SpanStyle(color=accent,fontWeight=FontWeight.Bold)
+    val code=SpanStyle(fontFamily=FontFamily.Monospace,color=if(dark)Color(0xffaccfff) else Color(0xff285d96))
+    var fence:Char?=null
+    mdLine.findAll(source.text).forEach {match->
+        val start=match.range.first
+        val end=match.range.last+1
+        val first=match.groupValues[1][0]
+        when{
+            first=='`' || first=='~'->{
+                if(fence==null || fence==first){
+                    fence=if(fence==null)first else null
+                    result.addStyle(marker,start,end)
+                }
+            }
+            fence!=null->Unit
+            first=='#'->result.addStyle(heading,start,source.text.indexOf('\n',start).let {if(it<0)source.length else it})
+            else->result.addStyle(marker,start,end)
+        }
+    }
+    mdCode.findAll(source.text).forEach {result.addStyle(code,it.range.first,it.range.last+1)}
+    return TransformedText(result.toAnnotatedString(),OffsetMapping.Identity)
+}
+
 /** Keep only the current document. First line, final preview and dismissal
  * share its tokenization. Synthetic text is never included in the cache. */
-class EditorSyntax(private val dark:Boolean){
+class EditorSyntax(private val dark:Boolean,private val markdownAccent:Color?=null){
     private var input:AnnotatedString?=null
     private var cached:TransformedText?=null
     private val gray=SpanStyle(color=if(dark)Color(0xff959b99) else Color(0xff828986))
 
     fun render(source:AnnotatedString,cursor:Int,insert:String):TransformedText {
-        val normal=if(source==input)checkNotNull(cached) else highlight(source,dark).also {
-            input=source
-            cached=it
-        }
+        val normal=if(source==input)checkNotNull(cached) else
+            (markdownAccent?.let {markdownSource(source,dark,it)} ?: highlight(source,dark)).also {
+                input=source
+                cached=it
+            }
         if(insert.isEmpty() || cursor !in 0..source.length)return normal
         val preview=buildAnnotatedString {
             append(normal.text,0,cursor)

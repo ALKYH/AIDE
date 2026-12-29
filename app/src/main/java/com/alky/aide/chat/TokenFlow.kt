@@ -82,7 +82,7 @@ internal fun textUnits(text:String,from:Int=0):Long {
     return units*length/samples
 }
 
-private fun messageUnits(message:JSONObject):Long {
+internal fun messageUnits(message:JSONObject):Long {
     val content=message.opt("content")
     var total=if(content is String)textUnits(content) else 0L
     if(content is JSONArray)for(i in 0 until content.length()){

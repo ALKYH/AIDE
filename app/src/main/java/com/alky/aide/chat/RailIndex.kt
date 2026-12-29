@@ -84,6 +84,13 @@ internal class RailIndex(val rows:List<ConversationRow>,height:(ConversationRow)
         val found=points.binarySearch(position)
         return if(found>=0)found else (-found-2).coerceAtLeast(0)
     }
+    // An unmarked span belongs to the scroll range, but is not a turn selection.
+    fun hit(position:Float,radius:Float):Int? {
+        if(count==0)return null
+        val i=turn(position)
+        val nearest=if(i+1<count && abs(point(i+1)-position)<abs(point(i)-position))i+1 else i
+        return nearest.takeIf {abs(point(it)-position)<=radius}
+    }
     fun snap(position:Float,radius:Float):Float {
         if(position<=0f || position>=1f)return position
         val i=turn(position)

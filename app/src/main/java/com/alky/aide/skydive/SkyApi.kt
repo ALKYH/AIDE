@@ -22,13 +22,13 @@ internal fun skyServiceUrl(engine:ModelEngine,address:String)=when(engine){
     }
 }
 
-internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false):TurnEngine {
+internal fun skyClient(context:Context,engine:ModelEngine,address:String,model:String,key:String,lowEffort:Boolean=false,realtime:Boolean=false,reportUsage:((ContextUsage)->Unit)?=null):TurnEngine {
     if(realtime)return SkyRealtime(address,model,key)
     val base=address.trim().trimEnd('/').removeSuffix("/realtime")
     return when(engine){
-        ModelEngine.Native->Agent(skyServiceUrl(engine,base),model,key,phoneLowEffort=lowEffort)
+        ModelEngine.Native->Agent(skyServiceUrl(engine,base),model,key,phoneLowEffort=lowEffort).also {it.reportUsage=reportUsage}
         ModelEngine.Codex->CodexAgent(context,base,model,key).apply {
-            configure(skyCodexSession(lowEffort))
+            configure(skyCodexSession(lowEffort).copy(onUsage={usage->reportUsage?.invoke(usage.copy(counter=null))}))
         }
     }
 }

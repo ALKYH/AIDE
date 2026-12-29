@@ -12,13 +12,14 @@ import org.json.JSONObject
 
 @Composable internal fun toolRecord(actions:ChatTimeline,id:String):JSONObject {
     val raw by pref(actions.prefs,"call.$id","{}")
-    return remember(id,raw){runCatching {JSONObject(raw)}.getOrDefault(JSONObject())}
+    return remember(id,raw){runCatching {JSONObject(raw).forToolDisplay()}.getOrDefault(JSONObject())}
 }
 
 /** Shared by transcript cards and the terminal inspector, including delegated Gradle jobs. */
 @Composable internal fun toolOutput(actions:ChatTimeline,id:String,record:JSONObject,observe:Boolean=true):String {
     val delivery by pref(actions.prefs,"delivery.$id","")
     val detail=record.optString("detail")
+    val phases=record.optString("progress")
     val tail=record.optString("tail")
     val running=record.optString("state")=="running"
     val path=record.optString("log")
@@ -37,8 +38,13 @@ import org.json.JSONObject
             }
         }
     }
-    return remember(detail,delivery,tail,progress,running){
-        listOf(detail,if(running)progress else tail.ifBlank {progress},delivery)
+    return remember(detail,phases,delivery,tail,progress,running){
+        val text=when {
+            phases.isBlank()->detail
+            running->phases
+            else->"$phases\n\n$detail"
+        }
+        listOf(text,if(running)progress else tail.ifBlank {progress},delivery)
             .filter(String::isNotBlank).distinct().joinToString("\n")
     }
 }

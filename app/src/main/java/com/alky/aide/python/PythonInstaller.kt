@@ -21,8 +21,8 @@ internal object PythonInstaller {
     private fun verify(ctx: Context, apk: File) {
         val pm = ctx.packageManager
         val info = pm.getPackageArchiveInfo(apk.path, 0) ?: error("无效的 APK")
-        check(info.packageName == CPython.pkg && info.longVersionCode == 1L && info.versionName == CPython.version) {
-            "请选择匹配的 AIDE CPython 组件"
+        check(info.packageName == CPython.pkg && CPython.isCurrent(info.longVersionCode, info.versionName)) {
+            "请选择 AIDE CPython ${CPython.version} 组件"
         }
         val signature = ApkVerifier.Builder(apk).build().verify()
         val ours = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)

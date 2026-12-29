@@ -71,7 +71,7 @@ internal val reviewTools=listOf(
     ReviewTool("sandbox_swipe","滑动","调试沙箱","会在指定位置滑动。"),
     ReviewTool("sandbox_back","返回","调试沙箱","会离开当前页面。"),
     ReviewTool("sandbox_type","输入文字","调试沙箱","会向当前焦点控件输入文字。"),
-    ReviewTool("operate_phone","操作手机","手机操作","授权共享后，助手可查看手机画面、切换应用并执行本次任务。"),
+    ReviewTool("operate_phone","操作手机","手机操作","助手将按设置读取前台控件或画面，并在授权范围内操作手机。"),
     ReviewTool("skydive_open_app","切换应用","手机操作","下一个前台应用的画面也会进入共享范围。"),
     ReviewTool(readSkillTool,"读取技能",skillsPage),
     ReviewTool(manageSkillTool,"维护技能",skillsPage,"技能会跨项目使用。请核对修改内容和适用范围。"),

@@ -2,6 +2,8 @@ package com.alky.aide
 
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.view.ViewCompat
@@ -43,13 +45,24 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private val wm=context.getSystemService(WindowManager::class.java)
     private val density=context.resources.displayMetrics.density
     private fun dp(n:Int)=(n*density).toInt()
-    private val night=context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES
+    private val settings=context.getSharedPreferences("studio",0)
+    private val night=when(settings.getString("theme","跟随系统")){
+        "深色"->true
+        "浅色"->false
+        else->context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES
+    }
     private fun shade(day:String,dark:String)=Color.parseColor(if(night)dark else day)
     private val paper=shade("#FAFBFC","#232528")
     private val ink=shade("#181B20","#F5F6F8")
     private val secondary=shade("#59616B","#B7BEC8")
-    private val accent=shade("#11664B","#91E1C0")
-    private val accentBg=shade("#DDF4E9","#1B493C")
+    private val accent=run {
+        val key=settings.getString("palette","AIDE")
+        val seed=if(key=="系统" && Build.VERSION.SDK_INT>=31)context.getColor(android.R.color.system_accent1_500)
+            else Color.parseColor("#"+(palettes[key] ?: accentHex(settings.getString("accentHex","").orEmpty()) ?: "14674F"))
+        val base=if(night)ColorUtils.blendARGB(seed,Color.WHITE,.48f) else seed
+        readable(androidx.compose.ui.graphics.Color(base),androidx.compose.ui.graphics.Color(paper)).toArgb()
+    }
+    private val accentBg=ColorUtils.blendARGB(paper,accent,if(night).19f else .11f)
     private val muted=shade("#ECEFF3","#36393E")
     private fun round(color:Int,radius:Int=20)=GradientDrawable().apply {
         setColor(color);cornerRadius=dp(radius).toFloat()
@@ -86,9 +99,65 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private var expanded=false
     private var ended=false
     private var waitingForTask=false
-    private val cardWidth=minOf(width-dp(24),dp(312))
+    private val cardWidth=minOf(width-dp(24),dp(324))
+    private var observer:PhoneRoundObserver?=null
+    private var latestRound:PhoneRound?=null
+    private var notice=""
+    private val promptLine=label(13,secondary).apply {
+        maxLines=2
+        ellipsize=TextUtils.TruncateAt.END
+    }
+    private val replyLine=label(14,ink).apply {
+        maxLines=3
+        setLineSpacing(dp(2).toFloat(),1f)
+        ellipsize=TextUtils.TruncateAt.END
+    }
+    private val caption=label(12,accent).apply {
+        typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+    }
+    private val roundView=LinearLayout(context).apply {
+        orientation=LinearLayout.VERTICAL
+        setPadding(dp(6),dp(5),dp(6),dp(7))
+        background=round(ColorUtils.blendARGB(paper,accent,if(night).09f else .055f),16)
+        visibility=View.GONE
+        for(line in listOf(caption,promptLine,replyLine))addView(line,LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
+    }
+    private fun updateRound(round:PhoneRound?){
+        if(closed)return
+        latestRound=round
+        val visible=round!=null && decision==null && inputWait==null && !ended
+        roundView.visibility=if(visible)View.VISIBLE else View.GONE
+        if(round==null){
+            promptLine.text=""
+            replyLine.text=""
+            return
+        }
+        caption.text=when(round.state){
+            "failed"->"本轮对话  ·  操作失败"
+            "stopped"->"本轮对话  ·  已停止"
+            "ok"->"本轮对话  ·  操作完成"
+            else->"本轮对话"
+        }
+        promptLine.text=round.question
+        val changed=replyLine.text.toString()!=round.answer
+        replyLine.text=round.answer
+        replyLine.visibility=if(round.answer.isBlank())View.GONE else View.VISIBLE
+        if(changed && visible && expanded && round.answer.isNotBlank()){
+            replyLine.animate().cancel()
+            replyLine.alpha=.45f
+            replyLine.translationY=dp(3).toFloat()
+            replyLine.animate().alpha(1f).translationY(0f).setDuration(175).start()
+        }
+        if(waitingForTask && visible && resumeTask.visibility!=View.VISIBLE)feedback(notice)
+    }
+    fun follow(binding:SkyBinding){
+        observer?.close()
+        val subscription=PhoneRoundObserver(context,binding,::updateRound,stop)
+        observer=subscription
+        subscription.start()
+    }
     private fun place(){
-        if(closed || !panel.isAttachedToWindow)return
+        if(closed)return
         val size=if(expanded)cardWidth else dp(52)
         val x=if(expanded)anchorX+(dp(52)-size)/2 else anchorX
         val y=if(editing)dp(42) else anchorY
@@ -96,7 +165,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         val panelHeight=if(expanded)maxOf(dp(120),panel.height) else dp(52)
         bar.y=y.coerceIn(dp(38),maxOf(dp(38),height-panelHeight-dp(66)))
         bar.width=size
-        wm.updateViewLayout(panel,bar)
+        if(panel.isAttachedToWindow)wm.updateViewLayout(panel,bar)
     }
     @SuppressLint("ClickableViewAccessibility")
     private fun draggable(view:View){
@@ -158,6 +227,10 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         if(!closed && !interrupting)message.text=summary(if(active)"可说话打断" else "正在执行")
     }
     fun spoken(text:String){draft=text.take(1200)}
+    fun keepDraft(text:String,reason:String){
+        spoken(text)
+        notice="$reason。已保留草稿。"
+    }
     fun interruptSpeech(){request(SkyEntry.Speech)}
     private fun summary(value:String)=(if(listening)"麦克风 · " else "")+title+" · "+value
     private val feedback=label(14,secondary).apply {
@@ -275,11 +348,13 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     }
     suspend fun task(value:String)=withContext(Dispatchers.Main.immediate){
         waitingForTask=false
+        notice=""
         hide()
         title="AIDE"
         message.text=summary("正在执行")
-        latestOutput="你 · "+value.take(1200)
+        latestOutput=if(latestRound==null)"你 · "+phoneExcerpt(value,180) else ""
         feedback(latestOutput)
+        controls()
     }
     suspend fun app(name:String)=withContext(Dispatchers.Main.immediate){title=name.take(14)}
 
@@ -328,6 +403,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         check(!closed && !interrupting)
         val wait=CompletableDeferred<Boolean>()
         decision=wait
+        updateRound(latestRound)
         try {
             feedback(prompt.detail)
             approval.visibility=View.VISIBLE
@@ -336,6 +412,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         }finally{
             decision=null
             approval.visibility=View.GONE
+            feedback(latestOutput)
             expandTools(false)
         }
     }
@@ -346,10 +423,9 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         })
     }
     private fun controls(){
-        keyboard.isEnabled=!ended
-        keyboard.alpha=if(ended).38f else 1f
-        voice.isEnabled=!ended
-        voice.alpha=if(ended || !voiceEnabled && !editing).38f else 1f
+        keyboard.alpha=if(ended || decision!=null).38f else 1f
+        voice.alpha=if(ended || decision!=null || !voiceEnabled && !editing).38f else 1f
+        if(inputWait!=null)resumeTask.visibility=View.GONE
         if(editing){
             keyboard.symbol("send","发送文字任务",accent)
             voice.symbol("close","取消输入")
@@ -359,6 +435,12 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             else voice.symbol("mic","语音输入")
         }
         header.contentDescription=if(inputWait==null)"收起工具" else if(editing)"取消文字输入" else "取消语音"
+        returnHome.symbol("returnApp",if(!waitingForTask && !ended && observer!=null)"停止并返回 AIDE" else "返回 AIDE",accent)
+        keyboard.isEnabled=!ended && decision==null
+        voice.isEnabled=!ended && decision==null
+        endAction.text=if(ended || waitingForTask)"关闭" else "停止"
+        endAction.contentDescription=if(ended || waitingForTask)"关闭悬浮窗" else "停止手机操作"
+        updateRound(latestRound)
     }
     private fun collapse(){
         decision?.complete(false)
@@ -382,13 +464,19 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155).start()
         }
     }
+    private val endAction=label(13,secondary).apply {
+        gravity=Gravity.CENTER
+        background=RippleDrawable(ColorStateList.valueOf(0x25000000),android.graphics.drawable.InsetDrawable(
+            round(muted,15),0,dp(7),0,dp(7)),null)
+        filterTouchesWhenObscured=true
+        setOnClickListener {stop()}
+    }
     private val header=LinearLayout(context).apply {
-        orientation=LinearLayout.VERTICAL
-        gravity=Gravity.CENTER_HORIZONTAL
-        addView(View(context).apply {background=round(shade("#C6CDD0","#62686C"),2)},dp(32),dp(4))
-        addView(message,LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply {
-            topMargin=dp(6)
+        gravity=Gravity.CENTER_VERTICAL
+        addView(View(context).apply {background=round(accent,5)},LinearLayout.LayoutParams(dp(7),dp(7)).apply {
+            marginStart=dp(7)
         })
+        addView(message,LinearLayout.LayoutParams(0,LayoutParams.WRAP_CONTENT,1f))
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
         filterTouchesWhenObscured=true
         setOnClickListener {collapse()}
@@ -399,7 +487,16 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         visibility=View.GONE
         background=round(paper,24).apply {setStroke(1,shade("#16000000","#25FFFFFF"))}
         setPadding(dp(11),dp(9),dp(11),dp(7))
-        addView(header,LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
+        addView(View(context).apply {background=round(shade("#C6CDD0","#62686C"),2)},
+            LinearLayout.LayoutParams(dp(32),dp(4)).apply {gravity=Gravity.CENTER_HORIZONTAL})
+        addView(LinearLayout(context).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            addView(header,LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f))
+            addView(endAction,LinearLayout.LayoutParams(dp(56),dp(46)).apply {marginEnd=dp(4)})
+        },LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
+        addView(roundView,LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply {
+            setMargins(dp(3),dp(1),dp(3),dp(3))
+        })
         addView(feedback,LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT)
         addView(editor,LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply {
             setMargins(dp(5),dp(4),dp(5),dp(5))
@@ -499,8 +596,11 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }.onFailure {Toast.makeText(context,"请返回 AIDE 查看结果",Toast.LENGTH_SHORT).show()}
     }
-    fun show(){
+    fun show(open:Boolean=false){
         message.text=summary("连接中")
+        // Size an empty desktop launch before attaching the window. Otherwise
+        // WindowManager briefly stretches a bubble frame into the card bounds.
+        if(open)expandTools(true)
         wm.addView(panel,bar)
         cursor.visibility=View.GONE
         wm.addView(cursor,point)
@@ -556,11 +656,18 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             else -> detail
         })
         if(x!=null && y!=null){
-            val targetY=y*height/800
-            val targetX=x*width/480
-            if(mask().contains(targetX,targetY)){
-                anchorY=if(targetY<height/2)height-dp(120) else dp(42)
+            val targetY=y*(height-1)/799
+            val targetX=x*(width-1)/479
+            val endX=(action.coordinates["endX"] ?: x)*(width-1)/479
+            val endY=(action.coordinates["endY"] ?: y)*(height-1)/799
+            val path=Rect(minOf(targetX,endX),minOf(targetY,endY),maxOf(targetX,endX)+1,maxOf(targetY,endY)+1)
+            path.inset(-dp(8),-dp(8))
+            if(Rect.intersects(mask(),path)){
+                anchorY=if(path.centerY()<height/2)height-dp(120) else dp(42)
+                if(path.height()>height/2)anchorX=if(path.centerX()<width/2)width-dp(64) else dp(12)
                 place()
+                // Wait for WindowManager before the input preflight sees the old overlay.
+                delay(48)
             }
             pointer(x,y)
         }
@@ -568,6 +675,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     suspend fun input(entry:SkyEntry):String?=withContext(Dispatchers.Main.immediate){
         check(!closed)
         interrupting=false
+        notice=""
         hide()
         if(!expanded)expandTools(true)
         if(entry!=SkyEntry.Voice)return@withContext typeTask()
@@ -695,6 +803,8 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     suspend fun idle(answer:String="")=withContext(Dispatchers.Main.immediate){
         result(answer,true)
         waitingForTask=true
+        controls()
+        if(notice.isNotBlank())feedback(notice)
     }
 
     fun result(text:String,continuing:Boolean=false){
@@ -703,7 +813,11 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         resumeTask.visibility=View.GONE
         ended=!continuing
         message.text=if(continuing)"AIDE · 等待指令" else "AIDE · 会话结束"
-        if(text.isNotBlank())latestOutput=text.removePrefix("助手 · ").takeLast(4800)
+        if(text.isNotBlank())latestOutput=when {
+            observer==null -> text.removePrefix("助手 · ").takeLast(4800)
+            continuing && latestRound!=null && !text.startsWith("尚未完成") -> ""
+            else -> phoneExcerpt(text.removePrefix("助手 · "),320)
+        }
         feedback(latestOutput)
         controls()
     }
@@ -711,6 +825,10 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         decision?.complete(false)
         if(closed)return
         closed=true
+        observer?.close()
+        observer=null
+        card.animate().cancel()
+        replyLine.animate().cancel()
         if(editing)ime.hideSoftInputFromWindow(editor.windowToken,0)
         inputWait?.cancel()
         requests.close()

@@ -9,6 +9,13 @@ class PhoneIntentTest {
     private val pad=SkyTarget("Paper Pad","org.demo.pad",10003)
     private val apps=listOf(schedule,clock,pad)
 
+    @Test fun onlySelfContainedActionsSkipTheParentModel(){
+        assertTrue(apps.localPhoneShortcut("打开时钟"))
+        assertTrue(apps.localPhoneShortcut("打开时钟，点击闹钟"))
+        assertFalse(apps.localPhoneShortcut("打开时钟，查看闹钟并按照之前的要求写到项目中"))
+        assertFalse(apps.localPhoneShortcut("打开时钟，查看刚才提到的时间"))
+    }
+
     @Test fun localizedLookupsAndComparisonsKeepOrder(){
         for(task in listOf(
             "帮我从日程查一下下一项安排，然后到时钟查看闹钟",

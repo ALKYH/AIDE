@@ -21,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import android.content.Context
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -29,24 +32,34 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import androidx.compose.ui.draw.clip
 
 internal val ProjectBarHeight=52.dp
 internal enum class HeaderPanel { Projects, History }
+
+// Resolve the shared rail width during layout instead of recomposing the
+// toolbar, action menus and title on every animation frame.
+private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
+    val width=value().roundToPx().coerceIn(constraints.minWidth,constraints.maxWidth)
+    val child=measurable.measure(constraints.copy(minWidth=width,maxWidth=width))
+    layout(width,child.height){child.place(0,0)}
+}
 
 @Composable internal fun ProjectBar(title:String,tab:Int,expanded:Boolean,overlay:Boolean,enabled:Boolean,attribute:String,
     changeMode:(Boolean)->Unit,project:()->Unit,
     leading:@Composable RowScope.(Int,Boolean)->Unit,trailing:@Composable RowScope.(Int)->Unit){
     val motion=checkNotNull(LocalWorkspaceMotion.current)
-    val gutter by animateDpAsState(when(tab){0->chatGutter();1->WorkbenchGutter;else->16.dp},
+    LaunchedEffect(motion,motion.locked){if(!motion.locked)motion.dismissModeCaptions()}
+    val gutter by animateDpAsState(when(tab){0->chatGutter();1->workspaceGutter();else->16.dp},
         panelSpring(),label="顶栏页边距")
     BoxWithConstraints(Modifier.fillMaxWidth().height(ProjectBarHeight).padding(start=gutter-6.5.dp,end=gutter)){
         val showMark=maxWidth>=322.dp
-        val rail=when{
-            maxWidth<332.dp->92.dp
-            maxWidth<400.dp->98.dp
-            else->106.dp
-        }
+        val rail=96.dp
+        // Narrow headers crossfade the glyphs into labels instead of squeezing
+        // the project title or the global change monitor out of the toolbar.
+        val together=maxWidth>=342.dp
+        val growth=if(together)32.dp+56.dp*(LocalDensity.current.fontScale.coerceIn(1f,1.23f)-1f) else 10.dp
+        fun extension()=growth*motion.modeCaptions.value
         val spacious=maxWidth>=358.dp && !overlay
         val outputWidth=with(LocalDensity.current){maxOf(80.dp,16.sp.toDp()*2+34.dp)}
         val left=when(tab){
@@ -68,7 +81,9 @@ internal enum class HeaderPanel { Projects, History }
             translationY=(1f-reveal)*(if(motion.arrived)9.dp.toPx() else -9.dp.toPx())
             scaleX=.85f+.15f*reveal;scaleY=scaleX
         }
-        PanelSwap(tab,Modifier.align(Alignment.CenterStart).width(start).fillMaxHeight().then(controls),fixedSize=true){shown->
+        PanelSwap(tab,Modifier.align(Alignment.CenterStart).headerWidth {
+            minOf(start,maxWidth-end-extension())
+        }.fillMaxHeight().then(controls),fixedSize=true){shown->
             Row(Modifier.fillMaxSize().padding(start=if(shown==0)6.5.dp else 0.dp),
                 verticalAlignment=Alignment.CenterVertically){leading(shown,spacious)}
         }
@@ -118,7 +133,7 @@ internal enum class HeaderPanel { Projects, History }
             }
         },modifier=Modifier.fillMaxSize()){measurables,constraints->
             val min=if(crossing && tab==1)(if(spacious)96.dp else 48.dp).roundToPx() else start.roundToPx()
-            val edge=constraints.maxWidth-end.roundToPx()
+            val edge=constraints.maxWidth-(end+extension()).roundToPx()
             val button=measurables.single().measure(constraints.copy(minWidth=0,minHeight=0,
                 maxWidth=(edge-min).coerceIn(0,320.dp.roundToPx())))
             layout(constraints.maxWidth,constraints.maxHeight){
@@ -128,12 +143,15 @@ internal enum class HeaderPanel { Projects, History }
                 button.placeRelative(x+shift.toInt(),(constraints.maxHeight-button.height)/2)
             }
         }
-        PanelSwap(tab,Modifier.align(Alignment.CenterEnd).padding(end=rail).width(48.dp).fillMaxHeight().then(controls),
+        PanelSwap(tab,Modifier.align(Alignment.CenterEnd).padding(end=rail)
+            .offset {IntOffset(-extension().roundToPx(),0)}.width(48.dp).fillMaxHeight().then(controls),
             fixedSize=true){shown->
             Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.End,
                 verticalAlignment=Alignment.CenterVertically){trailing(shown)}
         }
-        WorkspaceModeControl(attribute=="全局",enabled,changeMode,Modifier.align(Alignment.CenterEnd).width(rail))
+        WorkspaceModeControl(attribute=="全局",enabled,changeMode,Modifier.align(Alignment.CenterEnd).headerWidth {
+            rail+extension()
+        },together)
     }
 }
 
@@ -203,10 +221,26 @@ internal suspend fun recordOpenedProject(context:Context,store:SharedPreferences
             ActionIcon("plus","新建项目"){manage("新建项目")}
             WorkbenchButton({manage("项目")}){Text("全部项目")}
         }}
-        item {Text("最近打开",Modifier.padding(horizontal=16.dp,vertical=6.dp),style=MaterialTheme.typography.labelMedium)}
+        item {Text("最近打开",Modifier.padding(horizontal=WorkbenchGutter,vertical=6.dp),
+            style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)}
         items(recent,key={it}){id->
-            BasicComponent(title=store.getString("label.$id","我的项目"),summary=store.getString("meta.$id",null),onClick={select(id)},
-                startAction={Box(Modifier.padding(end=10.dp)){Glyph(if(store.getBoolean("device.$id",false))"graph" else "files",19)}},endActions={if(active==id)Glyph("check",18)})
+            val colors=MaterialTheme.colorScheme
+            val current=active==id
+            val device=store.getBoolean("device.$id",false)
+            val meta=store.getString("meta.$id",null)
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp).clip(workspaceShape())
+                .background(colors.primary.copy(alpha=if(current).08f else 0f))
+                .semantics {selected=current}.clickable {select(id)}.padding(horizontal=10.dp,vertical=8.dp)
+                .heightIn(min=40.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                WorkspaceIcon(if(device)"device" else "files")
+                Column(Modifier.weight(1f)){
+                    Text(store.getString("label.$id",null) ?: "我的项目",style=workspaceBody(),
+                        color=if(current)colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    if(!meta.isNullOrBlank())Text(meta,style=workspaceMeta(),color=colors.onSurfaceVariant,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                if(current)Glyph("check",19,tint=colors.primary)
+            }
         }
     }
 }
