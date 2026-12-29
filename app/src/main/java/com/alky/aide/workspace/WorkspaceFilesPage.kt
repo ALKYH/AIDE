@@ -108,8 +108,12 @@ import kotlinx.coroutines.withContext
     var addMenu by remember(selecting){mutableStateOf(false)}
     var searching by rememberSaveable(selecting){mutableStateOf(false)}
     var query by rememberSaveable(selecting){mutableStateOf("")}
-    LaunchedEffect(overlayOpen,revision,tree.refresh){
-        if(!selecting && !overlayOpen)tree.loadGit(ws,revision,false)
+    val switch=LocalWorkspaceMotion.current
+    LaunchedEffect(ws,overlayOpen,revision,tree.refresh,selecting){
+        if(!selecting && !overlayOpen){
+            switch?.awaitIdle()
+            tree.loadGit(ws,revision,false)
+        }
     }
     var opening by remember(ws,directory,revision,selecting){mutableStateOf<String?>(null)}
     fun visit(path:String,folder:Boolean){

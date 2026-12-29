@@ -45,9 +45,9 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
     layout(width,child.height){child.place(0,0)}
 }
 
-@Composable internal fun ProjectBar(title:String,tab:Int,expanded:Boolean,overlay:Boolean,enabled:Boolean,attribute:String,
+@Composable internal fun ProjectBar(title:String,tab:Int,expanded:Boolean,enabled:Boolean,attribute:String,
     changeMode:(Boolean)->Unit,project:()->Unit,
-    leading:@Composable RowScope.(Int,Boolean)->Unit,trailing:@Composable RowScope.(Int)->Unit){
+    leading:@Composable RowScope.(Int)->Unit,trailing:@Composable RowScope.(Int)->Unit){
     val motion=checkNotNull(LocalWorkspaceMotion.current)
     LaunchedEffect(motion,motion.locked){if(!motion.locked)motion.dismissModeCaptions()}
     val gutter by animateDpAsState(when(tab){0->chatGutter();1->workspaceGutter();else->16.dp},
@@ -60,12 +60,11 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
         val together=maxWidth>=342.dp
         val growth=if(together)32.dp+56.dp*(LocalDensity.current.fontScale.coerceIn(1f,1.23f)-1f) else 10.dp
         fun extension()=growth*motion.modeCaptions.value
-        val spacious=maxWidth>=358.dp && !overlay
-        val outputWidth=with(LocalDensity.current){maxOf(80.dp,16.sp.toDp()*2+34.dp)}
+        val workflowWidth=with(LocalDensity.current){maxOf(62.dp,16.sp.toDp()*3+10.dp)}
         val left=when(tab){
             0->if(maxWidth<320.dp)65.dp else 80.dp
-            1->if(attribute=="全局")172.dp else if(spacious)96.dp else 48.dp
-            2->outputWidth
+            1->if(attribute=="全局")172.dp else 48.dp
+            2->workflowWidth
             else->0.dp
         }
         val right=rail+if(tab in 0..1)48.dp else 0.dp
@@ -85,7 +84,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
             minOf(start,maxWidth-end-extension())
         }.fillMaxHeight().then(controls),fixedSize=true){shown->
             Row(Modifier.fillMaxSize().padding(start=if(shown==0)6.5.dp else 0.dp),
-                verticalAlignment=Alignment.CenterVertically){leading(shown,spacious)}
+                verticalAlignment=Alignment.CenterVertically){leading(shown)}
         }
         // Center the title within the bar, clamping to the free space on
         // narrow screens. The navigation hit targets never overlap the switch.
@@ -132,7 +131,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
                 Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",15)}
             }
         },modifier=Modifier.fillMaxSize()){measurables,constraints->
-            val min=if(crossing && tab==1)(if(spacious)96.dp else 48.dp).roundToPx() else start.roundToPx()
+            val min=if(crossing && tab==1)48.dp.roundToPx() else start.roundToPx()
             val edge=constraints.maxWidth-(end+extension()).roundToPx()
             val button=measurables.single().measure(constraints.copy(minWidth=0,minHeight=0,
                 maxWidth=(edge-min).coerceIn(0,320.dp.roundToPx())))
@@ -156,6 +155,13 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
 }
 
 @Composable internal fun HeaderDropdown(panel:HeaderPanel?,dismiss:()->Unit,projects:@Composable ()->Unit,history:@Composable ()->Unit){
+    // Don't build an invisible full-screen subcomposition on every switch.
+    // Keep both exit animations and compose the first open from hidden.
+    val shade=remember {androidx.compose.animation.core.MutableTransitionState(false)}
+    val sheet=remember {androidx.compose.animation.core.MutableTransitionState(false)}
+    shade.targetState=panel!=null
+    sheet.targetState=panel!=null
+    if(panel==null && shade.isIdle && sheet.isIdle)return
     var last by remember {mutableStateOf<HeaderPanel?>(null)}
     SideEffect {if(panel!=null)last=panel}
     val back=rememberBackPreview(panel!=null){dismiss()}
@@ -166,11 +172,11 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
         var distance by remember(panel){mutableFloatStateOf(0f)}
         val pull by animateFloatAsState(if(dragging)distance else 0f,if(dragging)snap() else panelSpring(),label="下拉面板回弹")
         val height=minOf(maxHeight,if(maxHeight<380.dp)maxHeight*.77f else maxHeight*.52f)
-        AnimatedVisibility(panel!=null,enter=fadeIn(panelSpring()),exit=fadeOut(panelDismiss())){
+        AnimatedVisibility(shade,enter=fadeIn(panelSpring()),exit=fadeOut(panelDismiss())){
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.26f)).clickable(
                 interactionSource=remember {MutableInteractionSource()},indication=null,onClick=dismiss).semantics {contentDescription="收起下拉面板"})
         }
-        AnimatedVisibility(panel!=null,modifier=Modifier.align(Alignment.TopCenter),
+        AnimatedVisibility(sheet,modifier=Modifier.align(Alignment.TopCenter),
             enter=slideInVertically(panelSpring()){-it}+fadeIn(panelSpring()),
             exit=slideOutVertically(panelDismiss()){-it}+fadeOut(panelDismiss())){
             val shown=panel ?: last

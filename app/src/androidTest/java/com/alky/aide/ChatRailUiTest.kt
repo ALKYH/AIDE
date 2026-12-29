@@ -174,6 +174,7 @@ class ChatRailUiTest {
 
     @Test fun shortViewportAndLongHistorySupportClosingAndResuming(){
         history(turns=420,narrow=true).use {
+            ui.waitUntil(5000){ui.onAllNodesWithContentDescription("对话时间线").fetchSemanticsNodes().isNotEmpty()}
             rail.performClick()
             ui.onNodeWithText("上下文窗口").assertIsDisplayed()
             rail.performSemanticsAction(SemanticsActions.SetProgress){assertTrue(it(299f))}

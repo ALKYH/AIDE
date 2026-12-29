@@ -1,5 +1,6 @@
 package com.alky.aide
 
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -163,6 +164,32 @@ class TurnUsageTest {
         assertEquals(0,RailIndex(rows.take(1)).count)
         val groups=index.bands(.2f)
         assertEquals(listOf(RailBand(0,1,.06f),RailBand(1,3,.65f)),groups)
+    }
+
+    @Test fun longRailUsesOneMeasuredMapAndKeepsPublishedTargetsImmutable()=runBlocking {
+        val rows=List(4096){i->ConversationRow(i*500,if(i%2==0)"你" else "助手","正文\n".repeat(i%50+1),null)}
+        val heights=RailHeights(320f,2f,1f,true)
+        heights.measure(rows[1],480)
+        val first=heights.index(rows)
+        assertEquals(2048,first.count)
+        assertEquals(480f,first.rowHeight(1),.1f)
+        heights.measure(rows[1],480)
+        assertSame(first,heights.index(rows))
+        val before=first.point(1)
+        heights.measure(rows[1],960)
+        val changed=heights.index(rows)
+        assertNotSame(first,changed)
+        assertEquals(960f,changed.rowHeight(1),.1f)
+        assertEquals(before,first.point(1),0f)
+        assertTrue(changed.point(1)>before)
+        assertEquals(4000f,changed.target(changed.point(2000)),.01f)
+        val appended=heights.index(rows+ConversationRow(4096*500,"你","再问一次",null))
+        assertEquals(2049,appended.count)
+        assertEquals(960f,appended.rowHeight(1),.1f)
+        val replacement=rows.toMutableList().also {it[1]=it[1].copy(body="替换内容")}
+        val refreshed=heights.index(replacement)
+        assertEquals(2048,refreshed.count)
+        assertTrue(refreshed.rowHeight(1)<960f)
     }
 
     @Test fun unvisitedLongMarkdownTakesMoreRoomThanAShortAnswer(){

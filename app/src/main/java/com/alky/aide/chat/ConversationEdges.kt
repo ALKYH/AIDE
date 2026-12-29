@@ -82,9 +82,12 @@ import kotlin.math.roundToInt
     val accelerated=Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     val density=LocalDensity.current
     val band=with(density){(if(compact)42.dp else 72.dp).roundToPx().coerceAtLeast(1)}
-    val filters=remember(band,accelerated){
-        if(accelerated && Build.VERSION.SDK_INT>=31)
-            edgeEffect(band,true) to edgeEffect(band,false) else null
+    val stationary=LocalStaticRenderEffects.current
+    val filters=remember(band,accelerated,compact,stationary){
+        if(accelerated && Build.VERSION.SDK_INT>=31){
+            stationary?.edges(compact,band){edgeEffect(band,true) to edgeEffect(band,false)}
+                ?: (edgeEffect(band,true) to edgeEffect(band,false))
+        }else null
     }
     val surface=MaterialTheme.colorScheme.surface
     return drawWithCache {

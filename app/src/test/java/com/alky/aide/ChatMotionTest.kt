@@ -84,6 +84,55 @@ class ChatMotionTest {
         assertEquals(0,out.rows.first().undoOffset)
         assertEquals(listOf(1,3),out.rows.map {it.offset})
     }
+
+    @Test fun mixedReadsJoinAcrossBatchesButNeverAcrossActions(){
+        val operations=listOf("list_root","list_files","read_file","read_lines","search_source","inspect_asset",
+            "git_status","git_diff","git_review","inspect_release","read_test_results","list_artifacts",inspectApkTool,
+            previewFileTool,readSkillTool,listPythonTools,"sandbox_inspect","sandbox_frame")
+        val kinds=operations.mapIndexed {i,name->
+            ToolKind("a",toolFamily(name),batch=if(i in 2..10)"old-"+i/3 else "")
+        }+listOf(ToolKind("a",toolFamily("write_file")),ToolKind("a",toolFamily("list_root")),
+            ToolKind("a",toolFamily("git_status"),hasPrelude=true),ToolKind("b",toolFamily("read_file")))
+        val grouped=groupTools(kinds.indices.map {row(it,it.toString())}){kinds[it.toInt()]}
+        assertEquals(operations.indices.map {it.toString()},grouped.batches.values.single())
+        assertEquals(5,grouped.rows.size)
+        for(action in listOf("terminal_command","write_file","replace_at","transform_media",manageSkillTool,
+            memoryTool,phoneTool,"run_project_tests","sandbox_tap","unknown"))assertFalse(action,isReadTool(action))
+    }
+
+    @Test fun toolDeckUsesFiveEntriesAndHonorsExplicitChoice(){
+        assertTrue(toolDeckOpen(5,null,false))
+        assertFalse(toolDeckOpen(6,null,false))
+        assertTrue(toolDeckOpen(1000,true,false))
+        assertFalse(toolDeckOpen(2,false,false))
+        assertTrue(toolDeckOpen(300,false,true))
+        assertEquals(5..8,toolPage(10,0))
+        assertEquals(1..4,toolPage(10,5))
+        assertEquals(0..0,toolPage(10,1))
+        assertTrue(0 in toolPage(10,0,0))
+        assertTrue(8 in toolPage(10,1,8))
+        assertTrue(toolPage(1,0).isEmpty())
+        val visited=mutableListOf<Int>()
+        var page=toolPage(1000,0)
+        while(true){
+            assertTrue(page.count()<=4)
+            visited.addAll(page)
+            if(page.first==0)break
+            page=toolPage(1000,page.first)
+        }
+        assertEquals((0..998).toList(),visited.sorted())
+    }
+
+    @Test fun compactReadReceiptsKeepPartialAndProseResultsHonest(){
+        assertEquals("2 项 · /",readReceiptSummary("list_root","path · /","data/\nsystem/\n"))
+        assertEquals("部分目录条目 · /",readReceiptSummary("list_root","path · /","x".repeat(16000)))
+        assertEquals("已列出部分文件",readReceiptSummary("list_files","","a.kt\nb.kt\n…"))
+        assertEquals("2 行 · a.kt",readReceiptSummary("read_lines","path · a.kt\nstart · 7","7  a\n8  b"))
+        assertEquals("返回 2 处匹配 · foo",readReceiptSummary("search_source","query · foo","a.kt:4:8  foo\nb.kt:2:3  foo"))
+        assertNull(readReceiptSummary("search_source","query · foo","没有匹配的源码"))
+        assertNull(readReceiptSummary("search_source","query · foo","已找到 2 个结果"))
+        assertNull(readReceiptSummary("read_file","path · a.kt","已读取 a.kt · 30 字符"))
+    }
     @Test fun resultsHaveOnePulseAndSendLandsExactly(){
         val values=(0..100).map {resultTint(it/100f)}
         assertEquals(0f,values.first())

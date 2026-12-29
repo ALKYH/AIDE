@@ -21,6 +21,17 @@ class ConversationRows {
     private var all:List<ConversationRow> = emptyList()
     private var recent:List<ConversationRow> = emptyList()
 
+    // Only the immutable lists are shared. A new append always allocates a
+    // fresh list, so returning to a project cannot mutate its departing UI.
+    fun snapshot(transcript:String):ConversationRows? {
+        if(previous!==transcript || all.size<64)return null
+        return ConversationRows().also {
+            it.previous=previous
+            it.all=all
+            it.recent=recent
+        }
+    }
+
     fun read(transcript:String,onlyRecent:Boolean):List<ConversationRow>{
         if(previous!=transcript){
             // A complete record boundary is essential. Edits, replacements and

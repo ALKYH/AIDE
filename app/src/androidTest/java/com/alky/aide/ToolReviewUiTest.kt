@@ -28,24 +28,6 @@ class ToolReviewUiTest {
         checkNotNull(gate.pending)
     }
 
-    @Test fun receiptOpensOnlyForAnActualFileDigest(){
-        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
-            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
-            val receipt=androidx.compose.runtime.mutableStateOf("")
-            scenario.onActivity {activity->
-                activity.setContent {AideTheme(settings,false){SettingsSection("签名与分发"){PreviewCheckRow(receipt.value)}}}
-            }
-            ui.onNodeWithText("构建校验").assertDoesNotExist()
-            ui.runOnUiThread {receipt.value="APK 文件 SHA-256 "+"ab".repeat(32)}
-            ui.onNodeWithText("构建校验").performClick()
-            ui.waitUntil(5000){ui.onAllNodesWithText("复制 SHA-256").fetchSemanticsNodes().isNotEmpty()}
-            ui.onNodeWithText("本次构建校验").assertExists()
-            ui.onNodeWithText("关闭").performClick()
-            ui.runOnUiThread {receipt.value=""}
-            ui.onNodeWithText("构建校验").assertDoesNotExist()
-        }
-    }
-
     @Test fun autoFallsBackToOneRequestAndFullIsNotRestored()=runBlocking {
         val args=JSONObject().put("command","pwd")
         gate.select(ExecutionAccess.Auto)

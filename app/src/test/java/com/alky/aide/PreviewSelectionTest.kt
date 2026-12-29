@@ -11,17 +11,10 @@ class PreviewSelectionTest {
         listOf("src/main/AndroidManifest.xml","res/drawable/bg.xml","app/res/values/strings.xml","a.js","icon.png","pom.xml","app/lint.xml")
             .forEach {assertNull(previewKind(it))}
     }
-    @Test fun staleSelectionFallsBackToEditorThenIndex(){
-        val files=listOf("a.xml","index.html","other.html")
-        assertEquals("other.html",choosePreview(files,"other.html","a.xml"))
-        assertEquals("a.xml",choosePreview(files,"gone.html","a.xml"))
-        assertEquals("index.html",choosePreview(files,"gone.html","src/Main.kt"))
-        assertEquals("res/layout/main.xml",choosePreview(listOf("config.xml","res/layout/main.xml"),"",""))
-        assertEquals("",choosePreview(emptyList(),"gone.html","a.xml"))
-    }
     @Test fun webResourcesAreRestricted(){
         assertEquals("text/css",webAssetType("css/base.css"))
-        assertEquals("text/javascript",webAssetType("main.js"))
+        assertNull(webAssetType("main.js"))
+        assertNull(webAssetType("src/MAIN.JS"))
         listOf("private.properties","agent.json",".env","signing.jks","code.kt").forEach {assertNull(webAssetType(it))}
     }
 }

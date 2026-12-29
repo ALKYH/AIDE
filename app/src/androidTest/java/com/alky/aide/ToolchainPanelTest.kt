@@ -4,16 +4,15 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.*
 import org.junit.Assert.*
 import java.util.UUID
@@ -37,19 +36,12 @@ class ToolchainPanelTest {
               {"type":"actions","buttons":[{"title":"恢复默认","action":"reset"}]}]},
              {"title":"运行记录","items":[{"type":"log"}]}]}}
     """.trimIndent())
-    private var requested by mutableStateOf(true)
-    private var designTarget:ToolchainScheme?=null
-    private var accepted:ToolchainScheme?=null
-    private fun show():ActivityScenario<Studio>{
+    private fun show(content:@Composable ()->Unit):ActivityScenario<Studio>{
         return ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).onActivity {activity->
             activity.setContent {
                 AideTheme(context.getSharedPreferences("test-toolchain",0),false){
-                    var selected by pref(ws.preferences,"scheme.selection","android")
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()){
-                        ToolchainPage(ws,false,selected,{selected=it},{accepted=it},if(requested)sample.json() else null,{requested=false},design={designTarget=it},
-                            generatorRequested=false,consumeGenerator={}){it()}
-                    }
+                    content()
                 }
             }
         }
@@ -74,81 +66,132 @@ class ToolchainPanelTest {
         assertTrue(ws.requiresGradle())
     }
 
-    @Test fun versionFormIsLazyAndRemainsEditableAfterScrolling(){
-        var version by mutableStateOf("42")
-        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
-            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
-            scenario.onActivity {activity->activity.setContent {
-                AideTheme(context.getSharedPreferences("test-toolchain",0),false){
-                    Box(Modifier.height(460.dp)){
-                        PipelinePage(BuildTemplate.Debug,true,true,{},"",
-                            picker={SettingsInfo("工具链","Android")},
-                            identity={Spacer(Modifier.height(360.dp))},selectSdk={SettingsInfo("编译 SDK","37.2")},
-                            configure={Field(version,{version=it},"版本号")},
-                            build={},sign={},distribute={})
-                    }
-                }
-            }}
-            val list=ui.onNode(hasScrollToIndexAction())
-            ui.onNode(hasSetTextAction()).assertDoesNotExist()
-            list.performScrollToIndex(1)
-            ui.onNode(hasSetTextAction()).assertIsDisplayed().performTextReplacement("43")
-            ui.runOnIdle {assertEquals("43",version)}
-            list.performScrollToIndex(0)
-            list.performScrollToIndex(1)
-            ui.onNodeWithText("43").assertIsDisplayed()
+    @Test fun chatGradleRepairsOnlyUniqueRootsAndRechecksApproval(){
+        check(java.io.File(ws.root,".git").mkdirs())
+        ws.write("one/settings.gradle.kts","")
+        ws.preferences.edit().putString("gradleRoot","missing").apply()
+        val first=ws.prepareRepoJob()
+        assertEquals(RepoGradleRequest("one","assembleDebug"),first)
+        ws.write("two/settings.gradle","")
+        ws.preferences.edit().putString("gradleRoot","missing").apply()
+        assertTrue(runCatching {ws.prepareRepoJob()}.exceptionOrNull()?.message.orEmpty().contains("/gradle"))
+        ws.preferences.edit().putString("gradleRoot","two").putString("repoBuildTask",":app:assembleRelease").apply()
+        assertEquals(RepoGradleRequest("two",":app:assembleRelease"),ws.prepareRepoJob())
+        assertEquals("assembleDebug",ws.prepareRepoJob(sandbox=true).task)
+        assertTrue(runCatching {ws.startRepoJob(false,approved=first)}.exceptionOrNull()?.message.orEmpty().contains("重新确认"))
+        assertFalse(ws.preferences.contains("repoJob"))
+    }
+
+    @Test fun approvalPreviewInspectsOptionsWithoutRunningOrChangingTheProject(){
+        show {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())){
+                SchemePanelPreview(sample)
+            }
+        }.use {
+            tap("仅预检")
+            ui.onNodeWithText("运行预览").assertExists()
+            ui.onNodeWithText("check.py").assertExists()
+            ui.onNodeWithText("运行").assertDoesNotExist()
+            ui.onNodeWithText("关闭").performClick()
+            ui.onNodeWithText("完整").performClick()
+            tap("运行前预检")
+            tap("启动脚本")
+            ui.onNodeWithText("full.py").assertExists()
+            ui.onNodeWithText("fast.py").assertDoesNotExist()
+            ui.onNodeWithText("check.py").assertDoesNotExist()
+            ui.onNodeWithText("关闭").performClick()
+            ui.runOnIdle {
+                assertFalse(ws.preferences.contains("scheme.selection"))
+                assertFalse(ws.preferences.contains(sample.optionsKey))
+                assertFalse(ws.preferences.contains("scheme.job"))
+                assertFalse(ws.preferences.contains("scheme.log."+sample.id))
+            }
         }
     }
 
-    @Test fun previewDoesNotRunAndRealOptionsControlExecution(){
-        show().use {
-            tap("仅预检")
-            ui.onNodeWithText("运行预览").assertExists()
-            ui.onNodeWithText("关闭").performClick()
-            ui.runOnIdle {assertNull(accepted);assertFalse(ws.preferences.contains("scheme.selection"))}
-            tap("保存方案")
-            ui.waitUntil(5000){ui.onAllNodesWithText("方案预览").fetchSemanticsNodes().isEmpty()}
+    @Test fun importedSchemeRequiresExplicitSaveAndDoesNotRun(){
+        var saved:ToolchainScheme?=null
+        show {ChatSchemeImport(sample.json(),ws.preferences,close={},saved={saved=it})}.use {
+            ui.onNodeWithText("导入工具链方案").assertExists()
+            ui.onNodeWithText("full.py",substring=true).assertExists()
+            ui.runOnIdle {
+                assertNull(saved)
+                assertFalse(ws.preferences.contains("scheme.catalog"))
+            }
+            ui.onNodeWithText("保存并选用").performClick()
+            ui.runOnIdle {
+                assertEquals(sample,saved)
+                assertEquals(sample.id,ws.preferences.getString("scheme.selection",null))
+                assertFalse(ws.preferences.contains("scheme.job"))
+                assertFalse(ws.preferences.contains("scheme.log."+sample.id))
+            }
+        }
+    }
+
+    @Test fun chatDialogShowsTheActualPlanAndOnlyRunsOnConfirmation(){
+        preparePublication("[]",sample).save(ws.preferences)
+        ws.preferences.edit().putString("scheme.log."+sample.id,"previous run").commit()
+        var selected:ToolchainScheme?=null
+        show {ChatSchemeDialog(sample,ws,true,close={},run={selected=it})}.use {
+            ui.onNodeWithText("previous run").assertExists()
             ui.onNodeWithText("完整").performClick()
             tap("运行前预检")
+            ui.onNodeWithText("full.py",substring=true).assertExists()
+            ui.onNodeWithText("fast.py",substring=true).assertDoesNotExist()
+            ui.onNodeWithText("check.py",substring=true).assertDoesNotExist()
+            ui.runOnIdle {assertNull(selected)}
+            ui.onNodeWithText("运行").performClick()
             ui.runOnIdle {
+                assertNull(selected!!.ui)
+                assertEquals("full.py",selected!!.steps.single().args.single())
                 val options=schemeValues(ws.preferences.getString(sample.optionsKey,null).orEmpty())
                 assertEquals(3,options.getInt("2"))
                 assertEquals(0,options.getInt("1"))
             }
-            tap("启动脚本")
-            ui.onNodeWithText("full.py").assertExists()
-            ui.onNodeWithText("fast.py").assertDoesNotExist()
+        }
+        ws.write("full.py","print('complete', 6 * 7)")
+        runBlocking {ws.startScheme(checkNotNull(selected))}
+        val result=ws.preferences.getString("scheme.log."+sample.id,null).orEmpty()
+        assertTrue(result,result.startsWith("运行成功") && "complete 42" in result)
+    }
+
+    @Test fun chatDialogRejectsAChangedSchemeBeforeExecution(){
+        preparePublication("[]",sample).save(ws.preferences)
+        show {ChatSchemeDialog(sample,ws,true,close={},run={fail("stale plan must not run")})}.use {
+            ui.onNodeWithText("运行").assertIsEnabled()
+            ws.preferences.edit().remove("scheme.catalog").commit()
             ui.onNodeWithText("运行").performClick()
-            ui.runOnIdle {
-                assertNull(accepted!!.ui)
-                assertEquals("full.py",accepted!!.steps.single().args.single())
-            }
-            ws.write("full.py","print('complete', 6 * 7)")
-            runBlocking {ws.startScheme(accepted!!)}
-            val result=ws.preferences.getString("scheme.log."+sample.id,null).orEmpty()
-            assertTrue(result,result.startsWith("运行成功") && "complete 42" in result)
-            tap("仅预检")
-            ui.onNodeWithText("运行").performClick()
-            ui.runOnIdle {assertEquals("check.py",accepted!!.steps.single().args.single())}
-            tap("高级选项")
-            tap("恢复默认")
-            ui.runOnIdle {assertEquals("{}",ws.preferences.getString(sample.optionsKey,null))}
+            ui.onNodeWithText("无法运行").assertExists()
         }
     }
 
-    @Test fun editingTheLayoutOfAnExistingToolchainUsesItsOwnMenu(){
-        requested=false
-        ws.preferences.edit().putString("scheme.catalog",JSONArray().put(sample.json()).toString())
-            .putString("scheme.selection",sample.id).commit()
-        show().use {
-            ui.onNodeWithContentDescription("方案管理").performClick()
-            ui.onNodeWithText("AI 设计面板").performClick()
-            ui.runOnIdle {
-                assertEquals(sample,designTarget)
-                val plans=schemeCatalog(ws.preferences.getString("scheme.catalog","[]")!!)
-                assertEquals(sample,plans.single {it.id==sample.id})
-                assertNull(accepted)
-            }
+    @Test fun chatCanReleaseAMissingTermuxReplyWithoutLosingTheLastArtifact(){
+        val scheme=builtinSchemes.first {it.engine==SchemeEngine.Termux}
+        val job=UUID.randomUUID().toString()
+        val artifact=UUID.randomUUID().toString()
+        val file=ws.schemeResults(artifact).resolve("0")
+        file.parentFile!!.mkdirs()
+        file.writeText("last success")
+        ws.preferences.edit().putString("scheme.job",job).putString("scheme.active",scheme.id)
+            .putString("scheme.artifact."+scheme.id,artifact)
+            .putString("scheme.files."+scheme.id,"[\"bundle.bin\"]").commit()
+        show {ChatSchemeDialog(scheme,ws,false,close={},run={fail("a pending job must not run again")})}.use {
+            ui.onNodeWithText("运行").assertIsNotEnabled()
+            ui.onNodeWithText("bundle.bin").assertExists()
+            ui.onNodeWithText("上次成功产物 · 任务结束后可导出").assertExists()
+            ui.onNodeWithText("上次成功产物 · 导出文件").assertDoesNotExist()
+            tap("结束等待")
+            ui.onNodeWithText("取消").performClick()
+            ui.runOnIdle {assertEquals(job,ws.preferences.getString("scheme.job",null))}
+            tap("结束等待")
+            ui.onNodeWithText("确认结束").performClick()
+            ui.waitUntil(5000){!ws.preferences.contains("scheme.job")}
+            ui.waitUntil(5000){ui.onAllNodesWithText("上次成功产物 · 导出文件").fetchSemanticsNodes().isNotEmpty()}
+            ui.onNodeWithText("bundle.bin").assertHasClickAction()
+            ui.onNodeWithText("已结束等待").assertExists()
+            ws.finishScheme(job,Bundle().apply {putInt("exitCode",0)})
+            assertEquals("已结束等待",ws.preferences.getString("scheme.log."+scheme.id,null))
+            assertEquals("last success",file.readText())
         }
     }
 

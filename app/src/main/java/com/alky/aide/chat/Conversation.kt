@@ -106,7 +106,12 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
     // several short tool rows and a Markdown view in the same frame.
     val list=rememberLazyListState(initialFirstVisibleItemIndex=lastItem.coerceAtLeast(0))
     val scrollMotion=rememberScrollMotion(list)
-    fun followBy(delta:Float):Float=list.dispatchRawDelta(delta).also {scrollMotion?.follow(it)}
+    val workspace=LocalWorkspaceMotion.current
+    // Restoring the viewport after a project switch isn't a scroll. Sampling
+    // it as a fling blurs the whole page again while the entrance is in flight.
+    fun followBy(delta:Float):Float=list.dispatchRawDelta(delta).also {
+        if(workspace?.locked!=true)scrollMotion?.follow(it)
+    }
     val flow=LocalTokenFlow.current
     if(!recent && flow!=null)DisposableEffect(list,flow){
         val scrolling={list.isScrollInProgress}
@@ -207,7 +212,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
             val index=layout.totalItemsCount-1
             if(last.index<index && !replyTail){
                 list.requestScrollToItem(index)
-                scrollMotion?.follow(layout.viewportSize.height.toFloat())
+                if(workspace?.locked!=true)scrollMotion?.follow(layout.viewportSize.height.toFloat())
                 return@collect
             }
             fun overflow():Int{
@@ -299,7 +304,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                     ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
                                     ChatSlot(record.optString("schemeId").takeIf {state=="ok" && it.isNotEmpty() && phone?.viewScheme!=null}){schemeId->
                                         WorkbenchButton({phone?.viewScheme?.invoke(schemeId)},emphasis=WorkbenchEmphasis.Secondary){
-                                            Glyph("tiles",16);Spacer(Modifier.width(6.dp));Text("查看产出方案")
+                                            Glyph("tiles",16);Spacer(Modifier.width(6.dp));Text("查看方案")
                                         }
                                     }
                                 }

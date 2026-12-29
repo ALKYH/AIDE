@@ -86,15 +86,12 @@ internal class FlowToolsBuild(private val ws:Workspace,thread:String,private val
                 if(ws.isRepository){
                     val test=name=="run_project_tests"
                     val debug=name=="sandbox_build"
-                    fun task()=if(test)text("repoTestTask","testDebugUnitTest") else text("repoBuildTask","assembleDebug")
-                    val selected=text("gradleRoot")
-                    val requested=task()
-                    require(validRepoTask(requested)){"Gradle 任务名无效"}
-                    approve((if(debug)"构建独立调试沙箱。 " else "")+"在 Termux 中运行仓库 Gradle Wrapper。\n目录 "+selected.ifBlank {"."}+" · "+requested)
-                    check(canUseTermux() && selected==text("gradleRoot") && requested==task()){"授权或构建配置已变化"}
+                    val plan=withContext(Dispatchers.IO){ws.prepareRepoJob(test,debug)}
+                    approve((if(debug)"构建独立调试沙箱。 " else "")+"在 Termux 中运行仓库 Gradle Wrapper。\n目录 "+plan.root.ifBlank {"."}+" · "+plan.task)
+                    check(canUseTermux()){"Termux 授权已变化"}
                     // The workflow owns this turn. Do not append a second receipt
                     // to whichever ordinary conversation next becomes visible.
-                    val id=ws.startRepoJob(test,chat=false,sandbox=debug)
+                    val id=ws.startRepoJob(test,chat=false,sandbox=debug,approved=plan)
                     awaitResult(id,true,test)
                 }else{
                     check(name=="gradle_build"){"请先打开可测试的 Gradle 仓库"}
@@ -104,7 +101,7 @@ internal class FlowToolsBuild(private val ws:Workspace,thread:String,private val
                     check(canUseTermux() && !ws.isRepository && selectedProfile==profile() && release==prefs.getBoolean("release",false)){
                         "授权或构建配置已变化"
                     }
-                    ws.launchPhoneGradle(selectedProfile,release,chatRun=true,installWhenReady=false)
+                    ws.launchPhoneGradle(selectedProfile,release,installWhenReady=false)
                     awaitResult(text("chatBuildId"),false,false)
                 }
             }

@@ -2,7 +2,7 @@ package com.alky.aide
 
 const val kotlinRunPrompt = "创建并运行一个 Kotlin 应用"
 
-val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","read_lines","search_source"),"文件修改" to setOf("write_file","replace_at"),
+val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","read_lines","search_source",previewFileTool),"文件修改" to setOf("write_file","replace_at"),
     "文档与媒体" to WorkspaceAssets.tools,
     pythonGroup to (pythonActions + pythonTool),"Git 检查" to setOf("git_status","git_diff"),"产物检查" to setOf("list_artifacts",inspectApkTool),
     "沙箱观察" to setOf("sandbox_inspect","sandbox_frame"),"沙箱交互" to setOf("sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"),
@@ -10,7 +10,14 @@ val toolGroups=linkedMapOf("文件读取" to setOf("list_files","read_file","rea
     "构建" to setOf(publishSchemeTool,"build_apk","gradle_build","inspect_release","run_project_tests","read_test_results"),"安装" to setOf("install_apk"),"手机操作" to setOf(phoneTool))
 data class StudioSkill(val command:String,val name:String,val prompt:String,val icon:String,val tools:Set<String>,val instruction:String,val localAction:String?=null,val custom:Boolean=false)
 private val scaffoldTools=setOf("list_files","read_file","write_file","build_apk")
+internal const val previewFileTool="preview_file"
+internal const val buildShortcut="build_project"
+internal fun previewTarget(request:String,current:String):String =
+    request.substringAfter(' ',"").trim().ifEmpty {current.takeIf {previewKind(it)!=null} ?: "index.html"}
+
 val studioSkills=listOf(
+    StudioSkill("/preview","预览文件","预览当前文件","files",setOf(previewFileTool),"在对话中展示当前项目的网页或布局。",previewFileTool),
+    StudioSkill("/build","构建项目","构建当前项目","play",setOf("build_apk","gradle_build"),"检查项目类型并构建。",buildShortcut),
     StudioSkill("/overview","工作区概览",overviewPrompt,"files",setOf("list_files"),"按实际文件列表简述工作区的内容和文件分布，空目录如实说明。只读。"),
     StudioSkill("/hello","生成进度报告",helloPrompt,"check",helloTools,"读取 tasks.md 的 Markdown 勾选清单，统计完成数、总数、百分比和未完成事项，写到 report.md 后回读核对。已有文件禁止覆盖，依次尝试 report-2.md 等新文件名。缺少清单就说明原因。"),
     StudioSkill("/sandbox-inspect","观察调试应用","查看沙箱","search",setOf("sandbox_inspect"),"读取当前沙箱的可见控件和位置。"),

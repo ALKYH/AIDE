@@ -90,7 +90,7 @@ internal fun Workspace.endSchemeJob(job:String,result:String){
 }
 
 internal suspend fun Workspace.startScheme(scheme:ToolchainScheme)=withContext(Dispatchers.IO){
-    require(scheme.engine!=SchemeEngine.Android && scheme.steps.isNotEmpty() && scheme.ui==null){"请先解析面板中的运行选项"}
+    require(scheme.engine!=SchemeEngine.Android && scheme.steps.isNotEmpty() && scheme.ui==null){"请先解析工具链的运行选项"}
     val job=UUID.randomUUID().toString()
     synchronized(preferences){
         check(!preferences.contains("scheme.job")){"已有工具链任务正在运行"}

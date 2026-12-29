@@ -2,6 +2,9 @@ package com.alky.aide
 
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -16,18 +19,37 @@ internal class RailHeights(private val width:Float,private val density:Float,
     private data class Sample(val body:String,val role:String,val height:Float)
     private val heights=HashMap<Int,Sample>()
 
-    fun observe(rows:List<ConversationRow>,layout:LazyListLayoutInfo):Boolean {
-        var changed=false
+    private var indexed:RailIndex?=null
+
+    fun observe(rows:List<ConversationRow>,layout:LazyListLayoutInfo){
+        if(layout.totalItemsCount!=rows.size)return
         for(item in layout.visibleItemsInfo){
             val row=rows.getOrNull(item.index) ?: continue
-            if(item.key!=row.offset)continue
-            val old=heights[row.offset]
-            if(old?.height!=item.size.toFloat() || old.body!==row.body || old.role!=row.role){
-                heights[row.offset]=Sample(row.body,row.role,item.size.toFloat())
-                changed=true
+            if(item.key==row.offset)measure(row,item.size)
+        }
+    }
+
+    fun measure(row:ConversationRow,pixels:Int){
+        val old=heights[row.offset]
+        val value=pixels.toFloat()
+        if(old?.height==value && old.body===row.body && old.role==row.role)return
+        heights[row.offset]=Sample(row.body,row.role,value)
+        indexed=null
+    }
+
+    // Single owner: the collector waits for construction before it samples
+    // another layout. Only the immutable index escapes to draw/input code.
+    suspend fun index(rows:List<ConversationRow>):RailIndex {
+        indexed?.takeIf {it.rows===rows}?.let {return it}
+        val next=if(rows.size<256)RailIndex(rows,::height) else withContext(Dispatchers.Default){
+            var scanned=0
+            RailIndex(rows){row->
+                if(scanned++%128==0)ensureActive()
+                height(row)
             }
         }
-        return changed
+        indexed=next
+        return next
     }
 
     fun height(row:ConversationRow):Float {

@@ -231,7 +231,7 @@ internal object TaskAlerts {
     }
 
     fun built(ctx:Context,ok:Boolean,title:String="构建",chat:Boolean=false){
-        post(ctx,build,title+if(ok)"完成" else "失败",if(chat)"返回对话查看结果" else "返回构建页查看结果",if(chat)0 else 2)
+        post(ctx,build,title+if(ok)"完成" else "失败","返回对话查看结果",0)
     }
 
     fun timeout(ctx:Context)=post(ctx,result,"后台运行时间已用完","请返回对话查看已保存的进度",target=TurnService.current?.target)

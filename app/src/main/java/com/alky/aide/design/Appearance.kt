@@ -19,8 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +41,32 @@ internal enum class VisualStyle(val title:String) {
     val tokenFlow:Boolean=false
 )
 internal val LocalDisplay=staticCompositionLocalOf { DisplayOptions() }
+
+// Lives above the workspace key. Keep only finished filters, never a source
+// layer, shader builder, page callback or workspace. Each slot replaces its
+// previous size so resizing a window or folding the composer stays bounded.
+internal class StaticRenderEffects {
+    private data class GlassKey(val size:IntSize,val light:Boolean,val level:Int,val density:Float,
+        val selected:Boolean,val corner:Float,val blur:Float)
+    private val glass=arrayOfNulls<Pair<GlassKey,RenderEffect>>(3)
+    private val bands=arrayOfNulls<Pair<Int,Pair<RenderEffect,RenderEffect>>>(2)
+
+    fun glass(size:IntSize,light:Boolean,level:Int,density:Float,selected:Boolean,corner:Float,
+              blur:Float,create:()->RenderEffect?):RenderEffect? {
+        val slot=when {selected->1;corner>0f->2;else->0}
+        val key=GlassKey(size,light,level,density,selected,corner,blur)
+        glass[slot]?.let {if(it.first==key)return it.second}
+        return create()?.also {glass[slot]=key to it}
+    }
+
+    fun edges(compact:Boolean,height:Int,create:()->Pair<RenderEffect,RenderEffect>):Pair<RenderEffect,RenderEffect>{
+        val slot=if(compact)1 else 0
+        bands[slot]?.let {if(it.first==height)return it.second}
+        return create().also {bands[slot]=height to it}
+    }
+}
+internal val LocalStaticRenderEffects=staticCompositionLocalOf<StaticRenderEffects?> {null}
+
 private val classicShapes=Shapes(
     extraSmall=RoundedCornerShape(2.dp),small=RoundedCornerShape(4.dp),medium=RoundedCornerShape(4.dp),
     large=RoundedCornerShape(8.dp),extraLarge=RoundedCornerShape(12.dp)
@@ -116,7 +144,9 @@ internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme 
         else->remember(base,palette,hex){accentScheme(base,color(palettes[palette] ?: accentHex(hex) ?: "14674F"),dark)}
     }
     val scene=remember {GlassScene()}
-    CompositionLocalProvider(LocalGlassScene provides scene,LocalDisplay provides display,LocalTokenPrefs provides store){
+    val filters=remember(scheme.surface,style,display.glassLevel,LocalDensity.current.density){StaticRenderEffects()}
+    CompositionLocalProvider(LocalGlassScene provides scene,LocalStaticRenderEffects provides filters,
+        LocalDisplay provides display,LocalTokenPrefs provides store){
         MaterialTheme(colorScheme=scheme,typography=if(style==VisualStyle.CLASSIC)classicType else baseType,
             shapes=if(style==VisualStyle.CLASSIC)classicShapes else Shapes(),
             motionScheme=if(style==VisualStyle.CLASSIC)MotionScheme.standard() else MotionScheme.expressive()){ AideMiuixTheme { AideHapticProvider(store,content) } }

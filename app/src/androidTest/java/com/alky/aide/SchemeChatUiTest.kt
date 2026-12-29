@@ -25,7 +25,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
-/** Real build and chat screens with a delayed HTTPS model fixture. Run only on a disposable AVD
+/** Real chat and approval screens with a delayed HTTPS model fixture. Run only on a disposable AVD
  * with -e schemeProbe yes and an empty default workspace. */
 class SchemeChatUiTest {
     @get:Rule val ui=createEmptyComposeRule()
@@ -43,7 +43,7 @@ class SchemeChatUiTest {
         image.recycle()
     }
 
-    @Test fun buildTabQuestionGuidanceApprovalAndPublishedPanel(){
+    @Test fun chatQuestionGuidanceApprovalAndPublishedScheme(){
         assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("schemeProbe")=="yes")
         val prefs=context.getSharedPreferences("studio",0)
         val guide=context.getSharedPreferences("first-run",0)
@@ -95,16 +95,13 @@ class SchemeChatUiTest {
                     .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
                     try {
                         ui.waitForIdle()
-                        ui.onAllNodes(hasContentDescription("工作流") or hasText("工作流")).onFirst().performTouchInput {click()}
-                        waitForText("流程编排")
-                        ui.onNodeWithContentDescription("切换工作流、构建与预览").performClick()
-                        waitForText("构建")
-                        ui.onNodeWithText("构建").performClick()
-                        waitForText("工具链")
-                        ui.onNodeWithText("工具链").performClick()
-                        waitForText("AI 生成方案…")
-                        ui.onNodeWithText("AI 生成方案…").performClick()
+                        ui.waitUntil(12000){
+                            ui.onAllNodes(hasContentDescription("添加上下文与操作") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                        }
+                        ui.onNodeWithContentDescription("添加上下文与操作").performClick()
                         waitForText("生成工具链方案")
+                        ui.onNodeWithText("生成工具链方案").performScrollTo().performClick()
+                        waitForText("开始引导")
                         ui.waitForIdle()
                         capture("scheme-start")
                         assertEquals(0,server.requestCount)
@@ -140,16 +137,19 @@ class SchemeChatUiTest {
                         assertFalse(prefs.getString("scheme.catalog","").orEmpty().contains("outdated"))
                         assertTrue(prefs.getString("scheme.job","").isNullOrBlank())
                         assertEquals(4,server.requestCount)
-                        waitForText("查看产出方案")
+                        waitForText("查看方案")
                         ui.waitForIdle()
                         capture("scheme-done")
-                        ui.onNodeWithText("查看产出方案").performClick()
-                        waitForText("开始检查")
+                        ui.onNodeWithText("查看方案").performClick()
+                        waitForText("运行")
+                        ui.onNodeWithText("关闭").assertExists()
+                        capture("scheme-chat-dialog")
+                        ui.onNodeWithText("关闭").performClick()
                         ui.waitForIdle()
-                        capture("scheme-panel")
-                        ui.onNodeWithText("工具链").performClick()
-                        waitForText("AI 生成方案…")
-                        ui.onNodeWithText("AI 生成方案…").performClick()
+                        assertTrue(prefs.getString("scheme.job","").isNullOrBlank())
+                        ui.onNodeWithContentDescription("消息").performTextInput("/scheme")
+                        waitForText("生成工具链方案")
+                        ui.onNodeWithText("生成工具链方案").performClick()
                         waitForText("开始引导")
                         ui.onNodeWithContentDescription("消息").performTextInput("生成另一个测试面板")
                         ui.waitForIdle()

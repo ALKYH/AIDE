@@ -49,7 +49,7 @@ internal data class ToolchainScheme(val id:String,val name:String,val engine:Sch
             require(outputs.none {p->outputs.any {other->p.startsWith(other+"/")}}){"产物路径存在文件和目录冲突"}
             val scheme=ToolchainScheme(id,name,engine,steps,outputs)
             if(!root.has("ui"))return scheme
-            require(engine!=SchemeEngine.Android){"内置 Android 构建面板不能被替换"}
+            require(engine!=SchemeEngine.Android){"内置 Android 工具链不能被替换"}
             return scheme.copy(ui=scheme.parseUi(root.getJSONObject("ui")))
         }
     }
@@ -76,7 +76,7 @@ internal fun schemePath(path:String) {
     require(path.length in 1..256 && '\\' !in path && path.none(Char::isISOControl) &&
         path.split('/').none {it.isBlank() || it=="." || it==".." || it.equals(".git",true)}){"需要项目内相对文件路径："+path}
 }
-// A picker state, never an executable or a valid user scheme id.
+// An unconfigured project, never an executable or a valid user scheme id.
 internal const val unboundScheme=":none"
 internal const val unboundTitle="按需选择"
 internal val builtinSchemes=listOf(

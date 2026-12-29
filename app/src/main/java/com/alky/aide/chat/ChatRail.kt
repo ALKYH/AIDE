@@ -6,6 +6,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
@@ -86,34 +87,65 @@ internal fun Modifier.railTransform(motion:RailMotion,bounds:RailBounds):Modifie
 
 private val trackInset=14.dp
 
+private data class RailLayout(val rows:List<ConversationRow>,val layout:LazyListLayoutInfo,
+                              val dragging:Boolean,val idle:Boolean)
+
+// An immutable map is safe to carry across workspace switches. Never retain
+// the old list, gesture owner or an in-flight height estimator.
+internal class RailSnapshot(val index:RailIndex,val width:Dp,val density:Float,val scale:Float,val tools:Boolean)
+
+@Composable private fun rememberRailIndex(rows:List<ConversationRow>,list:LazyListState,motion:RailMotion,
+                                           width:Dp,showTools:Boolean,timeline:ChatTimeline?):RailIndex? {
+    val density=LocalDensity.current
+    val currentRows by rememberUpdatedState(rows)
+    val switch=LocalWorkspaceMotion.current
+    val published=remember(list,motion,width,density.density,density.fontScale,showTools,timeline){
+        mutableStateOf(timeline?.rail?.takeIf {
+            it.index.rows===rows && it.width==width && it.density==density.density &&
+                it.scale==density.fontScale && it.tools==showTools
+        }?.index)
+    }
+    LaunchedEffect(published){
+        if(currentRows.size>=256)switch?.awaitIdle()
+        // A new width/thread gets a private cache, even while an old worker
+        // finishes cancellation. Initial measured rows precede the first scan.
+        val cache=RailHeights(width.value,density.density,density.fontScale,showTools)
+        fun idle()=!motion.dragging && !motion.pinned && !list.isScrollInProgress
+        snapshotFlow {RailLayout(currentRows,list.layoutInfo,motion.dragging,idle())}.collect {frame->
+            if(frame.dragging)return@collect
+            cache.observe(frame.rows,frame.layout)
+            val changed=published.value?.rows!==frame.rows
+            if(!changed && !frame.idle)return@collect
+            val next=cache.index(frame.rows)
+            // A gesture can begin, or a reply append, while estimating a long
+            // transcript. Do not move the user's target under their finger.
+            if(currentRows===frame.rows && !motion.dragging && (changed || idle()) && published.value!==next){
+                published.value=next
+                timeline?.rail=if(frame.rows.size>=256)RailSnapshot(next,width,density.density,density.fontScale,showTools) else null
+            }
+        }
+    }
+    // Appending a message preserves the old targets until the new map is
+    // ready. Never use a recycled map to seek in a replaced transcript.
+    return published.value?.takeIf {
+        it.rows===currentRows || (it.rows.size<=rows.size && it.rows.first()===rows.first())
+    }
+}
+
 @Composable internal fun BoxScope.ChatRail(
     rows:List<ConversationRow>,list:LazyListState,timeline:ChatTimeline?,thread:String,
     scene:GraphicsLayer?,bottom:Dp,usage:ContextUsage?,
     motion:RailMotion,bounds:RailBounds,scrollMotion:ScrollMotion?,showTools:Boolean,onSeek:(Boolean)->Unit
 ) {
     if(rows.isEmpty())return
-    val density=LocalDensity.current
-    val cache=remember(bounds.width,density,showTools){
-        RailHeights(bounds.width.value,density.density,density.fontScale,showTools)
-    }
+    val index=rememberRailIndex(rows,list,motion,bounds.width,showTools,timeline) ?: return
     var dragging by motion::dragging
     var pinned by motion::pinned
     var pull by motion::pull
     var selected by motion::selectedTurn
-    var version by remember(cache){mutableIntStateOf(0)}
-    val index=remember(rows,cache,version){RailIndex(rows,cache::height)}
     if(index.count==0){
         LaunchedEffect(motion){motion.close();motion.open.snapTo(0f)}
         return
-    }
-    // Keep the map frozen under the pointer. Publish newly measured heights
-    // once the list is at rest instead of rebuilding a prefix sum every frame.
-    LaunchedEffect(cache,list,rows){
-        var dirty=false
-        snapshotFlow {list.layoutInfo to (!dragging && !pinned && !list.isScrollInProgress)}.collect {(layout,idle)->
-            if(!dragging && cache.observe(rows,layout))dirty=true
-            if(dirty && idle){version++;dirty=false}
-        }
     }
     var position by remember(motion){mutableFloatStateOf(1f)}
     var seek by remember(motion){mutableStateOf<Float?>(null)}

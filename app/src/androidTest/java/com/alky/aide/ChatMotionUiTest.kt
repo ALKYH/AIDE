@@ -5,6 +5,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
@@ -394,6 +395,69 @@ class ChatMotionUiTest {
             ui.onNodeWithText("初次读取").assertIsDisplayed()
             ui.onNodeWithText("发现第三处调用").assertIsDisplayed()
             ui.onNodeWithText("列出文件").assertIsDisplayed()
+        }
+    }
+
+    @Test fun sixthToolFoldsLiveAndRespectsManualReopen(){
+        transcript="你 · 依次更新文件"
+        fun append(n:Int){
+            val id=timeline.startCall("write_file",JSONObject(),"t")
+            timeline.finishCall(id,"ok","写入第 $n 份")
+            transcript+="\n\n工具 · @$id"
+        }
+        (1..5).forEach(::append)
+        show().use {
+            ui.onNodeWithText("5 次调用",useUnmergedTree=true).assertExists()
+            ui.onNodeWithContentDescription("收起工具组").assertExists()
+            ui.onNodeWithText("写入第 1 份").assertExists()
+            ui.mainClock.autoAdvance=false
+            ui.runOnIdle {append(6)}
+            ui.mainClock.advanceTimeBy(140)
+            ui.onNodeWithText("写入第 1 份",useUnmergedTree=true).assertExists()
+            ui.mainClock.autoAdvance=true
+            ui.waitForIdle()
+            ui.onNodeWithText("6 次调用",useUnmergedTree=true).assertIsDisplayed()
+            frame("six-folded")
+            ui.onNodeWithText("写入第 1 份").assertDoesNotExist()
+            ui.onNodeWithText("写入第 6 份").assertIsDisplayed()
+            ui.onNodeWithContentDescription("展开工具组").performClick()
+            ui.waitForIdle()
+            ui.runOnIdle {append(7)}
+            ui.onNodeWithText("7 次调用",useUnmergedTree=true).assertExists()
+            ui.onNodeWithContentDescription("收起工具组").assertExists()
+            ui.onNodeWithText("写入第 6 份").assertExists()
+            ui.onNodeWithText("写入第 7 份").assertExists()
+        }
+    }
+
+    @Test fun longReadDeckKeepsFailuresAndPagesOlderCalls(){
+        transcript="你 · 检查项目"
+        val names=listOf("list_root","list_files","search_source","read_file","git_diff","read_lines","inspect_asset","git_status","inspect_release")
+        val ids=names.mapIndexed {index,name->
+            timeline.startCall(name,JSONObject(),"t",if(index in 1..4)"old" else null).also {
+                if(index>0)timeline.finishCall(it,"ok","读取结果 $index")
+                transcript+="\n\n工具 · @$it"
+            }
+        }
+        show().use {
+            ui.onNodeWithContentDescription("展开工具组").assertIsDisplayed()
+            ui.onNodeWithText("9 次读取",useUnmergedTree=true).assertExists()
+            ui.onNodeWithText("读取结果 8").assertIsDisplayed()
+            ui.onNodeWithText("读取结果 7").assertDoesNotExist()
+            ui.runOnIdle {ChatTimeline(timeline.prefs).finishCall(ids.first(),"failed","目录访问失败")}
+            ui.onNodeWithText("1 失败",useUnmergedTree=true).assertIsDisplayed()
+            frame("reads-folded")
+            ui.onNodeWithContentDescription("展开工具组").performClick()
+            ui.onNodeWithText("读取结果 7").assertExists()
+            ui.onNodeWithText("读取结果 1").assertDoesNotExist()
+            frame("reads-page")
+            ui.onNodeWithContentDescription("更早的工具调用").performSemanticsAction(SemanticsActions.OnClick)
+            ui.onNodeWithText("目录访问失败").assertExists()
+            ui.onNodeWithText("读取结果 7").assertDoesNotExist()
+            ui.onNodeWithText("读取结果 8").assertExists()
+            ui.onNodeWithContentDescription("更新的工具调用").performSemanticsAction(SemanticsActions.OnClick)
+            ui.onNodeWithText("读取结果 7").assertExists()
+            ui.onNodeWithText("目录访问失败").assertDoesNotExist()
         }
     }
 

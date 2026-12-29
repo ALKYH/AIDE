@@ -8,6 +8,8 @@ import org.junit.Test
 class StudioSkillsTest {
     @Test fun offlineSkillsRequestTheirDeclaredOperations() {
         val expected=mapOf(
+            "/preview" to listOf("preview_file"),
+            "/build" to listOf("build_apk"),
             "/overview" to listOf("list_files"),
             "/hello" to listOf("list_files","read_file","write_file","read_file"),
             "/sandbox-inspect" to listOf("sandbox_inspect"),

@@ -120,6 +120,7 @@ internal fun agentToolDefinitions(allowed: Set<String>): JSONArray {
         .put(tool("install_apk","Install the current lightweight APK using the user's device settings"))
         .put(tool("gradle_build","Submit a Kotlin/Gradle build to Termux using selected release settings; inspect_release for results"))
         .put(tool(publishSchemeTool,publishSchemeDescription,"spec"))
+        .put(tool(previewFileTool,"Open a static preview of a workspace HTML or Android layout XML file for the user in this conversation. Only on explicit request. No JS, network or model screenshot. Use an exact project-relative path.","path"))
         .put(tool("inspect_release","Inspect the selected toolchain and its latest result. No toolchain is required for ordinary tasks."))
         .put(tool("run_project_tests","Run the current Gradle repository's unit tests on the phone and return actual JUnit results"))
         .put(tool("read_test_results","Read the current project's most recent test results"))

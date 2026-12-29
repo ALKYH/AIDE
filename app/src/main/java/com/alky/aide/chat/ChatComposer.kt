@@ -48,6 +48,7 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
     var origin by remember {mutableStateOf(Offset.Zero)}
     // Measure the composer before composing the list, but paint it last so
     // its backdrop samples the current frame. No provisional zero-height inset.
+    val workspace=LocalWorkspaceMotion.current
     val motion=LocalTimeline.current?.data?.sendMotion
     DisposableEffect(motion){onDispose {motion?.reset()}}
     CompositionLocalProvider(LocalSendMotion provides motion){
@@ -58,7 +59,19 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
             val inset=field.height.toDp()+ComposerGap
             val timeline=subcompose("history"){
                 val sample=if(layer==null)Modifier else Modifier.onGloballyPositioned {origin=it.positionOnScreen()}
-                Box(Modifier.fillMaxSize().then(sample)){history(Modifier.fillMaxSize(),inset,layer)}
+                // The field keeps its real size and glass sample. Only the
+                // history fades through the handoff, on the existing clock.
+                val fade=if(!capture || workspace==null)Modifier else Modifier.graphicsLayer {
+                    if(workspace.active && workspace.fromDevice!=workspace.toDevice){
+                        val t=workspace.fraction.value
+                        compositingStrategy=CompositingStrategy.ModulateAlpha
+                        alpha=if(workspace.arrived)t.part(.26f,.55f).ease()
+                            else 1f-t.part(.12f,.32f).ease()
+                    }
+                }
+                Box(Modifier.fillMaxSize().then(sample).then(fade)){
+                    if(!capture || workspace?.mounting!=true)history(Modifier.fillMaxSize(),inset,layer)
+                }
             }.single().measure(bounds)
             val outgoing=if(motion==null)null else subcompose("outgoing"){
                 Box(Modifier.fillMaxSize()){SendOverlay(motion)}
@@ -106,8 +119,9 @@ internal val ComposerShape=RoundedCornerShape(ComposerRadius)
         // the sample must not expose the original sharp text or the inner shadow.
         Spacer(Modifier.matchParentSize().background(colors.surface))
         if(layer!=null){
-            val optics=remember(light,level,density,radius,glass){
-                BackdropOptics(light,level,density/3f,false,radius.value)
+            val stationary=LocalStaticRenderEffects.current
+            val optics=remember(light,level,density,radius,glass,stationary){
+                BackdropOptics(light,level,density/3f,false,radius.value,stationary=stationary)
             }
             if(glass)Box(Modifier.matchParentSize()){DockBackdrop(layer,optics,origin,reduction=3)}
             else {

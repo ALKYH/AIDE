@@ -8,25 +8,9 @@ import java.io.File
 import java.util.UUID
 
 
-private val issuePattern=Regex("""(?:^|\s)(?:file://)?(.+?\.(?:kt|kts|java|xml)):(?:\s*\((\d+),\s*(\d+)\)|(\d+)(?::(\d+))?)\s*:?\s*(.*)$""")
-
-internal fun sourceIssue(text:String,root:String,exists:(String)->Boolean):SourceIssue? {
-    if(text.startsWith("w:") || ": warning:" in text)return null
-    val match=issuePattern.find(text.removePrefix("e: ").trim()) ?: return null
-    val raw=match.groupValues[1].removePrefix("file://")
-    val decoded=runCatching { java.net.URI(raw).path ?: raw }.getOrDefault(raw)
-    if(decoded.startsWith("/") && "/checkout/" !in decoded)return null
-    val path=if("/checkout/" in decoded) decoded.substringAfter("/checkout/") else
-        listOf(root,decoded.removePrefix("./")).filter {it.isNotBlank()}.joinToString("/")
-    if(path.startsWith("/") || path.split('/').any {it==".." || it==".git"} || !exists(path))return null
-    val line=(match.groupValues[2].ifEmpty {match.groupValues[4]}).toIntOrNull() ?: return null
-    val col=(match.groupValues[3].ifEmpty {match.groupValues[5]}).toIntOrNull() ?: 1
-    return SourceIssue(path,line.coerceAtLeast(1),col.coerceAtLeast(1),match.groupValues[6].take(400))
-}
-
 private fun Workspace.transfer(id:String):File =
     File(context.externalMediaDirs.firstOrNull {it!=null} ?: error("共享存储不可用"),"repo-jobs/"+UUID.fromString(id))
-internal fun Workspace.repoLog(id:String)=File(projectDir,"reports/${UUID.fromString(id)}.log")
+private fun Workspace.repoLog(id:String)=File(projectDir,"reports/${UUID.fromString(id)}.log")
 internal fun Workspace.repoArtifactDirectory():File? {
     val id=preferences.getString("repoArtifactJob",null) ?: return null
     val job=runCatching {UUID.fromString(id)}.getOrNull() ?: return null
@@ -36,20 +20,57 @@ internal fun Workspace.repoSignedDirectory():File?=repoArtifactDirectory()?.let 
 
 internal fun Workspace.repoApks():List<File> {
     val directory=repoArtifactDirectory() ?: return emptyList()
-    return directory.walkTopDown().filter {it.isFile && it.extension=="apk"}.sortedBy {it.path}.toList()
+    return directory.walkTopDown().onEnter {it.isWorkspaceEntry()}
+        .filter {it.isWorkspaceEntry() && it.isFile && it.extension=="apk"}.sortedBy {it.path}.toList()
 }
 private fun quoted(value:String)="'"+value.replace("'","'\"'\"'")+"'"
 
 private val repoTaskPattern=Regex(":?[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*")
 internal fun validRepoTask(task:String)=repoTaskPattern.matches(task.trim()) && !task.trim().startsWith("-")
 
-@Synchronized internal fun Workspace.startRepoJob(test:Boolean,chat:Boolean=false,sandbox:Boolean=false):String {
+internal data class RepoGradleRequest(val root:String,val task:String)
+
+private fun Workspace.configuredRepoJob(test:Boolean,sandbox:Boolean):RepoGradleRequest {
+    val task=if(sandbox)"assembleDebug" else preferences.getString(if(test)"repoTestTask" else "repoBuildTask",
+        if(test)"testDebugUnitTest" else "assembleDebug").orEmpty().trim()
+    require(validRepoTask(task)){"请用 /gradle 设置单个有效的 Gradle 任务名，可带模块路径"}
+    return RepoGradleRequest(preferences.getString("gradleRoot","").orEmpty(),task)
+}
+
+// Check the selected root directly so normal approvals need no whole-repository walk.
+// As with gradleRoots(), neither the settings file nor an ancestor may be a symlink.
+private fun Workspace.hasGradleRoot(path:String):Boolean {
+    val prefix=if(path.isEmpty())"" else "$path/"
+    return listOf("settings.gradle","settings.gradle.kts").any {name->
+        runCatching {
+            val script=file(prefix+name)
+            script==File(root.canonicalFile,prefix+name) && script.isFile
+        }.getOrDefault(false)
+    }
+}
+
+/** Called on IO before showing the approval. Never redirect an approved job. */
+internal fun Workspace.prepareRepoJob(test:Boolean=false,sandbox:Boolean=false):RepoGradleRequest {
+    check(isRepository){"请先打开 Gradle 仓库"}
+    val request=configuredRepoJob(test,sandbox)
+    if(hasGradleRoot(request.root))return request
+    val roots=gradleRoots()
+    check(roots.isNotEmpty()){"仓库中未找到 settings.gradle 或 settings.gradle.kts"}
+    val only=roots.singleOrNull() ?: error("发现多个 Gradle 工程，请发送 /gradle 选择工程目录")
+    check(hasGradleRoot(only)){"无法使用此 Gradle 工程目录"}
+    check(configuredRepoJob(test,sandbox)==request){"Gradle 配置已变化，请重试"}
+    preferences.edit {putString("gradleRoot",only)}
+    return request.copy(root=only)
+}
+
+@Synchronized internal fun Workspace.startRepoJob(test:Boolean,chat:Boolean=false,sandbox:Boolean=false,
+    approved:RepoGradleRequest?=null):String {
     check(isRepository){"请新建 Kotlin 工程，或从 GitHub 打开 Gradle 工程"}
     check(preferences.getString("repoState","")!="running"){"已有 Gradle 任务正在运行"}
-    val selected=preferences.getString("gradleRoot","").orEmpty()
-    require(selected in gradleRoots()){"请选择包含 settings.gradle 的 Gradle 工程目录"}
-    val task=if(sandbox)"assembleDebug" else preferences.getString(if(test)"repoTestTask" else "repoBuildTask",if(test)"testDebugUnitTest" else "assembleDebug").orEmpty().trim()
-    require(validRepoTask(task)){"请输入单个 Gradle 任务名，可带模块路径"}
+    val plan=configuredRepoJob(test,sandbox)
+    check(approved==null || approved==plan){"Gradle 工程或任务已变化，请重新确认"}
+    val (selected,task)=plan
+    check(hasGradleRoot(selected)){"工程目录已变化，请发送 /gradle 重新选择"}
     val id=UUID.randomUUID().toString()
     val dir=transfer(id)
     check(dir.mkdirs()){"无法建立任务交接目录"}
@@ -75,9 +96,10 @@ internal fun validRepoTask(task:String)=repoTaskPattern.matches(task.trim()) && 
         }
         val args=listOf(dir.path,id,selected.ifEmpty {"."},task,kind,sha,sandboxSuffix()).joinToString(" ",transform=::quoted)
         val command="set -- "+args+"\n"+runnerText
+        check(configuredRepoJob(test,sandbox)==plan && hasGradleRoot(selected)){"Gradle 工程或任务已变化，请重新确认"}
         preferences.edit(commit=true){
-            putString("repoJob",id);putLong("repoStarted",System.currentTimeMillis());putString("repoKind",kind);putString("repoState","running")
-            putString("repoJobRoot",selected);putString("repoJobTask",task);putString("repoJobSummary","已提交 $task")
+            putString("repoJob",id);putString("repoKind",kind);putString("repoState","running")
+            putString("repoJobTask",task);putString("repoJobSummary","已提交 $task")
             if(chat)putString("repoChatJob",id)
             if(test)putString("repoTestResult","测试进行中 · $task")
         }

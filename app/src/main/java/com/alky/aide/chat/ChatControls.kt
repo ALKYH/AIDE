@@ -28,7 +28,7 @@ internal class ChatControls(
     val sample:Boolean=false,val apk:Boolean=false,val skills:List<StudioSkill> = studioSkills,
     val global:Boolean=false,val folder:DeviceChatFolder?=null,val pickFolder:()->Unit={},val removeFolder:()->Unit={},
     val selectWorkspace:(()->Unit)?=null,
-    val goals:GoalControls?=null,val compact:(()->Unit)?=null
+    val goals:GoalControls?=null,val compact:(()->Unit)?=null,val repository:Boolean=false
 )
 internal val LocalChatControls = compositionLocalOf<ChatControls?> { null }
 

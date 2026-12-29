@@ -21,7 +21,7 @@ internal fun configuredAgentTools(groupSetting:String, deniedSetting:String, age
     if (agentPackages == "on" && "terminal_command" !in denied) enabled.add(termuxPackagesTool)
     if (rootVerified && "文件读取" in groups && "list_files" !in denied) enabled.add("list_root")
     enabled.removeAll(denied)
-    if ("read_file" in denied) enabled.removeAll(setOf("read_lines","search_source","git_diff"))
+    if ("read_file" in denied) enabled.removeAll(setOf(previewFileTool,"read_lines","search_source","git_diff"))
     if (pythonTool !in enabled) enabled.removeAll(pythonActions)
     if ("read_file" !in enabled) enabled.removeAll(setOf("inspect_asset", "transform_media", inspectApkTool))
     if ("write_file" !in enabled) enabled.removeAll(setOf("create_document", "transform_media"))
