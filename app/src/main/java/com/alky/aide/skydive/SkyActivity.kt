@@ -18,6 +18,12 @@ import org.json.JSONObject
 class SkyActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        if(getSharedPreferences("studio",MODE_PRIVATE).usePhoneDisplay()){
+            startActivity(android.content.Intent(this,Studio::class.java).setAction(android.content.Intent.ACTION_SEND)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+            return
+        }
         if(SkyDeviceService.reveal(this)){
             finish()
             return

@@ -196,7 +196,8 @@ class ToolReviewUiTest {
                 reject(false){write(".env")}
                 reject(true){gate.allow("replace_at",JSONObject().put("path","a.kt"),grants=grants)}
                 reject(true){gate.allow("write_file",JSONObject().put("path","a.kt"),grants=ConversationGrants())}
-                reject(false){gate.allow("terminal_command",JSONObject().put("command","pwd"))}
+                assertTrue(withTimeout(3000){gate.allow("terminal_command",JSONObject().put("command","pwd"))})
+                reject(false){gate.allow("terminal_command",JSONObject().put("command","pwd > report"))}
                 ui.runOnUiThread {grants.clear()}
                 reject(true){write("three.kt")}
                 val waiting=async(Dispatchers.Main){write("four.kt")}

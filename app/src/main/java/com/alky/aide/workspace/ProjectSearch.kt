@@ -59,11 +59,12 @@ internal fun replaceAt(source:String,line:Int,column:Int,before:String,after:Str
     return source.replaceRange(at,at+before.length,after)
 }
 
-internal suspend fun Workspace.searchSource(query:String,limit:Int=100):List<SourceIssue> = withContext(Dispatchers.IO){
+internal suspend fun Workspace.searchSource(query:String,limit:Int=100,policy:ToolReviewPolicy?=null):List<SourceIssue> = withContext(Dispatchers.IO){
     require(query.isNotBlank() && query.length<=256){"请输入 1 至 256 个字符"}
     val hits=mutableListOf<SourceIssue>()
     for(path in names()){
         ensureActive()
+        if(policy!=null && !policy.allowsBulkRead(path))continue
         val text=try{readSource(path)}catch(_:IllegalArgumentException){continue}catch(_:java.io.IOException){continue}
         hits+=findInText(path,text,query,limit-hits.size)
         if(hits.size>=limit)break

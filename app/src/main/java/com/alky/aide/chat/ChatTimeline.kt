@@ -73,7 +73,8 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
     fun isUndone(id:String)=id in undoneThisSession || prefs.getBoolean("undone.$id",false)
 
     fun markUndone(id:String){
-        prefs.edit {putBoolean("undone.$id",true)}
+        // The raw transcript is retained on undo, so a text hash alone is not enough.
+        clearCompression(id)
         undoneThisSession[id]=Unit
     }
     val thread:String get()=fixedThread ?: prefs.getString("chatThread","first") ?: "first"
@@ -165,15 +166,23 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
             if(withdrawn)null else encodeChatLine(line)
         }.joinToString("\n\n")
     }
-    fun history(transcript:String, limit:Int=12000):String {
+    // The unmodified projection remains the Codex binding fingerprint. Model-only
+    // summaries must not change the identity of an existing remote thread.
+    fun history(transcript:String, limit:Int=12000):String =
+        historyParts(transcript,limit).joinToString("") {it.text}
+
+    @Volatile internal var compressionProof:HistoryProof?=null
+    internal fun historyParts(transcript:String,limit:Int,from:Int=0,source:ConversationRows=rows,
+        owner:String=thread):List<HistoryPart> {
         // At the newest end of each turn undoOffset identifies its owner.
         // Stop before reading tool JSON for turns outside the context window.
-        val chunks=ArrayList<String>()
+        val chunks=ArrayList<HistoryPart>()
         var remaining=limit.coerceIn(1,48000)
         var withdrawn=false
-        for(row in rows.read(transcript,false)){
+        for(row in source.read(transcript,false)){
+            if(row.offset<from)break
             row.undoOffset?.let {offset->
-                val id=prefs.getString(turnKey(offset),null)
+                val id=prefs.getString("turn.$owner.$offset",null)
                 withdrawn=id!=null && prefs.getBoolean("undone.$id",false)
             }
             if(withdrawn){
@@ -189,11 +198,11 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
                 row.offset==0 && !transcript.startsWith(row.role+" · ")->row.body
                 else->row.role+" · "+row.body
             }
-            chunks.add(line.takeLast(remaining-1)+"\n")
-            remaining-=chunks.last().length
+            chunks.add(HistoryPart(row.offset,row.role,line.takeLast(remaining-1)+"\n"))
+            remaining-=chunks.last().text.length
             if(remaining==0)break
         }
-        return chunks.asReversed().joinToString("")
+        return chunks.asReversed()
     }
 }
 internal data class TimelineActions(val data:ChatTimeline,val busy:Boolean,val undo:(String)->Unit,

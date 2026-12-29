@@ -65,7 +65,7 @@ internal suspend fun invokePhoneTool(context:Context,timeline:ChatTimeline,card:
     val (task,app)=phoneArguments(args)
     require(delegated.add(task to app)){"该手机任务已经请求过，请使用已有回执，避免重复操作。"}
     check(parent.binding==SkyBinding.current(context)){"当前对话已切换"}
-    val transfer=PhoneHandoff(app,parent,explicit,meter)
+    val transfer=PhoneHandoff(app,parent,explicit,meter,card)
     val request=SkyRequest(task,transfer)
     val progress=trackPhone(transfer,timeline,card)
     try {

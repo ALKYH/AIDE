@@ -135,7 +135,8 @@ internal class FlowTools(val ws:Workspace,val thread:String,val turn:String,hell
                             readVersions[path]=chatDigest(source)
                             result
                         }
-                        "search_source"->ws.searchSource(args.getString("query"),60).joinToString("\n"){
+                        "search_source"->ws.searchSource(args.getString("query"),60,
+                            ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty())).joinToString("\n"){
                             "${it.path}:${it.line}:${it.column}  ${it.message}"
                         }.ifEmpty {"没有匹配的源码"}
                         "read_test_results"->prefs.getString("repoTestResult","该项目尚无测试结果").orEmpty()

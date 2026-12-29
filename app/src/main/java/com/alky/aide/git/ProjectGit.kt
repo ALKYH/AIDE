@@ -105,18 +105,21 @@ class ProjectGit(private val ws:Workspace) {
         ws.invalidateBuild()
         check(result.mergeStatus.isSuccessful){"合并状态 "+result.mergeStatus+"，请在编辑器处理冲突后提交。"}
     }
-    fun reviewPatch(commit:String?, layerFilter:String?=null):String {
+    internal fun reviewPatch(commit:String?, layerFilter:String?=null, policy:ToolReviewPolicy=ToolReviewPolicy()):String {
         val patch=if(commit!=null){
             require(useRepo {it.repository.resolve("$commit^{commit}")}!=null){"找不到所选提交"}
-            diff(null,commit).takeUnless {it=="无文本差异"}.orEmpty()
+            diffInternal(null,commit,review=policy).takeUnless {it=="无文本差异"}.orEmpty()
         }else listOf("暂存区","工作区").filter {layerFilter==null || layerFilter==it}.mapNotNull {layer->
-            diff(null,null,layer).takeUnless {it=="无文本差异"}?.let {"$layer\n$it"}
+            diffInternal(null,null,layer,review=policy).takeUnless {it=="无文本差异"}?.let {"$layer\n$it"}
         }.joinToString("\n")
         check(patch.isNotBlank()){"所选范围没有变更"}
         return patch
     }
 
-    fun diff(path:String?,commit:String?,layer:String="全部",oldPath:String?=null):String=useRepo {git ->
+    fun diff(path:String?,commit:String?,layer:String="全部",oldPath:String?=null):String =
+        diffInternal(path,commit,layer,oldPath)
+
+    private fun diffInternal(path:String?,commit:String?,layer:String="全部",oldPath:String?=null,review:ToolReviewPolicy?=null):String=useRepo {git ->
         val repo=git.repository
         repo.newObjectReader().use {reader ->
             fun tree(id:ObjectId?):org.eclipse.jgit.treewalk.AbstractTreeIterator =
@@ -150,7 +153,12 @@ class ProjectGit(private val ws:Workspace) {
                     val matches=if(oldPath!=null)fmt.scanWithRenames(repo,previous,next) else fmt.scan(previous,next)
                     // A JGit PathFilter also matches descendants. Only format the exact file(s)
                     // requested, including deleted files which cannot be checked with isDirectory.
-                    val entries=if(path==null)matches else {
+                    val entries=if(review!=null){
+                        fun allowed(file:String)=file==org.eclipse.jgit.diff.DiffEntry.DEV_NULL || review.allowsBulkRead(file)
+                        matches.filter {allowed(it.oldPath) && allowed(it.newPath)}.also {
+                            if(it.size!=matches.size)bounded.write("已略过受保护文件的差异。\n".toByteArray())
+                        }
+                    }else if(path==null)matches else {
                         val allowed=setOfNotNull(path,oldPath,org.eclipse.jgit.diff.DiffEntry.DEV_NULL)
                         matches.filter {it.oldPath in allowed && it.newPath in allowed}
                     }

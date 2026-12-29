@@ -17,6 +17,7 @@ class FlowPermissionTest {
         val reads = configuredAgentTools("文件读取", "", "off", "off", false)
         assertEquals(toolGroups.getValue("文件读取"), reads)
         val blocked = configuredAgentTools(groups, "exec_command,read_file,write_file,list_files,$pythonTool", "on", "on", true)
+        assertTrue(blocked.intersect(setOf("read_lines","search_source","git_diff")).isEmpty())
         assertTrue(blocked.intersect(pythonActions + setOf("terminal_command", termuxPackagesTool,
             "inspect_asset", "transform_media", "create_document", inspectApkTool, "list_root")).isEmpty())
         val denial = reviewFlowCall("shell", command("pwd"), blocked, defaults, ExecutionAccess.Full)
@@ -40,7 +41,10 @@ class FlowPermissionTest {
 
     @Test fun autoReviewsTheActualCommandAndRestrictedCanRead() {
         assertEquals(ReviewOutcome.Allowed, review("read_file", path("tasks.md")).outcome)
-        assertTrue(FlowPermission.needsApproval(review("shell", command("pwd")).reason))
+        assertEquals(ReviewOutcome.Allowed, review("shell", command("pwd")).outcome)
+        assertEquals(ReviewOutcome.Allowed, review("search_source", JSONObject().put("query","class")).outcome)
+        assertEquals(ReviewOutcome.Allowed, review("inspect_asset", path("manual.pdf")).outcome)
+        assertTrue(FlowPermission.needsApproval(review("inspect_asset", path(".env")).reason))
         assertEquals(ReviewOutcome.Auto, review("shell", command("pwd"), ExecutionAccess.Auto).outcome)
         assertEquals(ReviewOutcome.Auto, review("create_document", path("summary.txt"), ExecutionAccess.Auto).outcome)
         for (decision in listOf(

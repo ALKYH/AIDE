@@ -43,12 +43,22 @@ internal fun SkyTarget.tapInstruction(task:String):String {
 internal object SkyKeypad {
     private val expression=Regex("""[0-9]{1,8}(?:[+×÷-][0-9]{1,8}){1,3}=""")
     private val operators=setOf("×","÷","+","-","=")
+    // For an accessibility session allow only a literal, user-directed expression.
+    // Never infer keys from display text, a model reply or a previous calculation.
+    private val requested=Regex("""(?:计算|算出|calculate\b|compute\b)\s*([0-9]+(?:\s*[-×÷+*/]\s*[0-9]+){1,3})\s*=?\s*(?=$|[，。；,;!?！？」]|并|然后|并且|and\b)""",RegexOption.IGNORE_CASE)
+    private val conditional=Regex("""如果|仅当|除非|不要计算|别计算|无需计算|禁止|(?:\bif\b|\bunless\b|don't|\bnot\b)""",RegexOption.IGNORE_CASE)
+    fun literal(task:String):String? {
+        if(conditional.containsMatchIn(task))return null
+        val match=requested.findAll(task).singleOrNull() ?: return null
+        val keys=match.groupValues[1].replace(Regex("""\s"""),"").replace('*','×').replace('/','÷')+"="
+        return keys.takeIf(::valid)
+    }
     fun available(pkg:String,frame:SkyFrame):Boolean {
         if(pkg.isBlank() || "[input]" in frame.controls ||
             frame.controls.lineSequence().any {it.startsWith("Foreground package: ") && it!="Foreground package: $pkg"})return false
         val keys=frame.controls.lineSequence().filter {it.startsWith("button ")}.map {it.substringAfter("] ")}.groupingBy {it}.eachCount()
         return operators.all {keys[it]==1} && (0..9).all {keys[it.toString()]==1} &&
-            frame.controls.lineSequence().any {it.startsWith("TextView ") && it.endsWith("] 0")}
+            frame.controls.lineSequence().any {(it.startsWith("TextView ") || it.startsWith("view ")) && it.endsWith("] 0")}
     }
     fun valid(keys:String)=keys.length<=18 && expression.matches(keys.replace('*','×').replace('/','÷'))
     fun plan(reply:String,frame:SkyFrame,pkg:String):String? {

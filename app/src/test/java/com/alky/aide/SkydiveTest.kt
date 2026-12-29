@@ -70,6 +70,13 @@ class SkydiveTest {
         fun plan(keys:String,id:String="ticket")=JSONObject().put("status","keypad").put("frame",id).put("keys",keys).toString()
         assertEquals("24×3=",SkyKeypad.plan(plan("24*3="),frame,pkg))
         assertTrue(SkyKeypad.available("other",frame))
+        val accessible=frame.copy(controls=frame.controls.replace("TextView ","view "))
+        assertTrue(SkyKeypad.available(pkg,accessible))
+        assertFalse(SkyKeypad.available(pkg,accessible.copy(controls=accessible.controls.replace("] 0\nbutton [1,50","] 12\nbutton [1,50"))))
+        assertEquals("8×124=",SkyKeypad.literal("打开计算器，计算 8 * 124 并回读结果"))
+        assertEquals("275-12=",SkyKeypad.literal("Calculate 275-12="))
+        for(text in listOf("8+9","计算 8+1.2","如果结果为空就计算 12+5","计算 1+2，计算 3+4","不要计算 1+2","计算 1+2/"))
+            assertNull(SkyKeypad.literal(text))
         assertFalse(SkyKeypad.available("other",frame.copy(controls="Foreground package: another\n"+frame.controls)))
         assertFalse(SkyKeypad.available(pkg,frame.copy(controls=frame.controls+"\nbutton [1,2,3,4] [input]")))
         for(reply in listOf(plan("24×3=","expired"),plan("12+3"),plan("1+2=5"),plan("C1+2="))){

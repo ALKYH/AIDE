@@ -30,6 +30,14 @@ class ProjectGitReviewTest {
                 assertTrue("new-public" in exact)
                 assertFalse("private" in exact)
                 assertTrue("new-private" in repo.reviewPatch(null,"工作区"))
+                val policy=ToolReviewPolicy(blockedPaths=listOf("PRIVATE.txt"))
+                val safe=repo.reviewPatch(null,"工作区",policy)
+                assertTrue("new-public" in safe)
+                assertFalse("private" in safe)
+                kotlinx.coroutines.runBlocking {
+                    val hits=ws.searchSource("new-",policy=policy)
+                    assertEquals(listOf("src/public.txt"),hits.map {it.path})
+                }
                 assertTrue(dir.deleteRecursively())
                 assertEquals("无文本差异",diff("src"))
                 assertTrue("old-public" in diff("src/public.txt"))

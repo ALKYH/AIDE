@@ -69,6 +69,11 @@ private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
                 if(!locked && title!=mode.title)chooseMode(AgentMode.entries.first {it.title==title})
             }
         }
+        PanelExpansion(mode==AgentMode.GOAL && LocalChatControls.current?.goals!=null){
+            Text("在对话顶部设置目标和 Token 预算，也可以直接发送第一条消息作为目标。",
+                Modifier.fillMaxWidth().padding(horizontal=WorkbenchGutter),style=chatLabel(),
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if(gate!=null)ExecutionAccessPicker(controllerBusy=busy)
     }
 }

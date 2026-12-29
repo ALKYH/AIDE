@@ -171,6 +171,48 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
             history=historyLimits[choices.indexOf(it)].toString()
         }
     }
+    SettingsSection("历史压缩") {
+        var enabled by pref(settings,autoCompactKey,"开")
+        SettingsSwitch("自动本地压缩",enabled=="开",
+            summary="历史摘录达到上限时，在设备上提取要点，不额外请求模型。Codex 原生续聊独立管理。") {
+            enabled=if(it)"开" else "关"
+        }
+        CurrentHistorySummary()
+    }
+}
+
+@Composable private fun CurrentHistorySummary(){
+    val owner=LocalTimeline.current ?: return
+    val timeline=owner.data
+    val thread=pref(timeline.prefs,"chatThread","first").value
+    val record=pref(timeline.prefs,compressionKey(thread),"").value
+    if(record.isBlank())return
+    val transcript=pref(timeline.prefs,"chat","").value
+    val info=key(timeline,thread,record){
+        produceState<HistoryCompressionInfo?>(null,transcript){
+            value=withContext(Dispatchers.Default){timeline.compressionInfo(transcript)}
+        }.value
+    } ?: return
+    var expanded by remember(thread,record){mutableStateOf(false)}
+    val touch=LocalTouch.current
+    val method=when {info.online->"模型摘要";info.automatic->"自动摘录";else->"本地摘录"}
+    BasicComponent(title="当前对话摘要",summary="$method · %,d → %,d 字符".format(info.before,info.after),
+        role=Role.Button,onClick={expanded=!expanded;touch?.play(TouchCue.Detent)},
+        endActions={Glyph(if(expanded)"up" else "down",16)})
+    PanelExpansion(expanded){
+        SettingsForm {
+            SelectionContainer {
+                Text(info.summary,style=MaterialTheme.typography.bodyMedium,lineHeight=22.sp)
+            }
+            Text("恢复后，下次使用近期原文。保留所有聊天记录，Codex 存档不变。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            WorkbenchButton({
+                if(thread==timeline.thread && !owner.busy)timeline.clearCompression()
+            },Modifier.fillMaxWidth(),enabled=!owner.busy,emphasis=WorkbenchEmphasis.Secondary){
+                Text("恢复原始窗口")
+            }
+        }
+    }
 }
 
 @Composable internal fun PromptSettings(settings: SharedPreferences, report: ChatPrefix?) {

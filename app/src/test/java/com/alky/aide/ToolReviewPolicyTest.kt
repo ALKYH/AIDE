@@ -28,10 +28,49 @@ class ToolReviewPolicyTest {
             assertFalse(review(cmd).canRemember)
         }
         val query=JSONObject().put("command","pwd")
-        assertEquals(ReviewEffect.Ask,defaults.evaluate("terminal_command",query).effect)
+        assertEquals(ReviewEffect.Allow,defaults.evaluate("terminal_command",query).effect)
         assertEquals(ReviewEffect.Ask,defaults.copy(tools=mapOf("terminal_command" to ToolRule.Ask))
             .evaluate("shell",query,access=ExecutionAccess.Auto).effect)
         assertEquals(ReviewEffect.Ask,defaults.evaluate("exec_command",query.put("cmd","other"),access=ExecutionAccess.Auto).effect)
+    }
+
+    @Test fun ordinaryReadsAreSilentUnlessExplicitlyRestricted(){
+        for(access in listOf(ExecutionAccess.Restricted,ExecutionAccess.Auto)){
+            for(id in listOf("read_file","read_lines","git_diff","search_source","git_review","inspect_asset",inspectApkTool)){
+                val input=args(if(id==inspectApkTool)"dist/app.apk" else "docs/file.txt")
+                fun check(p:ToolReviewPolicy)=p.evaluate(id,input,access=access).effect
+                assertEquals(id,ReviewEffect.Allow,check(defaults))
+                assertEquals(id,ReviewEffect.Allow,check(defaults.copy(mode=ReviewMode.ReadOnly)))
+                assertEquals(id,ReviewEffect.Ask,check(defaults.copy(mode=ReviewMode.Strict)))
+                for(tool in setOf(id,"read_file")){
+                    assertEquals(id,ReviewEffect.Ask,check(defaults.copy(tools=mapOf(tool to ToolRule.Ask))))
+                    assertEquals(id,ReviewEffect.Block,check(defaults.copy(tools=mapOf(tool to ToolRule.Block))))
+                }
+            }
+            for(path in listOf(".env.local","secret.p12",".aws/config","dir/auth.json","keys/secret.key")){
+                assertFalse(defaults.allowsBulkRead(path))
+                assertEquals(ReviewEffect.Ask,defaults.evaluate("inspect_asset",args(path),access=access).effect)
+            }
+            assertEquals(ReviewEffect.Ask,defaults.evaluate("sandbox_frame",JSONObject(),access=access).effect)
+            assertEquals(ReviewEffect.Ask,defaults.evaluate("operate_phone",JSONObject(),access=access).effect)
+        }
+        assertTrue(defaults.allowsBulkRead("app/src/Main.kt"))
+        for(path in listOf("/file","../file","x/.git/config","dir\\file"))
+            assertFalse(defaults.allowsBulkRead(path))
+    }
+
+    @Test fun onlyExactReadQueriesAreSilent(){
+        val check=JSONObject().put("operation","check").put("packages","jq")
+        assertEquals(ReviewEffect.Allow,defaults.evaluate(termuxPackagesTool,check).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(blockedCommands=listOf("dpkg-query")).evaluate(termuxPackagesTool,check).effect)
+        assertEquals(ReviewEffect.Ask,defaults.copy(tools=mapOf("terminal_command" to ToolRule.Ask)).evaluate(termuxPackagesTool,check).effect)
+        assertEquals(ReviewEffect.Ask,defaults.evaluate(termuxPackagesTool,check.put("operation","install")).effect)
+        val pwd=JSONObject().put("cmd","pwd")
+        assertEquals(ReviewEffect.Allow,defaults.evaluate("shell",pwd).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(blockedCommands=listOf("pwd")).evaluate("shell",pwd).effect)
+        assertEquals(ReviewEffect.Block,defaults.copy(mode=ReviewMode.ReadOnly).evaluate("shell",pwd).effect)
+        assertEquals(ReviewEffect.Ask,defaults.copy(mode=ReviewMode.Strict).evaluate("shell",pwd).effect)
+        assertEquals(ReviewEffect.Ask,defaults.evaluate("shell",pwd.put("engine","root")).effect)
     }
 
     @Test fun fullAccessSkipsPromptsButRequiresRootVerificationAndHonorsBlocks(){
@@ -90,7 +129,8 @@ class ToolReviewPolicyTest {
             assertEquals(ReviewEffect.Block,policy.evaluate("read_file",args("Prod/A.kt")).effect)
             assertEquals(ReviewEffect.Ask,policy.evaluate("read_file",args("src/A.kt")).effect)
             assertEquals(ReviewEffect.Block,policy.evaluate("git_diff",args("src/A.kt")).effect)
-            assertEquals(ReviewEffect.Block,policy.evaluate("search_source",JSONObject()).effect)
+            assertEquals(ReviewEffect.Ask,policy.evaluate("search_source",JSONObject()).effect)
+            assertFalse(policy.allowsBulkRead("PROD/Main.kt"))
             assertEquals(ReviewEffect.Block,policy.evaluate("create_run_kotlin",JSONObject()).effect)
             assertEquals(policy,ToolReviewPolicy.decode(policy.encode()))
         }
@@ -144,8 +184,8 @@ class ToolReviewPolicyTest {
             val policy=defaults.copy(tools=mapOf(id to ToolRule.Block))
             assertEquals(id,ReviewEffect.Block,policy.evaluate("git_review",JSONObject()).effect)
         }
-        assertEquals(ReviewEffect.Ask,defaults.evaluate("git_review",JSONObject()).effect)
-        assertEquals(ReviewEffect.Block,defaults.copy(blockCredentials=true).evaluate("git_review",JSONObject()).effect)
+        assertEquals(ReviewEffect.Allow,defaults.evaluate("git_review",JSONObject()).effect)
+        assertEquals(ReviewEffect.Allow,defaults.copy(blockCredentials=true).evaluate("git_review",JSONObject()).effect)
         for(id in kotlinRunTools){
             val policy=defaults.copy(tools=mapOf(id to ToolRule.Block))
             assertEquals(id,ReviewEffect.Block,policy.evaluate("create_run_kotlin",JSONObject()).effect)

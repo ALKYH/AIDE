@@ -12,7 +12,7 @@ private val mainGroups=listOf(
     PreferenceGroup("对话与助手",listOf(SettingsEntry("model","模型服务"),SettingsEntry("chat","对话偏好"),
         SettingsEntry("book",contextPage,"系统提示词、工具、技能与记忆"),
         SettingsEntry("code",pythonGroup,"解释器、扩展管理与虚拟文件"),
-        SettingsEntry("mic","语音识别","本地 ASR 下载、部署与试用"),SettingsEntry("device",phonePage,"手机操作与设备授权"),SettingsEntry("settings","助手权限"),
+        SettingsEntry("mic","语音识别","本地 ASR 下载、部署与试用"),SettingsEntry("device",phonePage,"主屏、虚拟屏与设备授权"),SettingsEntry("settings","助手权限"),
         SettingsEntry("lock",reviewPage,"审批、工具限制与审查记录"))),
     PreferenceGroup("应用信息",listOf(SettingsEntry("info","关于")))
 )

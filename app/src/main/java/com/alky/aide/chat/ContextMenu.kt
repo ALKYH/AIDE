@@ -44,7 +44,8 @@ private fun ChatControls.open(target:Picker){
 }
 private data class Entry(val icon:String,val title:String,val detail:String,val open:()->Unit)
 
-@Composable internal fun ChatActionSheet(show:Boolean,c:ChatControls,draft:String,edit:(String)->Unit,close:()->Unit){
+@Composable internal fun ChatActionSheet(show:Boolean,c:ChatControls,draft:String,edit:(String)->Unit,
+    sessionActions:Boolean=false,close:()->Unit){
     val thread=LocalTimeline.current?.data?.thread
     var pending by remember(thread){mutableStateOf<Picker?>(null)}
     var page by remember(thread){mutableStateOf(ContextPage.Home)}
@@ -70,22 +71,23 @@ private data class Entry(val icon:String,val title:String,val detail:String,val 
                     val keep=draft.isNotBlank() && !draft.trimStart().startsWith("/") &&
                         (command in setOf("/clarify","/phone-use","/device") || command.startsWith("/review") || c.skills.any {it.custom && it.command==command})
                     edit(if(keep)command+"\n"+draft else command)
-                },close,sheet=true,picker={pending=it})
+                },close,sheet=true,sessionActions=sessionActions,picker={pending=it})
             }
         }
     }
 }
 
-@Composable internal fun ChatActionSuggestions(c:ChatControls,input:String,edit:(String)->Unit,maxHeight:Dp){
+@Composable internal fun ChatActionSuggestions(c:ChatControls,input:String,edit:(String)->Unit,maxHeight:Dp,
+    sessionActions:Boolean=false){
     val show=input.startsWith("/") && input.none(Char::isWhitespace) &&
-        c.skills.none {it.command==input} && input !in listOf("/compact","/review","/clarify","/device","/phone-use","/skydive")
+        c.skills.none {it.command==input} && input !in listOf("/compact","/goal","/review","/clarify","/device","/phone-use","/skydive")
     var last by remember {mutableStateOf("")}
     if(show)SideEffect {last=input.drop(1)}
     PanelExpansion(show){
         var page by remember {mutableStateOf(ContextPage.Home)}
         Box(Modifier.heightIn(max=maxHeight).animateContentSize(panelSpring())){
             ContextActions(c,page,{page=it},if(show)input.drop(1) else last,edit,{},sheet=false,
-                consume={edit("")},picker={c.open(it)})
+                sessionActions=sessionActions,consume={edit("")},picker={c.open(it)})
         }
     }
 }
@@ -172,13 +174,15 @@ private fun StudioSkill.actionTitle()=if(command=="/kotlin-run")"Kotlin 构建�
 private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
 
 @Composable private fun ContextActions(c:ChatControls,page:ContextPage,go:(ContextPage)->Unit,query:String,
-    edit:(String)->Unit,close:()->Unit,sheet:Boolean,consume:()->Unit={},picker:(Picker)->Unit){
+    edit:(String)->Unit,close:()->Unit,sheet:Boolean,sessionActions:Boolean,consume:()->Unit={},picker:(Picker)->Unit){
     val homeScroll=rememberScrollState()
     val touch=LocalTouch.current
     fun matches(vararg names:String)=query.isBlank() || names.any {it.contains(query,true)}
     fun choose(command:String){close();edit(command)}
     fun pick(kind:Picker){touch?.play(TouchCue.Open);consume();picker(kind);close()}
     val guide=c.schemeGuide!=null
+    val compact=c.compact?.takeIf {sessionActions && !guide}
+    val compress=rememberCompactAction(compact){consume();close()}
     val shortcutIds=if(c.sample)setOf("/overview","/hello") else setOf("/overview","/test")
     PanelSwap(page,Modifier.fillMaxWidth(),direction={_,next->if(next==ContextPage.Home)-1 else 1}){shown->
         if(shown==ContextPage.Files || shown==ContextPage.Commits){
@@ -250,7 +254,10 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                         if(c.allowsQuestions)ActionMatch(matches("澄清需求","/clarify"),"chat","澄清需求",command="/clarify"){choose("/clarify")}
                         ActionMatch(matches("对话状态","/status"),"info","对话状态",command="/status"){consume();close();c.command("/status")}
                         ActionMatch(matches("只读计划","/plan"),"book","只读计划",command="/plan"){consume();close();c.command("/plan")}
-                        if(c.codex && c.resumable)ActionMatch(matches("压缩上下文","/compact"),"compact","压缩上下文",command="/compact"){choose("/compact")}
+                        if(sessionActions && c.goals!=null)ActionMatch(matches("目标模式","/goal"),"skill","目标模式",
+                            "设定目标、预算与完成条件",command="/goal"){consume();close();c.command("/goal")}
+                        if(compact!=null)ActionMatch(matches("压缩上下文","/compact"),"compact","压缩上下文",
+                            "保留对话原文",command="/compact",click=compress)
                         if(c.reviewable){
                             ActionMatch(matches("审查未提交修改","/review"),"diff","审查未提交修改",command="/review"){choose("/review")}
                             ActionMatch(matches("仅审查暂存区","/review --staged"),"diff","仅审查暂存区"){choose("/review --staged")}

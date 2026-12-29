@@ -120,7 +120,7 @@ private const val speechPage="语音识别"
     SettingsCard {
         SettingsLink("code","编辑器","字号、缩进和行内补全") { open("编辑器") }
         ExecutionAccessPicker(settingsPage=true,persistentOnly=true)
-        SettingsLink("device","手机操作 · phone-use","${settings.phoneAccess()} · 无障碍与悬浮窗") {
+        SettingsLink("device","手机操作 · phone-use","${settings.phoneAccess()} · 主屏与虚拟屏") {
             open(phonePage)
         }
     }

@@ -9,7 +9,7 @@ internal data class PendingPrompt(val text:String,val target:PromptTarget,val pa
     val workspace:WorkspaceView?=null,val directory:String?=null,val folder:DeviceChatFolder?=null){
     // Stable for the life of this row, even if two prompts have identical text.
     val rowKey=Any()
-    val queueable get()=ready && text.trimStart().takeWhile {!it.isWhitespace()}!="/device"
+    val queueable get()=ready && text.trimStart().takeWhile {!it.isWhitespace()} !in setOf("/device","/compact","/goal")
     val backgroundEligible get()=queueable && path.isEmpty() && files.isEmpty() && devices.isEmpty() &&
         workspace==null && folder==null && directory==null && !text.trimStart().startsWith("/")
     val label get()=text.trim().ifEmpty {(listOfNotNull(folder?.name)+devices.map {it.name}+files.map {it.displayLabel}).joinToString()}

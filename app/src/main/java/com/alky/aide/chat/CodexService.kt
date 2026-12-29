@@ -115,6 +115,7 @@ open class CodexService : Service() {
         val key = message.data.getString("key").orEmpty()
         val baseUrl = message.data.getString("baseUrl") ?: return
         val projectKey = message.data.getString("projectKey")
+        val goals = message.data.getBoolean("goals")
         // Match the stack reservation used by the upstream app-server launcher.
         val stackBytes = 16L * 1024 * 1024
         Thread(null, Runnable {
@@ -130,6 +131,7 @@ open class CodexService : Service() {
                         configure("CODEX_EXEC_SERVER_URL", "none")
                         configure("RUST_MIN_STACK", stackBytes.toString())
                         configure("AIDE_MODEL_BASE_URL", baseUrl)
+                        if(goals) configure("AIDE_THREAD_GOALS","1")
                         configure("TMPDIR", cacheDir.absolutePath)
                         configure("CODEX_CA_CERTIFICATE", writeTrustRoots().absolutePath)
                         if (key.isNotBlank()) configure("AIDE_MODEL_KEY", key)

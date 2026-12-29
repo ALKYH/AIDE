@@ -3,6 +3,8 @@ package com.alky.aide
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -75,11 +78,38 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     var confirmClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bundled = remember(context) { codexPackaged(context) }
-    val pack = remember(context) { CodexRuntime.pack(context) }
-    val hasCodex = bundled || pack != null
+    val pack = remember(context) { CodexRuntime.downloadPack(context) }
+    val offline = remember(context) { CodexRuntime.offlinePack(context) }
+    val hasCodex = bundled || pack != null || offline != null
     val download by CodexRuntime.status.collectAsState()
     var engine by remember(savedEngine, endpoint) {
         mutableStateOf(guideEngine ?: if (endpoint.isBlank() && bundled) ModelEngine.Codex else savedEngine)
+    }
+    var importing by remember { mutableStateOf<Job?>(null) }
+    val checking = remote && engine == ModelEngine.Codex && !bundled && hasCodex
+    val installed by produceState<CodexPack?>(null, context, checking, download?.busy, importing) {
+        if (checking && download?.busy != true && importing == null)
+            value = CodexRuntime.installedPack(context)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && checking && offline != null && !busy) {
+            busy = true
+            feedback = ""
+            importing = scope.launch {
+                try {
+                    CodexRuntime.importArchive(context, uri)
+                    feedback = "离线引擎已就绪，下次启动 Codex 时生效"
+                } catch (e: CancellationException) {
+                    feedback = "已取消导入"
+                    throw e
+                } catch (e: Exception) {
+                    feedback = e.localizedMessage ?: "导入失败，原有引擎已保留"
+                } finally {
+                    importing = null
+                    busy = false
+                }
+            }
+        }
     }
 
     fun serviceUrl() = if(engine == ModelEngine.Codex) codexBaseUrl(address) else chatEndpoint(address)
@@ -137,25 +167,39 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                         ModelEngine.Native -> "Chat Completions · AIDE 内置引擎"
                         ModelEngine.Codex -> when {
                             bundled -> "Responses · 内置 Rust 引擎"
+                            installed != null -> "Responses · Rust 引擎已安装"
+                            pack == null && offline != null -> "Responses · 需导入离线引擎"
                             pack == null -> "尚无适配当前架构的引擎包"
                             else -> "Responses · 按需下载 ${pack.archive.size / (1024 * 1024)} MiB"
                         }
                     },onClick={
                         engine=option;feedback=""
-                        if(option==ModelEngine.Codex && !bundled) CodexRuntime.prepare(context)
+                        // Offer the offline path before initiating a default download.
+                        if(option==ModelEngine.Codex && !bundled && offline==null) CodexRuntime.prepare(context)
                     })
             }
-            if(engine==ModelEngine.Codex && !bundled && pack!=null) {
-                val ready = remember(download?.busy, pack) { CodexRuntime.installed(context, pack) }
+            if(engine==ModelEngine.Codex && !bundled && hasCodex) {
                 val current = download
+                val ready = installed
                 val detail = when {
                     current?.busy==true && current.total>0 ->
                         "${current.label} · ${current.received / 1048576} / ${current.total / 1048576} MiB"
-                    ready -> "已安装 · ${pack.tag}"
+                    current?.busy==true -> current.label
+                    ready != null && ready == offline -> "原生目标已就绪 · ${ready.tag}"
+                    ready != null -> "已安装 · ${ready.tag}"
+                    pack == null -> "请选择与本机架构匹配的离线包"
                     else -> current?.label ?: "首次使用时自动下载"
                 }
                 SettingsInfo("引擎状态", detail)
-                if(!ready && current?.busy!=true) SettingsAction("下载引擎"){CodexRuntime.prepare(context)}
+                if(ready==null && pack!=null && current?.busy!=true)
+                    SettingsAction("下载引擎",enabled=!busy){CodexRuntime.prepare(context)}
+                if(importing!=null) SettingsAction("取消导入"){importing?.cancel()}
+                else if(offline!=null && ready!=offline) SettingsAction("导入离线引擎",
+                    "支持原生目标 · ${offline.archive.name} · ${offline.archive.size / 1048576} MiB",
+                    enabled=!busy && current?.busy!=true){
+                    runCatching { picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream")) }
+                        .onFailure {feedback="无法打开系统文件选择器"}
+                }
             }
         }
         SettingsSection("服务连接"){

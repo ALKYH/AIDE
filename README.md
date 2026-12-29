@@ -6,8 +6,8 @@
 
 在 Android 上跨目录处理文件、核对助手的每次修改，或从克隆仓库一路做到签名安装。在 iPhone 上编辑本机文件，或连接自己的开发主机运行项目。
 
-[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-3.3.0_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.3.0/AIDE-v3.3.0-release.apk)
-[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-3.3.0_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.3.0/AIDE-v3.3.0-ios-arm64-resign.ipa)
+[![Android 10+ 下载 APK](https://img.shields.io/badge/Android_10%2B-3.4.0_APK-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/AIDE-v3.4.0-release.apk)
+[![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-3.4.0_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/AIDE-v3.4.0-ios-arm64-resign.ipa)
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-6745B9?style=flat-square&logo=kotlin&logoColor=white)](https://github.com/ALKYH/AIDE/tree/port/ios-kmp/shared)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
@@ -22,7 +22,13 @@
 
 <p align="center"><a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">下载 64 秒演示视频</a> · MP4 · 1080p · 20.6 MiB · 部分画面来自早期版本</p>
 
-## 3.3.0 · 把常用任务编排成工作流
+## 3.4.0 · 减少读取确认，支持长任务与虚拟屏
+
+- **工具安全审查**　Android 的普通文件读取、源码搜索、Git 差异审查、文档和 APK 检查默认免确认。跨文件搜索和差异审查跳过敏感及禁止路径。直接读取敏感文件仍按权限处理，逐次审批和禁止规则继续生效。
+- **长对话**　用「压缩历史」整理上下文，开启目标模式后可查看进度、暂停或继续任务。
+- **虚拟屏**　在 Android 14 及以上的受支持设备上，phone-use 可通过无障碍和 Shizuku 或 Root 在副屏操作。默认后台运行，也能从工具卡片打开浮窗预览和接管。[查看使用条件](docs/skydive-device.md)
+
+### 把常用任务编排成工作流
 
 在 Android 底栏打开「[工作流](#android-工作流)」，把常用提示词排成卡片，加入条件分支和嵌套循环。也可以点「AI 生成」，描述你想完成的任务，检查预览后保存。每个工作流有自己的对话，点已执行的卡片就能回到对应消息。
 
@@ -46,9 +52,9 @@ Android 的 Native 和 Codex 助手可以维护[技能与持久记忆](#skills-m
 <a id="install"></a>
 ## 安装与升级
 
-- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v3.3.0/AIDE-v3.3.0-release.apk)（构建号 17）。普通设备可用，安装自己构建的应用时按系统提示确认。
-- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v3.3.0/AIDE-v3.3.0-ios-arm64-resign.ipa)（构建号 9）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
-- **校验下载**　[3.3.0 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.3.0) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v3.3.0/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.3.0/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
+- **Android 10 及以上**　安装 [签名 APK](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/AIDE-v3.4.0-release.apk)（构建号 18）。普通设备可用，安装自己构建的应用时按系统提示确认。
+- **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/AIDE-v3.4.0-ios-arm64-resign.ipa)（构建号 10）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
+- **校验下载**　[3.4.0 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.4.0) · [SHA256SUMS.txt](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/AIDE-Termux-Bash-5.3.20-sources.zip)。请在重签 IPA 前核对文件摘要。
 
 > [!WARNING]
 > **旧版用户请先核对签名。** 覆盖升级前，请核对已安装应用和新 APK 的签名证书。早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
@@ -59,7 +65,7 @@ Android 的 Native 和 Codex 助手可以维护[技能与持久记忆](#skills-m
 使用 Android SDK Build Tools 中的 `apksigner` 查看证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v3.3.0-release.apk
+apksigner verify --print-certs AIDE-v3.4.0-release.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。这个值用于比对签名身份。校验 APK 文件本身时，请对照发布页里的 `SHA256SUMS.txt`。
@@ -259,6 +265,14 @@ XML 支持常见原生控件、ConstraintLayout、include、样式继承、部�
 
 先在「设置 → 模型服务」决定由谁处理请求。点输入框的「＋」引用当前文件、选区或附件，输入 `/` 搜索可用操作。可按任务选择计划、执行或目标模式。
 
+### 上下文压缩与目标模式（Android）
+
+- **压缩历史**　从「＋」或最近对话面板选择「压缩上下文」，也可以单独发送 `/compact`。原始消息、附件记录、草稿和修改快照保留在本机。已绑定的 Codex 对话调用引擎的原生压缩，等待对应轮次确认。没有匹配存档时只压缩本地历史。Native 在线助手用当前模型生成无工具摘要，可能消耗额度。离线助手使用本地摘录。
+- **自动摘录**　「设置 → 上下文 → 历史压缩」可关闭自动本地压缩、查看已存的摘要或恢复原始摘录窗口。本地历史达到设定的字符上限时自动保留早期要求和近期内容，不为自动摘录单独请求模型。恢复操作只影响本地摘要，Codex 已完成的原生压缩独立保存在引擎存档中。
+- **设定目标**　切换到「目标」或在「＋」中选「目标模式」。填写验收条件和可选 Token 预算，点「继续」。也可发送 `/goal 核对项目文档中的运行步骤，跑通测试并列出仍未通过的项目`。点目标栏查看已核验的进度、调整预算、暂停、完成或清除。目标按项目和对话分别保存，停止或中断后需手动继续。更换目标会重置进展。清除目标会保留对话和已有的文件变更。
+- **执行边界**　所有工具沿用当前权限和审批设置。遇到阻塞、拒绝、重复进度或预算耗尽时暂停。预算按引擎或模型回执核算，缺少回执时 Native 使用估计值，正在处理的请求可能超过预算。离线助手仅回顾已保存的进度。
+- **Codex**　支持目标的引擎使用 [App Server 的线程目标与压缩接口](https://developers.openai.com/codex/app-server/)。使用未启用原生目标的旧版引擎时，AIDE 代管进度。ARM64 可在「设置 → 模型服务」中选 Codex 并导入 [3.4.0 对应的离线引擎 ZIP](https://github.com/ALKYH/AIDE/releases/download/v3.4.0/aide-codex-arm64-v8a.zip)。自行编译时，用 `python native/package_codex.py --tag codex-engine-ae78265f-r2 --abis arm64-v8a --offline-goals` 将已构建的本地引擎打包并更新离线校验清单，再构建 APK。此操作不更改在线下载目录。
+
 **Android 对话**　点输入框的模型图标可按模型设置「推理强度」。选「默认」时由服务决定。模型返回的思考摘要和进度按发生顺序显示在对应的工具或答复之前。三行预览结束后自动折叠，点按可以展开。沿对话右边缘拖动可定位发言，向左拉开可查看 Token 用量分布。个性化里的「对话 Token 流 → 流量与速度」可调节背景粒子数量，左端按估算 Token，右端按实际读写的正文 bit 数。Codex 统计应用与引擎之间的读写，大流量会合并显示。上行亮点表示预估未命中缓存的输入，命中部分和下行输出保持原亮度。先参考当前对话同一模型的上次缓存报告，本次数据返回后校正仍在移动的亮点。没有可用数据时保持原样。
 
 | 方式 | 适合的任务 | 需要准备 |
@@ -304,7 +318,7 @@ AIDE Native 和 Codex Rust 使用同一个本机技能库和记忆库。需要�
 | 运行测试 | `/test` 运行仓库配置的 Gradle 单元测试，`/test-results` 查看上次保存的结果。 |
 | 核对构建 | `/release-check` 查看发布配置和最近结果，`/kotlin-run` 运行 Kotlin 应用流程。 |
 | 审查差异 | 在支持审查的 Codex 会话输入 `/review`、`/review --staged` 或 `/review --unstaged`，也可从菜单指定提交。 |
-| 继续之前的工作 | 点顶栏历史图标切换对话。在可恢复的 Codex 会话中，可从某轮分支，或用 `/compact` 压缩上下文。 |
+| 继续之前的工作 | 点顶栏历史图标切换对话。用 `/compact` 压缩上下文。在可恢复的 Codex 会话中，还可从某轮分支。 |
 
 <details>
 <summary>查看 Android 工具详情、审查规则与授权弹窗示例</summary>
@@ -348,7 +362,7 @@ AIDE Native 和 Codex Rust 使用同一个本机技能库和记忆库。需要�
 <details>
 <summary>权限、后台通知与长回复</summary>
 
-- 「助手权限」决定本轮可用的工具。「工具安全审查」可选择只读、敏感操作审批或逐次审批，并限制单个工具、文件路径和命令片段。执行脚本前仍需核对内容。
+- 「助手权限」决定本轮可用的工具。「工具安全审查」可选择只读、敏感操作审批或逐次审批，并限制单个工具、文件路径和命令片段。开启相应工具后，pwd、ls -lah 等完整匹配的查询和已登记的 Termux 软件包版本检查可直接运行。管道、重定向、任意脚本和安装命令不享受只读豁免。只读规则集仍会关闭终端。
 - 允许复用授权时可选「本对话内始终允许」。授权仅适用于同一工具，切换项目、对话或模型后失效，也能在审查页撤销。敏感文件和逐次审批规则仍需单独确认。
 - 在线对话运行时，Android 前台服务提供返回与停止入口。后台完成、失败、等待授权或回答、构建结束时可收到提醒。到「设置 → 后台运行」管理通知与悬浮窗。系统电池策略仍可能中断任务，强制停止后不会自动重放工具。
 - 持续收到有效正文或工具参数时，Native 流式请求会刷新等待时间。若模型服务达到输出上限，已收到的文字会保留，残缺的工具调用不会执行。长任务可能增加用量，可随时停止。
@@ -378,12 +392,14 @@ Android 原生对话的执行模式可以根据编译报错修改源码、重新
 
 | 场景 | 入口与授权 |
 | --- | --- |
-| 操作手机上的应用 | 在「设置 → phone-use」选择访问权限、准备无障碍、Shizuku 或 Root 通道，并允许悬浮窗。然后在对话中直接说「打开时钟」，也可以从桌面启动 **phone-use** 或使用 `/device`。 |
+| 操作手机上的应用 | 在「设置 → phone-use」选择主屏或虚拟屏和访问权限。主屏需悬浮窗，虚拟屏需无障碍与 Shizuku 或 Root。然后在对话中直接说「打开时钟」，也可以从桌面启动 **phone-use** 或使用 `/device`。 |
 | 测试自己的调试应用 | 在「设置 → 助手权限」连接项目沙箱或主动接入的 Debug 应用，再通过 Codex 执行模式输入 `/phone-use`。只读取选定窗口，输入动作逐次确认。 |
 
 Native 和 Codex 共用 `operate_phone` 工具。对话、快捷指令和悬浮窗中的手机任务都用同一套工具卡片显示进度和结果。展开浮窗可查看本轮请求与最新回复的本地摘要，继续输入会在当前对话开启新一轮。主助手可以把手机上的步骤交给 phone-use，拿到核验结果后接着处理同一轮的其他要求。子任务可引用当前对话的近期可见文字和用户补充。点按与滑动按前台应用和键盘的实际边界定位，浮窗会避让操作路径。
 
-默认读取前台控件，不申请录屏。允许操作后，在执行模式直接发送「打开时钟」或「打开应用名，点击按钮名」。本机可以核验应用和匹配唯一按钮。模型任务会发送控件文字及位置。Android 14 及以上可在「设置 → phone-use」单独开启「窗口视觉兜底」，按需向模型发送当前应用的遮罩截图。也可开启「共享屏幕画面」，每次新会话由 Android 确认。支持原生长列表查找、画布读数、日期与时间选择、下拉选项核验和多字段草稿回读。开启「自动标记画布」后，可按明确指令在绘图工具中给唯一空心图形的中心标点，其他无控件点击仍需确认，详见[手机操作指南](docs/skydive-device.md)。只读任务可用「仅观察」。同一对话可连续发指令和切换应用，长任务每 30 分钟确认是否继续，空闲 4 分钟后结束。
+**虚拟屏 · Android 14 及以上，实验性。** 在「设置 → phone-use」选「虚拟屏」和「允许操作」，开启 AIDE 无障碍，再授权 Shizuku 或选择 Root。从对话发起任务，展开手机操作卡片可预览副屏、确认动作、接管点按和滑动，点「继续」交回助手。默认后台执行，主屏可使用其他应用，无需主屏共享。可选「悬浮窗」查看和放大操作，关闭小窗不结束任务。设备必须已解锁并支持独立焦点。目标应用在其他屏幕已有任务时会拒绝启动，失败不会切回主屏操作。两屏共用账号、应用数据和系统资源。
+
+**主屏。** 默认读取前台控件，不申请录屏。允许操作后，在执行模式直接发送「打开时钟」或「打开应用名，点击按钮名」。本机可以核验应用和匹配唯一按钮。模型任务会发送控件文字及位置。Android 14 及以上可在「设置 → phone-use」单独开启「窗口视觉兜底」，按需向模型发送当前应用的遮罩截图。也可开启「共享屏幕画面」，每次新会话由 Android 确认。支持原生长列表查找、画布读数、日期与时间选择、下拉选项核验和多字段草稿回读。开启「自动标记画布」后，可按明确指令在绘图工具中给唯一空心图形的中心标点，其他无控件点击仍需确认，详见[手机操作指南](docs/skydive-device.md)。只读任务可用「仅观察」。同一对话可连续发指令和切换应用，长任务每 30 分钟确认是否继续，空闲 4 分钟后结束。
 
 > [!WARNING]
 > 切换应用后的控件也可能发送给模型，开启共享后还会发送截图。无障碍通道对未经本地核验的模型动作保留确认。请避开密码、支付和私密信息。长按浮标或面板标题，或点通知中的「停止」，可以结束执行与共享。
@@ -393,7 +409,7 @@ Native 和 Codex 共用 `operate_phone` 工具。对话、快捷指令和悬浮�
 <a id="iphone"></a>
 ## 在 iPhone 上工作 · 开发预览
 
-iOS 3.3.0 支持本机文本编辑、直连模型和远程工作区。上文的 Android 工作流编排、定时执行、全局工作区和目录提权入口暂未移植到 iOS。
+iOS 3.4.0 支持本机文本编辑、直连模型和远程工作区。上文的 Android 工作流编排、定时执行、全局工作区和目录提权入口暂未移植到 iOS。
 
 <p align="center">
   <img src="docs/images/ios-230-chat.png" width="30%" alt="iPhone 对话首页，可配置模型服务或连接远程工作区">
@@ -408,7 +424,7 @@ iOS 3.3.0 支持本机文本编辑、直连模型和远程工作区。上文的 
 
 iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材质。在对话偏好中可开启本地通知。应用退到后台时会申请额外执行时间，长任务仍可能被系统暂停。
 
-[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v3.3.0/iosApp) · [模拟器工作流](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [IPA 打包工作流](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml)
+[iOS 源码与安装](https://github.com/ALKYH/AIDE/tree/ios-v3.4.0/iosApp) · [模拟器工作流](https://github.com/ALKYH/AIDE/actions/workflows/ios.yml?query=branch%3Aport%2Fios-kmp) · [IPA 打包工作流](https://github.com/ALKYH/AIDE/actions/workflows/ipa.yml)
 
 <a id="settings"></a>
 ## Android 设置与空间管理
@@ -426,8 +442,8 @@ iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.3.0](https://github.com/ALKYH/AIDE/tree/v3.3.0) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
-| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v3.3.0](https://github.com/ALKYH/AIDE/tree/ios-v3.3.0) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.4.0](https://github.com/ALKYH/AIDE/tree/v3.4.0) | Android 独立工程，入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) · [ios-v3.4.0](https://github.com/ALKYH/AIDE/tree/ios-v3.4.0) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 ### 编译 Android 客户端
 

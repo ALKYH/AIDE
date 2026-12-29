@@ -3,8 +3,10 @@ package com.alky.aide
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -79,5 +81,63 @@ class CodexRuntimeTest {
         assertFalse(File(dest.parentFile, "ignored").exists())
         val wrong = pack.copy(libraries = listOf(lib.copy(hash = "0".repeat(64))))
         assertThrows(IllegalArgumentException::class.java) { wrong.unpack(zip, temp.newFolder()) }
+    }
+
+    private fun fileInfo(bytes: ByteArray) = JSONObject().put("size", bytes.size).put("sha256",
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
+
+    @Test fun offlinePackRejectsUnknownAbiLibraryAndInvalidArchiveHash() {
+        val info = fileInfo(byteArrayOf(1))
+        val libs = JSONObject().put("libaide_codex_android.so", info).put("libaide_codex.so", info)
+        val spec = fileInfo(byteArrayOf(2)).put("asset","offline.zip").put("libraries", libs)
+        val catalog = JSONObject().put("tag","offline").put("packs",JSONObject().put("arm64-v8a", spec))
+        assertNull(CodexPack.read(catalog,"x86_64"))
+        assertNotNull(CodexPack.read(catalog,"arm64-v8a"))
+        libs.put("extra.so", info)
+        assertThrows(IllegalArgumentException::class.java) { CodexPack.read(catalog,"arm64-v8a") }
+        libs.remove("extra.so")
+        spec.put("sha256","../untrusted")
+        assertThrows(IllegalArgumentException::class.java) { CodexPack.read(catalog,"arm64-v8a") }
+    }
+
+    @Test fun offlineTransferVerifiesBothLayersAndPreservesPreviousPackOnFailureOrCancel() {
+        val libs = JSONObject()
+        val zip = temp.newFile()
+        ZipOutputStream(zip.outputStream()).use { out ->
+            listOf("libaide_codex_android.so","libaide_codex.so").forEach { name ->
+                val content = name.toByteArray()
+                out.putNextEntry(ZipEntry(name))
+                out.write(content)
+                out.closeEntry()
+                libs.put(name, fileInfo(content))
+            }
+        }
+        val bytes = zip.readBytes()
+        val spec = fileInfo(bytes).put("asset","offline.zip").put("libraries",libs)
+        val catalog = JSONObject().put("tag","offline").put("packs",JSONObject().put("arm64-v8a",spec))
+        val pack = checkNotNull(CodexPack.read(catalog,"arm64-v8a"))
+        val folder = temp.newFolder()
+        val fallback = File(folder,"f".repeat(64)).also { it.mkdir() }
+        val old = File(fallback,"libaide_codex.so").apply { writeText("original") }
+        val target = File(folder,pack.archive.hash)
+        fun transfer(input: ByteArray, selected: CodexPack = pack, commit: () -> Unit = {}) {
+            selected.installIn(folder,commit) { file ->
+                input.inputStream().use { selected.archive.receive(it,file) {} }
+            }
+        }
+        val corrupt = bytes.clone().apply { this[0] = (this[0].toInt() xor 1).toByte() }
+        for (bad in listOf(corrupt,bytes.copyOf(bytes.size-1),bytes+byteArrayOf(1))) {
+            assertThrows(IllegalArgumentException::class.java) { transfer(bad) }
+        }
+        val wrong = pack.copy(libraries=pack.libraries.map {it.copy(hash="0".repeat(64))})
+        assertThrows(IllegalArgumentException::class.java) { transfer(bytes,wrong) }
+        assertThrows(CancellationException::class.java) { transfer(bytes) { throw CancellationException() } }
+        assertEquals(listOf(fallback),folder.listFiles()!!.toList())
+        transfer(bytes)
+        assertTrue(pack.verified(target))
+        assertEquals("original",old.readText())
+        assertThrows(IllegalArgumentException::class.java) { transfer(corrupt) }
+        assertTrue(pack.verified(target))
+        assertEquals(setOf(fallback,target),folder.listFiles()!!.toSet())
     }
 }

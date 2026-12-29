@@ -20,6 +20,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--abis", nargs="+", required=True, choices=("arm64-v8a", "x86_64"))
+    parser.add_argument("--offline-goals", action="store_true",
+                        help="Pin a local goal-capable engine for import, leaving the download catalog intact.")
     args = parser.parse_args()
     if not re.fullmatch(r"codex-engine-[a-zA-Z0-9.-]+", args.tag):
         parser.error("Use an immutable codex-engine-* release tag")
@@ -46,7 +48,7 @@ def main():
                     shutil.copyfileobj(src, dst, 1024 * 1024)
         packs[abi] = {"asset": asset.name, **fingerprint(asset), "libraries": libraries}
         print(asset)
-    catalog = ROOT / "app/src/main/assets/codex-engines.json"
+    catalog = ROOT / "app/src/main/assets" / ("codex-goals.json" if args.offline_goals else "codex-engines.json")
     catalog.write_text(json.dumps({"tag": args.tag, "packs": packs}, indent=2) + "\n", encoding="utf-8")
 
 

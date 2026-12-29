@@ -103,9 +103,11 @@ internal fun resultTint(progress:Float):Float {
     val outcome=record.optString("state")
     val state=if(arriving)"running" else outcome
     val name=record.optString("name")
-    val title=remember(name){toolTitle(name)}
+    val display=if(name==phoneTool && outcome=="running")
+        PhoneDisplayControl.session.collectAsState().value?.takeIf {it.card==id} else null
+    val title=if(display==null)remember(name){toolTitle(name)} else "手机操作 · 虚拟屏"
     val running=state=="running"
-    val label=toolStateLabel(state,pending && outcome=="running")
+    val label=if(display!=null)phoneDisplayLabel(display) else toolStateLabel(state,pending && outcome=="running")
     val colors=MaterialTheme.colorScheme
     val accent by androidx.compose.animation.animateColorAsState(when(state){
         "running"->colors.onSurfaceVariant
@@ -123,7 +125,7 @@ internal fun resultTint(progress:Float):Float {
     val line=with(LocalDensity.current){summaryStyle.lineHeight.toDp()}
     val compact=headHeight+line*(if(nested)1 else 2)+10.dp
     val full=maxOf(compact,viewport*2/3)
-    val previewHeight=(headHeight+line*(if(nested)2 else 5)+18.dp).coerceAtMost(full)
+    val previewHeight=(headHeight+line*(if(display!=null)3 else if(nested)2 else 5)+18.dp).coerceAtMost(full)
 
     var placed by remember(id){mutableStateOf(false)}
     val view=androidx.compose.ui.platform.LocalView.current
@@ -251,10 +253,12 @@ internal fun resultTint(progress:Float):Float {
                             val bodyText=if(args.isBlank() || output.startsWith(args))output else "参数\n$args\n\n输出\n$output"
                             listOf(name,bodyText).filter(String::isNotBlank).joinToString("\n\n")
                         }
-                        FollowingLog(content.ifBlank {"暂无输出"},body.graphicsLayer {
+                        val area=body.graphicsLayer {
                             alpha=detail.value
                             translationY=(1f-detail.value)*10.dp.toPx()
-                        },followInitially=running)
+                        }
+                        if(display!=null)PhonePreview(display,content,expanded,area)
+                        else FollowingLog(content.ifBlank {"暂无输出"},area,followInitially=running)
                     }
                     if(showOverview){
                         val hit=if(expanded)Modifier.blockExitingPanel() else
@@ -265,7 +269,8 @@ internal fun resultTint(progress:Float):Float {
                         }
                         // Measure the log at its final size while the surface reveals it.
                         // Otherwise tail following jumps up a line on every height change.
-                        if(preview)FollowingLog(live,area.clipToBounds().wrapContentHeight(Alignment.Top,unbounded=true)
+                        if(display!=null)PhonePreviewSummary(display,area)
+                        else if(preview)FollowingLog(live,area.clipToBounds().wrapContentHeight(Alignment.Top,unbounded=true)
                             .height(previewHeight-headHeight-10.dp).graphicsLayer {
                                 alpha=((entry.value-.17f)*2.2f).coerceIn(0f,1f)*((.46f-result.value)/.24f).coerceIn(0f,1f)
                             },padding=0.dp)
