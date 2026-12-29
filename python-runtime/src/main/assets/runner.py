@@ -4,6 +4,19 @@ import importlib.util
 import importlib.machinery
 
 
+class NativeLoader(importlib.machinery.ExtensionFileLoader):
+    def create_module(self, spec):
+        # Bionic can fail a randomized mapping under RLIMIT_AS. Retry only a
+        # failed reservation, before a module has loaded. Never replay user code.
+        for attempt in range(3):
+            try:
+                return super().create_module(spec)
+            except ImportError as exc:
+                if (attempt == 2 or "dlopen failed: couldn't reserve" not in str(exc)
+                        or "bytes of address space" not in str(exc)):
+                    raise
+
+
 class NativeModules:
     names = frozenset(_modules.decode().split())
 
@@ -11,7 +24,7 @@ class NativeModules:
     def find_spec(cls, fullname, path=None, target=None):
         if fullname in cls.names:
             filename = f"{_dir}/libpyext_{fullname}.so"
-            loader = importlib.machinery.ExtensionFileLoader(fullname, filename)
+            loader = NativeLoader(fullname, filename)
             return importlib.util.spec_from_file_location(fullname, filename, loader=loader)
 
 
@@ -30,6 +43,10 @@ class Output(io.StringIO):
 def run(req):
     import os
     import tempfile
+    # Resolve XML's native dependencies before expanding wheels into the VFS.
+    if _wheels:
+        import pyexpat
+        import _elementtree
     from pyfakefs.fake_filesystem_unittest import Patcher
 
     # No device-specific environment or package search paths.

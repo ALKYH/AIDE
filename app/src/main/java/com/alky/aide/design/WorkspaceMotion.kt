@@ -68,6 +68,18 @@ internal class WorkspaceMotion {
             else->1f-t
         }
     }
+    // The project key is replaced one third into the switch. Keep the reveal
+    // on the same clock so neither the rail nor its captions jump at handoff.
+    private val captionHold=Animatable(0f)
+    val modeCaptions:State<Float> = derivedStateOf {
+        val rest=captionHold.value
+        if(active && fromDevice!=toDevice)rest+(1f-rest)*fraction.value.part(0f,.56f).ease() else rest
+    }
+    suspend fun dismissModeCaptions(){
+        if(captionHold.value==0f)return
+        delay(1200)
+        captionHold.animateTo(0f,panelDismiss())
+    }
     var grabbed by mutableStateOf<Float?>(null)
     fun thumb():Float{
         val start=grabbed ?: return global.value
@@ -114,6 +126,7 @@ internal class WorkspaceMotion {
             replace(opened)
             // Start the entrance clock on the new composition's first frame.
             clock.animateTo(1f,tween(355,easing=LinearEasing))
+            if(fromDevice!=toDevice)captionHold.snapTo(1f)
         }finally{
             frameRequest=null
             preparing=false

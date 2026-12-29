@@ -47,7 +47,7 @@ internal object SkyPlan {
             .singleOrNull {it[5]==label} ?: return null
         val x=(row[1].toInt()+row[3].toInt())/2
         val y=(row[2].toInt()+row[4].toInt())/2
-        if(x !in 5..474 || y !in 41..752 || SkyDeviceRules.buttonAt(frame.controls,x,y)!=label.take(18) ||
+        if(!frame.area.contains(x,y) || SkyDeviceRules.buttonAt(frame.controls,x,y)!=label.take(18) ||
             SkyDeviceRules.restrictedTap(frame.controls,x,y))return null
         return JSONObject().put("frame",frame.id).put("x",x).put("y",y)
     }

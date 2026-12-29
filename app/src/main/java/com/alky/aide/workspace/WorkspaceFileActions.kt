@@ -3,13 +3,16 @@ package com.alky.aide
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -103,14 +106,21 @@ private fun Workspace.applyFileRequest(request:FileRequest,destination:String)=c
         catch(e:Exception){error=e.localizedMessage ?: "读取失败"}
     }
     WorkspaceDialog(onDismissRequest={if(!busy)close()},title=if(action==FileAction.INFO)"条目详情" else action.label,
-        text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            DetailField(if(action==FileAction.MKDIR)"父目录" else "项目内路径",path.ifEmpty {"/"},true)
+        text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha=.045f),RoundedCornerShape(16.dp))
+                .padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                WorkspaceFileIcon(name,request.directory)
+                DetailField(if(action==FileAction.MKDIR)"父目录" else "项目内路径",path.ifEmpty {"/"},true)
+            }
             when(action){
                 FileAction.INFO->metadata.forEach {(label,text)->DetailField(label,text)}
-                FileAction.DELETE->Text(if(request.directory)"删除此空文件夹？" else "删除此文件？",style=MaterialTheme.typography.bodyMedium)
+                FileAction.DELETE->Text(if(request.directory)"删除此空文件夹？" else "删除此文件？",style=workspaceBody(),color=MaterialTheme.colorScheme.error)
                 else->Field(value,{if(!busy){value=it;error=""}},"目标项目内路径")
             }
-            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
+            if(error.isNotEmpty())Text(error,Modifier.fillMaxWidth().background(
+                MaterialTheme.colorScheme.error.copy(alpha=.085f),RoundedCornerShape(14.dp))
+                .padding(horizontal=12.dp,vertical=10.dp),style=workspaceBody(),color=MaterialTheme.colorScheme.error)
         }},confirmButton={
             if(action!=FileAction.INFO || error.isEmpty())WorkbenchButton({
                 if(action==FileAction.INFO){

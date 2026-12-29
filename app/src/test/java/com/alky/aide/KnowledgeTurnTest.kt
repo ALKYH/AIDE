@@ -30,6 +30,48 @@ class KnowledgeTurnTest {
     private fun memory(action:String,key:String,text:String="")=JSONObject()
         .put("action",action).put("key",key).put("text",text)
 
+    @Test fun exposeExactKnowledgeAndPythonParameters() {
+        val schemas = agentToolDefinitions(knowledgeTools + pythonActions + pythonTool)
+        assertEquals(7, schemas.length())
+        for (i in 0 until schemas.length()) {
+            val tool = schemas.getJSONObject(i).getJSONObject("function")
+            val params = tool.getJSONObject("parameters")
+            assertFalse(params.getBoolean("additionalProperties"))
+            val props = params.getJSONObject("properties")
+            val actions = when (tool.getString("name")) {
+                memoryTool -> listOf("remember", "update", "forget")
+                manageSkillTool, registerPythonTool -> listOf("create", "update", "delete")
+                else -> continue
+            }
+            assertEquals(JSONArray(actions).toString(), props.getJSONObject("action").getJSONArray("enum").toString())
+        }
+    }
+
+    @Test fun separateQuotedPreferenceCannotLeakIntoNewSkill() = runBlocking {
+        val store = open()
+        val request = "请记住，以后文档署名「青草」。另建周报技能，标题用「周报」。"
+        val turn = store.current().turn(request)
+        val create = skill("create").put("name", "publication").put("body", "周报署名青草。")
+        val rejected = runCatching { turn.execute(store, manageSkillTool, create) { _, _ -> true } }
+        assertTrue(rejected.exceptionOrNull()?.message.orEmpty().contains("单独要求记住"))
+        assertEquals(state.skills,store.current().skills)
+        turn.execute(store, manageSkillTool, create.put("body","周报署名按当前偏好。")) { _, _ -> true }
+        assertEquals(3,store.current().skills.size)
+    }
+
+    @Test fun separateWritesAreNotAnOptOut() = runBlocking {
+        val store = open()
+        val turn = store.current().turn("请记住，以后周报要简洁。两者分别保存到记忆与技能库")
+        assertTrue("已新增" in turn.execute(store, memoryTool, memory("remember","风格","周报要简洁")) { _, auto -> auto })
+        for (prompt in listOf("别保存", "别记住这条", "这部分别保存", "仅限本次", "分别保存示例，但别保存记忆")) {
+            val privateTurn = store.current().turn(prompt)
+            val result = runCatching {
+                privateTurn.execute(store, memoryTool, memory("remember","其他","其他信息")) { _, _ -> true }
+            }
+            assertTrue(prompt, result.exceptionOrNull()?.message.orEmpty().contains("本轮不保存"))
+        }
+    }
+
     @Test fun toolsAndCatalogRespectPlanAndDisabledEntries(){
         val turn=state.turn("整理周报",false)
         assertEquals(setOf(readSkillTool),turn.tools)

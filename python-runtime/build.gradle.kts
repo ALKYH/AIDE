@@ -10,8 +10,8 @@ android {
         applicationId = "com.alky.aide.python"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "3.13.16-1"
+        versionCode = 2
+        versionName = "3.13.16-2"
     }
     androidResources.ignoreAssetsPattern = "!.git:!.svn:.*:!CVS:!thumbs.db:!*~"
     packaging.jniLibs.useLegacyPackaging = true

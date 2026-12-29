@@ -24,7 +24,12 @@ import androidx.compose.ui.unit.dp
     val shape=if(display.style==VisualStyle.CLASSIC)MaterialTheme.shapes.small else RoundedCornerShape(16.dp)
     val name:(@Composable ()->Unit)?=if(label!=null){{Text(label)}} else null
     val placeholder:(@Composable ()->Unit)?=if(hint!=null){{Text(hint)}} else null
-    val leading:(@Composable ()->Unit)?=if(icon!=null){{Glyph(icon,19)}} else null
+    val leading:(@Composable ()->Unit)?=if(icon!=null){{
+        // Miuix gives the icon its intrinsic width. Keep the hint clear of the icon.
+        Box(Modifier.width(44.dp),contentAlignment=androidx.compose.ui.Alignment.Center){
+            Glyph(icon,19,tint=palette.onSurfaceVariant)
+        }
+    }} else null
     val clear:(@Composable ()->Unit)?=if(enabled && clearable && value.isNotEmpty()){{ActionIcon("close","清除输入"){change("")}}} else null
     val fieldModifier=modifier.fillMaxWidth().then(if(label==null && hint!=null)Modifier.semantics {contentDescription=hint} else Modifier)
     val keyboard=KeyboardOptions(keyboardType=keyboardType)

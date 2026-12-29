@@ -35,9 +35,9 @@ class SkyVisualTest {
         assertFalse(allowed(375,366))
         assertFalse(allowed(190,64))
         assertFalse(allowed(190,585))
-        assertFalse(allowed(4,410))
-        assertFalse(allowed(475,410))
-        assertFalse(SkyVisual.canTap("",230,753,0,800,true))
+        assertTrue(allowed(4,410))
+        assertTrue(allowed(475,410))
+        assertTrue(SkyVisual.canTap("",230,753,0,800,true))
         assertFalse(SkyVisual.canTap("Web content",200,350,0,800,true))
     }
     @Test fun redactionsRoundOutwardsAtFractionalScalesAndClamp(){

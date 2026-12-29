@@ -1,23 +1,30 @@
 package com.alky.aide
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -35,109 +42,222 @@ data class WorkspaceDiffRequest(val path:String,val layer:String,val commit:Stri
 internal fun GitChange.diffRequest(layer:String)=WorkspaceDiffRequest(path,layer,both=index!=null && worktree!=null,
     indexFrom=indexFrom,worktreeFrom=worktreeFrom)
 
+// Index the patch on its decoding worker. Keep at most two lazily opened
+// layers for this file/revision and release them when the diff pane closes.
+private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
+    val rows:List<DiffLine>
+    val hunks=mutableListOf<Int>()
+    var added=0
+    var removed=0
+    var digits=1
+    var hasOld=false
+    var hasNew=false
+    init {
+        val parsed=diffLines(patch)
+        val first=parsed.indexOfFirst {it.sign=='@'}.coerceAtLeast(0)
+        rows=if(first==0)parsed else parsed.subList(first,parsed.size)
+        var largest=0
+        rows.forEachIndexed {index,line->
+            when(line.sign){
+                '@'->hunks.add(index)
+                '+'->added++
+                '-'->removed++
+            }
+            hasOld=hasOld || line.old!=null
+            hasNew=hasNew || line.new!=null
+            largest=maxOf(largest,line.old ?: 0,line.new ?: 0)
+        }
+        digits=largest.toString().length
+    }
+}
+
 @Composable internal fun WorkspaceDiffEditor(ws:Workspace,request:WorkspaceDiffRequest,revision:Int,font:Int,close:()->Unit,edit:(Int)->Unit){
     var layer by rememberSaveable(request){mutableStateOf(request.layer)}
-    var lines by remember(request,layer,revision){mutableStateOf<List<DiffLine>?>(null)}
-    var error by remember(request,layer,revision){mutableStateOf<String?>(null)}
-    val oldPath=if(layer=="工作区")request.worktreeFrom else request.indexFrom
+    val frames=remember(ws,request,revision){mutableStateMapOf<String,DiffFrame>()}
+    var last by remember(ws,request,revision){mutableStateOf<DiffFrame?>(null)}
+    var error by remember(ws,request,layer,revision){mutableStateOf<String?>(null)}
     LaunchedEffect(ws,request,layer,revision){
-        try {lines=withContext(Dispatchers.IO){
-            val patch=if(ws.isDeviceProject)DeviceJournal(DeviceFiles(ws)).patch(request)
-            else if(request.chatThread!=null && request.chatTurn!=null)
-                TurnSnapshots(java.io.File(ws.projectDir,"chat-snapshots.git"),ws::file).diff(request.chatThread,request.chatTurn,request.path)
-            else ProjectGit(ws).diff(request.path,request.commit,layer,oldPath)
-            diffLines(patch)
-        }}
+        val target=layer
+        val oldPath=if(target=="工作区")request.worktreeFrom else request.indexFrom
+        try {
+            val loaded=frames[target] ?: withContext(Dispatchers.IO){
+                val patch=if(ws.isDeviceProject)DeviceJournal(DeviceFiles(ws)).patch(request)
+                else if(request.chatThread!=null && request.chatTurn!=null)
+                    TurnSnapshots(java.io.File(ws.projectDir,"chat-snapshots.git"),ws::file).diff(request.chatThread,request.chatTurn,request.path)
+                else ProjectGit(ws).diff(request.path,request.commit,target,oldPath)
+                val editable=request.commit==null && target=="工作区" &&
+                    runCatching {ws.file(request.path).isFile}.getOrDefault(false)
+                DiffFrame(target,patch,editable)
+            }
+            frames[target]=loaded
+            last=loaded
+        }
         catch(e:CancellationException){throw e}
         catch(e:Exception){error=e.localizedMessage ?: "读取差异失败"}
     }
+    val loading=frames[layer]==null && error==null
+    // Retain the previous viewport during a slow switch, but block interaction
+    // until the selected layer has arrived to avoid editing the wrong line.
+    val frame=frames[layer] ?: last.takeIf {loading}
+    val shown=frame?.layer ?: layer
+    val oldPath=if(shown=="工作区")request.worktreeFrom else request.indexFrom
     val scheme=MaterialTheme.colorScheme
     val dark=scheme.surface.luminance()<.4f
     val green=if(dark)Color(0xff84dca6) else Color(0xff17633b)
     val red=if(dark)Color(0xffffa69e) else Color(0xff952e31)
-    val style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,fontSize=font.sp,lineHeight=(font+5).sp)
-    val rows=remember(lines){
-        val patch=lines.orEmpty()
-        val firstHunk=patch.indexOfFirst {it.sign=='@'}
-        if(firstHunk>0)patch.subList(firstHunk,patch.size) else patch
-    }
-    val hunks=remember(rows){rows.indices.filter {rows[it].sign=='@'}}
-    val counts=remember(rows){rows.count {it.sign=='+'} to rows.count {it.sign=='-'}}
-    val list=key(request,layer){rememberLazyListState()}
+    val markdown=request.path.endsWith(".md",true) || request.path.endsWith(".markdown",true) || request.path.endsWith(".mdx",true)
+    val style=chatBody().copy(fontFamily=if(markdown)FontFamily.Default else FontFamily.Monospace,fontSize=font.sp,lineHeight=(font+6).sp)
+    val rows=frame?.rows.orEmpty()
+    val hunks=frame?.hunks.orEmpty()
+    val workingList=rememberLazyListState()
+    val stagedList=rememberLazyListState()
+    val list=if(shown=="暂存区")stagedList else workingList
     val scope=rememberCoroutineScope()
-    val at by remember(list,hunks){derivedStateOf {hunks.indexOfLast {it<=list.firstVisibleItemIndex}}}
+    val touch=LocalTouch.current
+    val pulse=remember(frame){Animatable(0f)}
+    var destination by remember(frame){mutableIntStateOf(-1)}
+    var moving by remember {mutableStateOf<Job?>(null)}
+    DisposableEffect(frame){onDispose {moving?.cancel()}}
+    LaunchedEffect(frame,list){
+        list.interactionSource.interactions.collect {if(it is DragInteraction.Start)destination=-1}
+    }
+    fun navigate(index:Int){
+        moving?.cancel()
+        touch?.play(TouchCue.Detent)
+        moving=scope.launch {
+            pulse.snapTo(0f)
+            val gap=kotlin.math.abs(index-list.firstVisibleItemIndex)
+            if(gap<=list.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1))list.animateScrollToItem(index)
+            else list.scrollToItem(index)
+            destination=index
+            pulse.snapTo(1f)
+            pulse.animateTo(0f,tween(560))
+        }
+    }
+    // A last hunk often cannot reach the top of a short diff. Keep the
+    // explicitly selected hunk current until the user scrolls again.
+    val navigation by remember(list,frame){derivedStateOf {
+        val target=destination.takeIf {it>=0 && list.layoutInfo.visibleItemsInfo.any {row->row.index==it}}
+        val found=hunks.binarySearch(target ?: list.firstVisibleItemIndex)
+        val ordinal=if(found>=0)found else -found-2
+        ordinal to (if(found>=0)ordinal-1 else ordinal)
+    }}
+    val at=navigation.first
     val next=hunks.getOrNull(at+1)
-    val previous=hunks.lastOrNull {it<list.firstVisibleItemIndex}
-    val fileAvailable=remember(ws,request,layer,revision){request.commit==null && layer=="工作区" &&
-        runCatching {ws.file(request.path).isFile}.getOrDefault(false)}
+    val previous=hunks.getOrNull(navigation.second)
+    val fileAvailable=frame?.editable==true && !loading
     var wrap by rememberSaveable {mutableStateOf(true)}
-    val horizontal=key(request,layer){rememberScrollState()}
-    val gutterStyle=MaterialTheme.typography.labelSmall.copy(fontFamily=FontFamily.Monospace)
+    val workScroll=rememberScrollState()
+    val indexScroll=rememberScrollState()
+    val horizontal=if(shown=="暂存区")indexScroll else workScroll
+    val gutterStyle=workspaceMeta().copy(fontFamily=FontFamily.Monospace,fontSize=11.sp,lineHeight=style.lineHeight)
+    val digits=frame?.digits ?: 1
+    val density=LocalDensity.current
+    val signWidth=with(density){maxOf(18.dp,15.sp.toDp())}
+    // A wholly added or removed file needs just one number column.
+    val hasOld=frame?.hasOld==true
+    val hasNew=frame?.hasNew==true
+    val gutterWidth=with(density){maxOf(26.dp,(7*digits+10).sp.toDp())*(if(hasOld && hasNew)2 else 1)+signWidth}
+    val empty=rows.isEmpty() || rows.size==1 && (rows.first().text=="无文本差异" || rows.first().text.isBlank())
+    val paper=workspacePaper()
     Column(Modifier.fillMaxSize()){
-        GroupCard {
-            val comparison=if(request.baselineEvent!=null)"项目净变更 · 基线 → 最新记录" else if(request.event!=null)"项目增量 · 操作前 → 操作后" else if(request.chatTurn!=null)"本轮修改前 → 修改后" else request.commit?.let {"提交 "+it.take(10)} ?: if(layer=="暂存区")"HEAD → 暂存区" else "暂存区 → 工作区"
+        WorkspaceSurface {
+            val comparison=if(request.baselineEvent!=null)"项目净变更 · 基线 → 最新记录" else if(request.event!=null)"项目增量 · 操作前 → 操作后" else if(request.chatTurn!=null)"本轮修改前 → 修改后" else request.commit?.let {"提交 "+it.take(10)} ?: if(shown=="暂存区")"HEAD → 暂存区" else "暂存区 → 工作区"
             WorkspacePanelHeader(request.path.substringAfterLast('/'),comparison){
-                if(fileAvailable)ActionIcon("code","编辑工作区文件"){
-                    edit(rows.asSequence().drop(list.firstVisibleItemIndex).firstNotNullOfOrNull {it.new} ?: 1)
+                if(shown=="工作区" && request.commit==null && (fileAvailable || loading))ActionIcon("code","编辑工作区文件",fileAvailable){
+                    edit(rows.listIterator(list.firstVisibleItemIndex.coerceAtMost(rows.size)).asSequence().firstNotNullOfOrNull {it.new} ?: 1)
                 }
                 ActionIcon("close","关闭差异",onClick=close)
             }
-            if(oldPath!=null || '/' in request.path)Text(oldPath?.let {"$it → "+request.path} ?: request.path,Modifier.padding(start=16.dp,end=16.dp),
-                maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)
+            if(oldPath!=null || '/' in request.path)Text(oldPath?.let {"$it → "+request.path} ?: request.path,
+                Modifier.padding(start=14.dp,end=14.dp,bottom=4.dp),maxLines=2,overflow=TextOverflow.Ellipsis,
+                style=workspaceMeta(),color=scheme.onSurfaceVariant)
             if(request.both)TabRowWithContour(listOf("工作区","暂存区"),if(layer=="工作区")0 else 1,
-                onTabSelected={layer=if(it==0)"工作区" else "暂存区"},modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp),height=40.dp)
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
-                Text("+${counts.first}",color=green,style=gutterStyle);Spacer(Modifier.width(6.dp))
-                Text("−${counts.second}",color=red,style=gutterStyle);Spacer(Modifier.weight(1f))
-                if(hunks.isNotEmpty())Text("${(at+1).coerceAtLeast(1)} / ${hunks.size}",style=gutterStyle)
-                ActionIcon("up","上一处变更",previous!=null){previous?.let {scope.launch {list.scrollToItem(it)}}}
-                ActionIcon("down","下一处变更",next!=null){next?.let {scope.launch {list.scrollToItem(it)}}}
-                WorkbenchButton({wrap=!wrap}){Text(if(wrap)"自动换行" else "横向滚动")}
+                onTabSelected={layer=if(it==0)"工作区" else "暂存区";touch?.play(TouchCue.Detent)},
+                modifier=Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=5.dp),height=42.dp)
+            if(frame==null && loading)Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal=12.dp),contentAlignment=Alignment.Center){
+                GitLoading(true)
+            }
+            if(frame!=null && !empty)BoxWithConstraints(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp)){
+                val short=maxWidth < (335*density.fontScale).dp
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        ChatSwap(frame.added){WorkspaceBadge("+$it",tint=green)}
+                        ChatSwap(frame.removed){WorkspaceBadge("−$it",tint=red)}
+                    }
+                    if(hunks.size>1){
+                        Text("${(at+1).coerceAtLeast(1)} / ${hunks.size}",
+                            Modifier.padding(horizontal=4.dp),style=workspaceMeta(),color=scheme.onSurfaceVariant,maxLines=1)
+                        ActionIcon("up","上一处变更",!loading && previous!=null){previous?.let(::navigate)}
+                        ActionIcon("down","下一处变更",!loading && next!=null){next?.let(::navigate)}
+                    }
+                    val mode=if(wrap)"自动换行" else "横向滚动"
+                    if(short)ActionIcon(if(wrap)"fillDraft" else "expand",mode){wrap=!wrap}
+                    else WorkbenchButton({wrap=!wrap}){ChatSwap(mode){Text(it,style=workspaceMeta())}}
+                }
             }
         }
-        if(lines==null)Text(error ?: "正在读取差异…",Modifier.padding(12.dp))
+        if(frame==null){
+            if(error!=null)WorkspaceEmpty("warning","读取差异失败",error.orEmpty(),Modifier.gitArrival(error.orEmpty()))
+        }else if(empty)WorkspaceEmpty("diff","无文本差异",modifier=Modifier.gitArrival(frame))
         else {
-            if(hunks.isNotEmpty())Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-                Row(Modifier.width(82.dp)){
-                    Text("旧",Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                    Text("新",Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                    Spacer(Modifier.width(18.dp))
-                }
-                Text("代码",Modifier.padding(start=5.dp),style=gutterStyle,color=scheme.onSurfaceVariant)
-            }
-            BoxWithConstraints(Modifier.fillMaxSize()){
-                val viewport=maxWidth
-                // One horizontal viewport keeps every unwrapped line at the same code column.
-                val lineWidth=if(wrap)Modifier.width(viewport) else Modifier.widthIn(min=viewport)
-                Box(if(wrap)Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(horizontal)){
-                    LazyColumn(modifier=lineWidth.fillMaxHeight(),state=list,
-                        contentPadding=PaddingValues(top=4.dp,bottom=LocalDockInset.current+60.dp)){
-                        items(rows.size,contentType={rows[it].sign}){index->
-                            val line=rows[index]
-                            val ink=when(line.sign){'+'->green;'-'->red;'@'->scheme.primary;else->scheme.onSurfaceVariant}
-                            val bg=if(line.sign in "+-@")lerp(scheme.surface,ink,if(dark).15f else .09f) else scheme.surface
-                            val targetLine=line.new
-                            val code=targetLine!=null || line.old!=null
-                            Row(lineWidth.background(bg),verticalAlignment=Alignment.Top){
-                                if(code){
-                                    Row(Modifier.width(82.dp).then(if(fileAvailable && targetLine!=null)
-                                        Modifier.clickable(onClickLabel="编辑第 ${line.new} 行"){edit(targetLine)} else Modifier)
-                                        .padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
-                                        Text(line.old?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                                        Text(line.new?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                                        Text(line.sign.toString(),Modifier.width(18.dp),color=ink,style=gutterStyle,textAlign=TextAlign.Center)
+            val direction=if(!request.both)0 else if(shown=="暂存区")1 else -1
+            val viewportMotion=Modifier.fillMaxSize().gitArrival(frame,direction=direction)
+                .then(if(loading)Modifier.blockExitingPanel() else Modifier)
+            Box(Modifier.weight(1f)){
+                Column(viewportMotion){
+                    if(hunks.isNotEmpty())Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                        Row(Modifier.width(gutterWidth)){
+                            if(hasOld)Text("旧",Modifier.weight(1f),style=workspaceMeta(),color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                            if(hasNew)Text("新",Modifier.weight(1f),style=workspaceMeta(),color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                            Spacer(Modifier.width(signWidth))
+                        }
+                        Text("代码",Modifier.padding(start=7.dp),style=workspaceMeta(),color=scheme.onSurfaceVariant)
+                    }else Spacer(Modifier.height(WorkbenchGap))
+                    BoxWithConstraints(Modifier.fillMaxSize().clip(workspaceShape()).background(paper)){
+                        val viewport=maxWidth
+                        // One horizontal viewport keeps every unwrapped line at the same code column.
+                        val lineWidth=if(wrap)Modifier.width(viewport) else Modifier.widthIn(min=viewport)
+                        Box(if(wrap)Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(horizontal)){
+                            LazyColumn(modifier=lineWidth.fillMaxHeight(),state=list,
+                                contentPadding=PaddingValues(bottom=LocalDockInset.current+60.dp)){
+                                items(rows.size,contentType={rows[it].sign}){index->
+                                    val line=rows[index]
+                                    val ink=when(line.sign){'+'->green;'-'->red;'@'->scheme.primary;else->scheme.onSurfaceVariant}
+                                    val bg=if(line.sign in "+-@")lerp(paper,ink,if(dark).15f else .09f) else paper
+                                    val targetLine=line.new
+                                    val code=targetLine!=null || line.old!=null
+                                    Row(lineWidth.drawBehind {
+                                        drawRect(bg)
+                                        if(line.sign=='@' && destination==index && pulse.value>0f)
+                                            drawRect(ink.copy(alpha=.18f*pulse.value))
+                                        if(code)drawRect(ink.copy(alpha=.05f),size=Size(gutterWidth.toPx(),size.height))
+                                    },verticalAlignment=Alignment.Top){
+                                        if(code){
+                                            Row(Modifier.width(gutterWidth).then(if(fileAvailable && targetLine!=null)
+                                                Modifier.clickable(onClickLabel="编辑第 ${line.new} 行"){edit(targetLine)} else Modifier)
+                                                .padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
+                                                if(hasOld)Text(line.old?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                                                if(hasNew)Text(line.new?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                                                Text(line.sign.toString(),Modifier.width(signWidth),color=ink,style=gutterStyle,textAlign=TextAlign.Center)
+                                            }
+                                        }
+                                        val content=remember(line,dark,markdown){
+                                            val message=if(!code && line.text=="\\ No newline at end of file")"文件末尾没有换行符" else line.text
+                                            val raw=AnnotatedString(message.ifEmpty {" "})
+                                            if(code && !markdown)highlight(raw,dark).text else raw
+                                        }
+                                        SelectionContainer {Text(content,Modifier.padding(start=if(code)7.dp else 12.dp,end=8.dp,
+                                            top=if(code)2.dp else 7.dp,bottom=if(code)2.dp else 7.dp),
+                                            style=if(line.sign=='@')gutterStyle else if(code)style else workspaceMeta(),color=if(code)scheme.onSurface else ink,softWrap=wrap)}
                                     }
                                 }
-                                val content=remember(line,dark){
-                                    val raw=AnnotatedString(line.text.ifEmpty {" "})
-                                    if(code)highlight(raw,dark).text else raw
-                                }
-                                SelectionContainer {Text(content,Modifier.padding(start=5.dp,end=8.dp,top=1.dp,bottom=1.dp),
-                                    style=style,color=if(code)scheme.onSurface else ink,softWrap=wrap)}
                             }
                         }
                     }
                 }
+                if(loading)GitLoading(true)
             }
         }
     }

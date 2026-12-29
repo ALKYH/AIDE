@@ -15,10 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -148,7 +147,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
     val data=current ?: emptyFeed
     val back=rememberBackPreview(!compact && active && selected==null && clear==null){if(focus.isNotBlank())focus="" else editor()}
     Column(modifier.fillMaxSize().backPreview(back)){
-        if(failure.isNotBlank())SettingsAction("重新加载",failure){refresh++}
+        if(failure.isNotBlank())DeviceRetry("重新加载",failure){refresh++}
         val history=feed ?: emptyFeed
         val events=history.records
         val byFile=history.byFile
@@ -161,7 +160,11 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
         val summary=when{
             current==null->if(failure.isBlank())"正在读取历史…" else "未能读取记录"
             assistant->(if(liveTurn!=null)"本轮写入 " else "最近写入 ")+data.impactSummary
-            else->"净变更 "+history.net.size+" 项 · "+grouped.keys.count {it.isNotBlank()}+" 段对话 · "+grouped[""].orEmpty().size+" 次手动操作"
+            else->listOfNotNull(
+                "净变更 "+history.net.size+" 项",
+                grouped.keys.count {it.isNotBlank()}.takeIf {it>0}?.let {"$it 段对话"},
+                grouped[""]?.size?.let {"手动 $it 次"}
+            ).joinToString(" · ")
         }
         fun verify(){
             if(checking)return
@@ -209,9 +212,9 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                     modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=10.dp),height=42.dp)
             }
         }
-        if(compact)heading() else GroupCard {heading()}
+        if(compact)heading() else WorkspaceSurface {heading()}
         PanelExpansion(note.isNotBlank() || checking){
-            Text(if(checking)"正在核对已修改的文件…" else note,Modifier.padding(horizontal=14.dp,vertical=6.dp),color=MaterialTheme.colorScheme.primary,fontSize=13.sp)
+            Text(if(checking)"正在核对已修改的文件…" else note,Modifier.padding(horizontal=14.dp,vertical=6.dp),color=MaterialTheme.colorScheme.primary,style=workspaceMeta())
         }
         PanelSwap(mode,Modifier.weight(1f).fillMaxWidth(),direction={from,to->if(from>to)-1 else 1},fixedSize=true){shown->
             val scoped=shown==assistantPage
@@ -221,18 +224,14 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                 fun rows(list:List<DeviceChange>){
                     items(list,key={it.id}){record->
                         val count=if(shown==0)byFile[record.path]?.size ?: 1 else 1
-                        val palette=MaterialTheme.colorScheme
-                        val light=palette.surface.luminance()>.5f
                         val status=checks[record.id] ?: record.state
-                        val tint=when {
-                            status in setOf("conflict","unavailable")->palette.error
-                            record.undone || record.inverse!=null->palette.onSurfaceVariant
-                            record.state!="applied" || record.kind=="D"->palette.error
-                            record.kind=="A"->if(light)Color(0xff24754e) else Color(0xff8ddcaf)
-                            record.kind=="R"->if(light)Color(0xff966010) else Color(0xfff0c889)
-                            else->palette.primary
+                        val mark=when(record.kind){
+                            "A"->"新增"
+                            "D"->"删除"
+                            "R"->"重命名"
+                            else->"修改"
                         }
-                        val subtitle=remember(record,data,count,status){
+                        val subtitle=remember(record,visible,count,status){
                             val items=listOfNotNull(
                                 stateName(status).ifEmpty {null},
                                 if(record.undone)"已撤销" else null,
@@ -252,8 +251,9 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                         fun inspect(){if(record.directory)ask(ChangeView.Info) else showDiff(record)}
                         val canRead=!record.directory && record.kind!="D"
                         val mayRevert=!record.undone && record.inverse==null && record.state=="applied"
-                        DeviceRow("diff",record.path.substringAfterLast('/'),subtitle,compact,Modifier.animateItem(),
-                            mark=record.kind,tint=tint,choices={
+                        DeviceRow(if(record.directory)"files" else "file",record.path.substringAfterLast('/'),subtitle,compact,
+                            Modifier.animateItem(),mark=mark,warning=status=="conflict" || status=="unavailable" || status=="recovered",
+                            choices={
                                 buildList {
                                     if(!record.directory)add(WorkbenchChoice(if(record.baselineEvent!=null)"查看净差异" else "查看当次差异"){inspect()})
                                     add(WorkbenchChoice("变更详情"){ask(ChangeView.Info)})
@@ -274,12 +274,12 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                 }
                 if(scoped)item(key="agent-activity"){AgentActivitySummary(journal,liveTurn)}
                 if(source==null){
-                    if(failure.isBlank())item {Text("正在读取历史…",Modifier.padding(16.dp))}
+                    if(failure.isBlank())item {DeviceNotice("正在读取历史…")}
                 }else if(scoped){
                     val actions=visible.records
                     if(actions.isEmpty())item {
-                        if(liveTurn!=null)SettingsInfo("本轮暂未写入文件","文件修改核验通过后会自动出现在这里。","history")
-                        else SettingsInfo("当前对话还没有文件变更","在工作区打开目录，或从对话选择文件交给助手编辑。这里只统计助手已完成的写入。","files")
+                        if(liveTurn!=null)WorkspaceEmpty("history","本轮暂未写入文件","核验通过后，变更会自动显示在这里。")
+                        else WorkspaceEmpty("files","当前对话还没有文件变更","在工作区打开目录，或从对话选择文件交给助手编辑。这里只统计助手已完成的写入。")
                     }else{
                         val round=visible.rounds[actions.first().author.turn]
                         val label=if(liveTurn!=null)"本轮写入 · 进行中" else "当前对话 · 最近写入"
@@ -291,7 +291,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                         item(key="agent-turn"){DeviceSection(label+if(round==null)"" else " · 第 $round 轮",state)}
                         rows(actions)
                     }
-                }else if(events.isEmpty() && history.net.isEmpty())item {SettingsInfo("没有主动修改","保存文件或让助手修改后，记录将按文件和对话归集。","history")}
+                }else if(events.isEmpty() && history.net.isEmpty())item {WorkspaceEmpty("history","没有主动修改","保存文件或让助手修改后，记录将按文件和对话归集。")}
                 else when(shown){
                     0->{
                         if(pending.isNotEmpty()){
@@ -299,7 +299,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                             rows(pending)
                             item {DeviceSection("净变更")}
                         }
-                        if(history.net.isEmpty())item {SettingsInfo("暂无净变更","已还原的修改仍可在时间线查看。","check")}
+                        if(history.net.isEmpty())item {WorkspaceEmpty("check","暂无净变更","已还原的修改仍可在时间线查看。")}
                         else rows(history.net)
                     }
                     1->grouped.forEach {(thread,records)->
@@ -309,7 +309,11 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                     2->rows(events)
                     else->rows(byFile[focus].orEmpty())
                 }
-                if(visible.more && shown!=0)item {SettingsAction("加载更早的记录"){limit=(limit+240).coerceAtMost(5000)}}
+                if(visible.more && shown!=0)item {
+                    WorkbenchButton({limit=(limit+240).coerceAtMost(5000)},Modifier.fillMaxWidth()){
+                        Text("加载更早的记录",style=workspaceBody())
+                    }
+                }
             }
         }
         DialogRequest(clear){head->
@@ -388,7 +392,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                         owners.isEmpty()->Text("当前文件为空")
                         else->{
                             Text("点按有归属的行，查看当时的修改",Modifier.padding(vertical=8.dp),
-                                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
                             LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 items(owners,key={it.number}){line->
                                     val by=line.change
@@ -398,10 +402,12 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                                         by.author.thread.isEmpty()->colors.secondary
                                         else->colors.primary
                                     }
-                                    Row(Modifier.fillMaxWidth().clickable(enabled=by!=null){by?.let(::inspect)}
-                                        .heightIn(min=46.dp).padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
-                                        horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                                        Text(line.number.toString(),fontSize=11.sp,color=colors.onSurfaceVariant)
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled=by!=null){by?.let(::inspect)}
+                                        .heightIn(min=48.dp).padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
+                                        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(line.number.toString(),Modifier.widthIn(min=24.dp),fontFamily=FontFamily.Monospace,
+                                            style=workspaceMeta(),textAlign=TextAlign.End,color=colors.onSurfaceVariant)
                                         Text(line.text.take(512),Modifier.weight(1f),fontFamily=FontFamily.Monospace,fontSize=12.sp,
                                             lineHeight=17.sp,maxLines=5,overflow=TextOverflow.Ellipsis)
                                         val label=when{
@@ -409,8 +415,8 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                                             by.author.thread.isBlank()->"手动 · #"+by.id
                                             else->(feed.titles[by.author.thread] ?: "对话").take(6)+" · #"+by.id
                                         }
-                                        Text(label,Modifier.widthIn(max=108.dp).background(tint.copy(alpha=.09f),RoundedCornerShape(8.dp))
-                                            .padding(horizontal=6.dp,vertical=4.dp),fontSize=11.sp,lineHeight=15.sp,
+                                        Text(label,Modifier.widthIn(max=108.dp).background(tint.copy(alpha=.10f),RoundedCornerShape(9.dp))
+                                            .padding(horizontal=8.dp,vertical=3.dp),style=workspaceMeta(),fontSize=11.sp,lineHeight=15.sp,
                                             maxLines=2,overflow=TextOverflow.Ellipsis,color=tint)
                                     }
                                 }

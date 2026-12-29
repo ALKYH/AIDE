@@ -115,12 +115,31 @@ class SkydiveTest {
     private fun tap(id:String="id1")=JSONObject().put("frame",id).put("x",479).put("y",799)
     private suspend fun read()=turn.execute("observe","skydive_observe",JSONObject()){fail();false}
 
+    @Test fun phoneToolReceiptsAreConservativeAndExcerptsStayLocal(){
+        assertEquals("ok",PhoneReceipt.from("助手 · 已核验").state)
+        assertEquals("failed",PhoneReceipt.from("本轮超时，请核对").state)
+        assertEquals("stopped",PhoneReceipt.from("已打断").state)
+        assertEquals("stopped",PhoneReceipt.from("助手 ·  ").state)
+        assertEquals("操作完成",phoneExcerpt("**操作完成**\n附件：secret.json",80))
+        assertEquals("敏感内容已隐藏",phoneExcerpt("验证码 123456",80))
+        assertEquals("敏感内容已隐藏",phoneExcerpt("api_key=abc",80))
+        assertEquals("查看网站",phoneExcerpt("查看[网站](https://example.test)",80))
+        assertEquals("简报",phoneExcerpt("简报\n\n[AIDE笔记 hidden]",80))
+    }
+
     @Test fun phoneHandoffUsesExecutionToolOnly(){
         val grant=setOf(phoneTool,"read_file")
         assertTrue(phoneTool in modelTools(grant,AgentMode.EXECUTE))
         for(mode in listOf(AgentMode.PLAN,AgentMode.GOAL))assertFalse(phoneTool in modelTools(grant,mode))
         val fn=agentToolDefinitions(setOf(phoneTool)).getJSONObject(0).getJSONObject("function")
         assertEquals(phoneTool,fn.getString("name"))
+        val parameters=fn.getJSONObject("parameters")
+        assertFalse(parameters.getBoolean("additionalProperties"))
+        assertEquals(1200,parameters.getJSONObject("properties").getJSONObject("task").getInt("maxLength"))
+        val codex=codexToolDefinitions(grant,CodexSession())
+        val device=(0 until codex.length()).map {codex.getJSONObject(it)}.single {it.getString("name")==phoneTool}
+        assertEquals(parameters.toString(),device.getJSONObject("inputSchema").toString())
+        assertFalse(codex.toString().contains("skydive_tap"))
         assertEquals("查天气" to "天气",phoneArguments(JSONObject().put("task","查天气").put("app","天气")))
         for(bad in listOf(JSONObject(),JSONObject().put("task"," "),JSONObject().put("task","x").put("app",12),
             JSONObject().put("task","x").put("intent","other")))

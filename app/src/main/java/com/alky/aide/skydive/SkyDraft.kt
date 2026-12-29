@@ -54,7 +54,7 @@ internal object SkyDraft {
             if(choices.map {it.kind}.distinct().size<2)return null
             choices.singleOrNull {it.kind==wanted} ?: return null
         }
-        if(selected.x !in 5..474 || selected.y !in 41..752 ||
+        if(!frame.area.contains(selected.x,selected.y) ||
             SkyDeviceRules.restrictedTap(frame.controls,selected.x,selected.y))return null
         // AccessibilityInput dispatches to the last matching clickable node.
         // Broad containers earlier in the tree are common under popup menus.

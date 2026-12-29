@@ -54,7 +54,7 @@ private val paletteStyles = linkedMapOf(
     "中性" to com.materialkolor.PaletteStyle.Neutral, "保真" to com.materialkolor.PaletteStyle.Fidelity,
     "单色" to com.materialkolor.PaletteStyle.Monochrome
 )
-private val palettes=linkedMapOf("AIDE" to "14674F","海蓝" to "2168A5","鸢紫" to "8056A8","琥珀" to "A05B14")
+internal val palettes=linkedMapOf("AIDE" to "14674F","海蓝" to "2168A5","鸢紫" to "8056A8","琥珀" to "A05B14")
 internal fun accentHex(input:String):String? = input.trim().removePrefix("#").takeIf {
     it.matches(Regex("[0-9A-Fa-f]{6}"))
 }?.uppercase(Locale.ROOT)

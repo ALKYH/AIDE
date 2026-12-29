@@ -122,7 +122,7 @@ internal fun heatBins(turns:List<TurnUsage?>,bands:List<RailBand>):List<TokenPar
 // A single coordinate system for the grip, viewport, markers and bar caps.
 // No panel or background layer is needed behind the chart.
 @Composable internal fun RailChart(modifier:Modifier,index:RailIndex,list:LazyListState,bounds:RailBounds,
-    colors:RailColors,report:RailReport?,open:State<Float>,pressed:State<Float>,finger:State<Float?>,inset:Dp){
+    colors:RailColors,report:RailReport?,open:State<Float>,pressed:State<Float>,finger:State<Float?>,inset:Dp,selection:State<Int?>){
     val primary=MiuixTheme.colorScheme.primary
     val surface=androidx.compose.material3.MaterialTheme.colorScheme.surface
     val ready=animateFloatAsState(if(report!=null)1f else 0f,tween(210),label="用量分布")
@@ -150,6 +150,7 @@ internal fun heatBins(turns:List<TurnUsage?>,bands:List<RailBand>):List<TokenPar
         onDrawBehind {
             val t=open.value.coerceIn(0f,1f)
             val dots=pressed.value.coerceIn(0f,1f)
+            val selected=selection.value
             val position=finger.value ?: index.progress(list)
             val top=pad+t*shift
             val track=(size.height-pad-top).coerceAtLeast(1f)
@@ -194,6 +195,8 @@ internal fun heatBins(turns:List<TurnUsage?>,bands:List<RailBand>):List<TokenPar
                         else drawRoundRect(colors.track.copy(alpha=.38f*reveal),Offset(right-6.dp.toPx(),cy-1.dp.toPx()),
                             Size(6.dp.toPx(),2.dp.toPx()),CornerRadius(1.dp.toPx()))
                     }
+                    if(selected!=null && selected>=bands[i].first && selected<bands[i].limit)
+                        drawCircle(primary,4.4.dp.toPx(),Offset(center,cy),alpha=opacity,style=rim)
                     val strength=max(dots,t)
                     drawCircle(primary.copy(alpha=(if(inside).95f else .52f)*strength),
                         (2.05f+if(inside).4f else 0f).dp.toPx()*strength,Offset(center,cy))
@@ -238,44 +241,63 @@ private fun Long.shortCount():String {
 @Composable private fun Metric(caption:String,value:String,modifier:Modifier,compact:Boolean,highlight:Boolean=false){
     val scheme=MiuixTheme.colorScheme
     Column(modifier,verticalArrangement=Arrangement.Center){
-        Text(caption,style=chatLabel().copy(fontSize=if(compact)10.sp else 11.sp,lineHeight=14.sp),
-            color=if(highlight)scheme.primary else lerp(scheme.onSurfaceVariantSummary,scheme.onSurface,.24f),
-            maxLines=1,softWrap=false,overflow=TextOverflow.Ellipsis)
+        Row(verticalAlignment=Alignment.CenterVertically){
+            if(highlight){
+                val ink=scheme.primary
+                Canvas(Modifier.size(10.dp)){
+                    val pen=1.4.dp.toPx()
+                    drawLine(ink,Offset(size.width*.55f,size.height*.18f),Offset(size.width*.24f,center.y),pen,StrokeCap.Round)
+                    drawLine(ink,Offset(size.width*.24f,center.y),Offset(size.width*.55f,size.height*.82f),pen,StrokeCap.Round)
+                }
+            }
+            Text(caption,style=chatLabel().copy(fontSize=if(compact)10.sp else 11.sp,lineHeight=14.sp),
+                color=if(highlight)scheme.primary else lerp(scheme.onSurfaceVariantSummary,scheme.onSurface,.24f),
+                maxLines=1,softWrap=false,overflow=TextOverflow.Ellipsis)
+        }
         Text(value,style=chatBody().copy(fontSize=if(compact)12.sp else 13.sp,lineHeight=18.sp,
             fontFeatureSettings="tnum"),color=scheme.onSurface,fontWeight=FontWeight.SemiBold,
             maxLines=1,softWrap=false,overflow=TextOverflow.Ellipsis)
     }
 }
 
-@Composable internal fun UsagePanel(report:RailReport?,turn:Int,live:ContextUsage?,colors:RailColors,
-    scene:GraphicsLayer?,origin:()->Offset,bounds:RailBounds,close:()->Unit){
+@Composable internal fun UsagePanel(report:RailReport?,turn:Int?,live:ContextUsage?,colors:RailColors,
+    scene:GraphicsLayer?,origin:()->Offset,bounds:RailBounds,onOverview:()->Unit,close:()->Unit){
     val scheme=MiuixTheme.colorScheme
-    val window=live ?: report?.latest
-    val data=report?.turns?.getOrNull(turn)
+    val data=turn?.let {report?.turns?.getOrNull(it)}
+    val window=if(turn==null)report?.latest ?: live else data?.last
+    val coverage=if(turn==null)report?.coverage else data?.coverage
+    val rate=coverage?.rate
+    val partial=rate!=null && (coverage.partial || (turn==null && report!=null && report.reported<report.turns.size))
+    val percent=remember(rate){rate?.let {"%.1f%%".format(Locale.US,it*100)} ?: "—"}
     val short=bounds.short
     val compact=bounds.width<337.dp || LocalDensity.current.fontScale>1.12f
     val amount=window?.used
     val cap=window?.capacity
-    val mix=data?.parts
+    val windowTitle=when {
+        cap!=null || amount==null -> "上下文窗口"
+        turn==null -> "最近请求"
+        else -> "本轮末次请求"
+    }
+    val mix=if(turn==null)report?.takeIf {it.reported>0}?.total else data?.parts
+    val estimated=if(turn==null)report?.estimated==true else data?.estimated==true
     val figures=remember(mix){mix?.values()}
     val prefix=if(window?.estimated==true)"约 " else ""
     val used=when {
         amount==null -> "暂无用量"
-        cap==null -> prefix+amount.formatted()
+        cap==null -> prefix+if(compact)amount.shortCount() else amount.formatted()
         compact || amount>=100000L || cap>=1000000L -> prefix+amount.shortCount()+" / "+cap.shortCount()
         else -> prefix+amount.formatted()+" / "+cap.formatted()
     }
-    val sum=if(report==null || report.reported==0)"—" else
-        (if(report.estimated)"约 " else "")+report.total.total.shortCount()
-    val part=if(data==null)"—" else (if(data.estimated)"约 " else "")+
-        (if(compact)data.parts.total.shortCount() else data.parts.total.formatted())
+    val total=if(mix==null)"—" else (if(estimated)"约 " else "")+
+        (if(compact || mix.total>=100000L)mix.total.shortCount() else mix.total.formatted())
+    val scope=if(turn==null)"对话累计" else "第 ${turn+1} 轮"
     val detail=buildString {
         if(window!=null){
-            append(if(live==null)"上次记录 " else "当前请求 ")
+            append(if(turn==null)"最近请求 " else "本轮最后请求 ")
             append(window.label)
             if(cap!=null)append("，剩余 ${(cap-window.used).coerceAtLeast(0)}")
         }
-        if(report!=null)append("，已记录 ${report.reported} / ${report.turns.size} 轮")
+        if(turn==null && report!=null)append("，已记录 ${report.reported} / ${report.turns.size} 轮")
     }
     val focus=remember {Animatable(1f)}
     LaunchedEffect(turn){
@@ -287,18 +309,25 @@ private fun Long.shortCount():String {
     }){
         Column(Modifier.fillMaxSize().padding(horizontal=if(compact)10.dp else 14.dp,
             vertical=if(short)4.dp else 8.dp),verticalArrangement=Arrangement.SpaceEvenly){
-            Row(Modifier.fillMaxWidth().weight(1.15f),verticalAlignment=Alignment.CenterVertically){
-                if(bounds.width>=292.dp) {
+            Row(Modifier.fillMaxWidth().weight(1.15f).graphicsLayer {
+                alpha=focus.value
+                translationY=5.dp.toPx()*(1f-focus.value)
+            },verticalAlignment=Alignment.CenterVertically){
+                if(bounds.width>=292.dp && cap!=null) {
                     Gauge(window)
                     Spacer(Modifier.width(8.dp))
                 }
-                Metric("上下文窗口",used,Modifier.weight(if(compact)1.55f else 1.85f)
+                Metric(windowTitle,used,Modifier.weight(if(compact)1.55f else 1.85f)
                     .semantics {heading();stateDescription=detail},compact)
-                Metric("对话累计",sum,Modifier.weight(1.03f),compact)
-                Metric("第 ${turn+1} 轮",part,Modifier.weight(1f).graphicsLayer {
-                    alpha=focus.value
-                    translationY=5.dp.toPx()*(1f-focus.value)
-                },compact,true)
+                val back=if(turn==null)Modifier else Modifier.clip(RoundedCornerShape(9.dp))
+                    .clickable(onClickLabel="返回对话总览",onClick=onOverview)
+                Metric(scope,total,Modifier.weight(1.16f).fillMaxHeight().then(back)
+                    .semantics {stateDescription=mix?.let {it.total.formatted()+" tokens"} ?: "暂无记录"},
+                    compact,turn!=null)
+                Metric(if(partial)"命中率·部分" else "命中率",percent,Modifier.weight(1f).semantics {
+                    stateDescription=if(rate==null)"缓存未上报" else
+                        "已上报输入 ${coverage.input.formatted()}，命中 ${coverage.hits.formatted()}"
+                },compact)
                 Box(Modifier.size(34.dp),contentAlignment=Alignment.Center){
                     ActionIcon("close","收起时间线",onClick=close)
                 }
@@ -310,27 +339,36 @@ private fun Long.shortCount():String {
                 })
             val message=when {
                 report==null->"读取中"
-                mix==null->"本轮没有用量记录"
+                mix==null->if(turn==null)"此对话暂无用量记录" else "本轮没有用量记录"
                 mix.other>0 && mix.other==mix.total->"服务仅返回总量"
                 else->null
             }
             Row(Modifier.fillMaxWidth().weight(if(short).8f else 1.18f),verticalAlignment=Alignment.CenterVertically){
-                if(message!=null || figures==null){
+                if(message!=null || figures==null || mix==null){
                     Text(message.orEmpty(),style=chatLabel(),color=colors.track,maxLines=1)
                 }else {
-                    val n=if(mix?.other==0L)4 else 5
+                    // The legend uses the same inclusive counts as Settings → Last request.
+                    // Only the bar itself splits cache and reasoning out of their parent buckets.
+                    val n=if(mix.other==0L)4 else 5
                     for(i in 0 until n){
-                        val qty=figures[i]
-                        val exact=qty.formatted()
+                        val qty=when(i){
+                            0->mix.prompt
+                            1->mix.cached.takeIf {it>0 || rate!=null}
+                            2->mix.completion
+                            else->figures[i]
+                        }
+                        val exact=qty?.formatted() ?: "—"
+                        val number=if(short || compact || n==5 || (qty ?: 0L)>=1000000L)
+                            qty?.shortCount() ?: "—" else exact
                         Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically) {
                             Spacer(Modifier.size(7.dp).background(colors.lanes[i],CircleShape))
                             Spacer(Modifier.width(if(compact)4.dp else 6.dp))
                             if(short){
-                                Text(qty.shortCount(),Modifier.semantics {stateDescription=kinds[i]+" "+exact},
+                                Text(number,Modifier.semantics {stateDescription=kinds[i]+" "+exact},
                                     style=chatLabel().copy(fontSize=11.sp),color=scheme.onSurface,
                                     fontWeight=FontWeight.SemiBold,softWrap=false,maxLines=1)
                             }else{
-                                Metric(kinds[i],if(compact || n==5)qty.shortCount() else exact,Modifier
+                                Metric(kinds[i],number,Modifier.semantics {stateDescription=exact}
                                     .graphicsLayer {alpha=focus.value},compact)
                             }
                         }

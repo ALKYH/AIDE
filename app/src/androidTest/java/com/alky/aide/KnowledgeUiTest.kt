@@ -106,7 +106,10 @@ class KnowledgeUiTest {
                     node(hasScrollAction() and hasAnyDescendant(hasText("对话偏好"))).performTouchInput { swipeUp() }
                     node(hasText(pythonGroup)).performScrollTo().performClick()
                     node(hasText(pythonExtensionsPage)).performScrollTo().performClick()
-                    node(hasText("CPython " + CPython.version)).assertExists()
+                    val version = context.packageManager.getPackageInfo(CPython.pkg, 0).versionName
+                    node(hasText("CPython $version")).assertExists()
+                    val update = ui.onNodeWithText("更新至 CPython ${CPython.version}")
+                    if (version == CPython.version) update.assertDoesNotExist() else update.assertExists()
                     node(hasScrollAction() and hasAnyDescendant(hasText("运行组件"))).performTouchInput { swipeUp() }
                     node(hasText(action.name)).performScrollTo().assertIsDisplayed()
                     node(hasText("查看与编辑")).performScrollTo().performClick()
@@ -180,6 +183,10 @@ class KnowledgeUiTest {
                     val draft="请列出要点"
                     val composer=hasContentDescription("消息")
                     node(composer).performTextInput(draft)
+                    // This test exercises the skill picker, not IME animation.
+                    // Finish the platform input transition before opening it.
+                    androidx.test.espresso.Espresso.closeSoftKeyboard()
+                    ui.waitForIdle()
                     fun chooseSkill(){
                         node(hasContentDescription("添加上下文与操作")).performClick()
                         node(hasText("工具")).performClick()
@@ -195,14 +202,30 @@ class KnowledgeUiTest {
                     val explicit=server.request().getJSONArray("messages").toString()
                     assertTrue(body in explicit && "请列出要点" in explicit)
 
-                    fun openPage(title:String) {
+                    fun selectRow(title:String) {
+                        val row=node(hasText(title)).performScrollTo()
+                        // The dock floats over the last part of the scrollable viewport.
+                        if(row.fetchSemanticsNode().boundsInRoot.center.y > context.resources.displayMetrics.heightPixels*.78f) {
+                            node(hasScrollAction() and hasAnyDescendant(hasText(title))).performTouchInput {
+                                swipe(center,center.copy(y=center.y*.5f),450)
+                            }
+                        }
+                        node(hasText(title)).performClick()
+                    }
+                    fun openContext() {
                         node(hasText("对话偏好")).assertExists()
-                        node(hasScrollAction() and hasAnyDescendant(hasText("对话偏好"))).performTouchInput { swipeUp() }
-                        node(hasText(title)).performScrollTo().performClick()
+                        selectRow(contextPage)
+                        node(hasText("前缀组成")).assertExists()
+                    }
+                    fun openPage(title:String) {
+                        openContext()
+                        selectRow(title)
                         node(hasText(title+"设置")).assertExists()
                         ui.onNodeWithText(if(title==skillsPage)"新增记忆" else "新建技能").assertDoesNotExist()
                     }
                     fun back() {
+                        node(hasContentDescription("返回")).performClick()
+                        node(hasText("前缀组成")).assertExists()
                         node(hasContentDescription("返回")).performClick()
                         node(hasText("对话偏好")).assertExists()
                     }
@@ -217,6 +240,23 @@ class KnowledgeUiTest {
                         return server.request()
                     }
                     settings()
+                    openContext()
+                    node(hasText("1 条简介")).assertExists()
+                    node(hasText("1 条记忆")).assertExists()
+                    node(hasText(discover.toolNames().size.toString()+" 个工具")).assertExists()
+                    node(hasContentDescription(toolsPage+"占比",substring=true)).performClick()
+                    selectRow(readSkillTool)
+                    node(hasText("aide_read_skill",substring=true) and hasText("parameters",substring=true)).assertExists()
+                    node(hasContentDescription("返回")).performClick()
+                    selectRow(promptPage)
+                    node(hasText("You are AIDE",substring=true)).assertExists()
+                    val extra="请优先给出结论"
+                    node(hasSetTextAction()).performTextReplacement(extra)
+                    androidx.test.espresso.Espresso.closeSoftKeyboard()
+                    node(hasText("保存指令")).performScrollTo().performClick()
+                    node(hasText("已保存")).assertExists()
+                    assertEquals(extra,prefs.getString(promptKey,null))
+                    back()
                     openPage(memoryPage)
                     node(hasText(key)).assertExists()
                     node(hasText("持久记忆") and isToggleable()).assertIsOn().performClick()
@@ -224,6 +264,7 @@ class KnowledgeUiTest {
                     assertTrue(store.snapshot().skillsEnabled)
                     back()
                     val skillsOnly=inspect("仅技能已开启。")
+                    assertTrue(extra in skillsOnly.getJSONArray("messages").toString())
                     assertTrue(readSkillTool in skillsOnly.toolNames() && memoryTool !in skillsOnly.toolNames())
                     assertTrue(description in skillsOnly.toString() && preference !in skillsOnly.toString())
                     settings()
@@ -259,11 +300,15 @@ class KnowledgeUiTest {
                     node(hasScrollAction() and hasAnyDescendant(hasText(key))).performTouchInput { swipeUp() }
                     node(hasText(key)).performScrollTo().performClick()
                     node(hasText(preference) and hasSetTextAction()).performTextReplacement("只列三点")
-                    node(hasText("保存")).performClick()
+                    node(hasText("只列三点") and hasSetTextAction()).assertExists()
+                    androidx.test.espresso.Espresso.closeSoftKeyboard()
+                    node(hasText("保存") and isEnabled()).performSemanticsAction(
+                        androidx.compose.ui.semantics.SemanticsActions.OnClick
+                    ) { assertTrue(it()) }
                     ui.waitUntil(5000){store.snapshot().memories.singleOrNull()?.text=="只列三点"}
                     back()
                     openPage(skillsPage)
-                    node(hasText("/$name")).performScrollTo().performClick()
+                    selectRow("/$name")
                     node(hasText("删除")).performClick()
                     node(hasText("确认删除")).performClick()
                     ui.waitUntil(5000){store.snapshot().skills.isEmpty()}
@@ -271,7 +316,7 @@ class KnowledgeUiTest {
                     back()
                     openPage(memoryPage)
                     node(hasScrollAction() and hasAnyDescendant(hasText(key))).performTouchInput { swipeUp() }
-                    node(hasText("清空记忆")).performScrollTo().performClick()
+                    selectRow("清空记忆")
                     node(hasText("确认清空")).performClick()
                     ui.waitUntil(5000){store.snapshot().memories.isEmpty()}
                 }

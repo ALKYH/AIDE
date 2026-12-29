@@ -138,27 +138,30 @@ private class ActivityReader(private val prefs:SharedPreferences){
         Column(Modifier.fillMaxWidth()){
             BasicComponent(
                 modifier=Modifier.semantics {stateDescription=if(open)"已展开" else "已收起"},
-                insideMargin=PaddingValues(horizontal=14.dp,vertical=8.dp),
-                startAction={Box(Modifier.padding(end=10.dp)){Glyph("tools",18,tint=colors.primary)}},
+                insideMargin=PaddingValues(start=12.dp,end=16.dp,top=9.dp,bottom=9.dp),
+                startAction={WorkspaceIcon("tools",Modifier.padding(end=10.dp),compact=true)},
                 endActions={Box(Modifier.padding(start=8.dp).graphicsLayer {rotationZ=angle.value}){
                     Glyph("down",16,tint=colors.onSurfaceVariantSummary)
                 }},
                 onClick={open=!open;touch?.play(if(open)TouchCue.Open else TouchCue.Close)}
             ){
-                Row(Modifier.fillMaxWidth().heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text("本轮工具 · "+activity.total+" 次",style=chatBody(),color=colors.onSurface,maxLines=1)
-                    Spacer(Modifier.width(10.dp))
-                    Text(summary,style=chatLabel(),color=if(activity.failed>0)MaterialTheme.colorScheme.error
-                        else colors.onSurfaceVariantSummary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth()){
+                    Text("本轮工具 · "+activity.total+" 次",style=workspaceBody(),color=colors.onSurface,maxLines=1)
+                    Text(summary,style=workspaceMeta(),color=when {
+                        activity.failed>0->MaterialTheme.colorScheme.error
+                        activity.running>0->colors.primary
+                        else->colors.onSurfaceVariantSummary
+                    },maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
             }
             PanelExpansion(open){
-                Column(Modifier.padding(start=42.dp,end=16.dp,bottom=8.dp)){
+                Column(Modifier.padding(start=50.dp,end=16.dp,bottom=8.dp)){
                     if(activity.total>activity.recent.size)
-                        Text("最近 4 次调用",style=chatLabel(),color=colors.onSurfaceVariantSummary)
+                        Text("最近 4 次调用",style=workspaceMeta(),color=colors.onSurfaceVariantSummary)
                     activity.recent.forEach {call->
-                        Row(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Text(call.label,Modifier.weight(1f),style=chatLabel(),color=colors.onSurface,
+                        Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(call.label,Modifier.weight(1f),style=workspaceMeta(),color=colors.onSurface,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
                             val status=when(call.state){
                                 "running"->"执行中"
@@ -166,7 +169,7 @@ private class ActivityReader(private val prefs:SharedPreferences){
                                 "failed"->"失败"
                                 else->"已停止"
                             }
-                            Text(status,style=chatLabel(),color=when(call.state){
+                            WorkspaceBadge(status,tint=when(call.state){
                                 "running"->colors.primary
                                 "failed"->MaterialTheme.colorScheme.error
                                 else->colors.onSurfaceVariantSummary

@@ -31,10 +31,20 @@ class CPythonTest {
                 out.add_blank_page(100, 200)
                 data = BytesIO()
                 out.write(data)
+                with open("1.pdf", "wb") as f: f.write(data.getvalue())
                 print(len(pypdf.PdfReader(data).pages))
                 print(bs4.BeautifulSoup('<p>AIDE</p>', 'html.parser').p.text)
             """.trimIndent())
             assertEquals("中文\n1\nAIDE", output)
+            // Cold processes can import the XML backend in a different order
+            // than the original workbook writer. Exercise PDF-first as well.
+            repeat(3) {
+                assertEquals("1 中文", engine.run("""
+                    import bs4, pypdf, openpyxl
+                    assert bs4.BeautifulSoup("<b>ok</b>", "html.parser").b.text == "ok"
+                    print(len(pypdf.PdfReader('1.pdf').pages), openpyxl.load_workbook('1.xlsx').active['A1'].value)
+                """.trimIndent()))
+            }
             ext.toggle(ext.catalog.first(), false)
             assertTrue(runCatching { engine.run("import openpyxl") }.isFailure)
             ext.toggle(ext.catalog.first(), true)
@@ -68,10 +78,16 @@ class CPythonTest {
     @Test fun verifyInstaller() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(CPython.installed(ctx))
+        val version = ctx.packageManager.getPackageInfo(CPython.pkg, 0).versionName
+        assertEquals(version, CPython.installedVersion(ctx))
         val apk = ctx.packageManager.getApplicationInfo(CPython.pkg,0).sourceDir
         try {
-            val uri = PythonInstaller.prepare(ctx,android.net.Uri.fromFile(java.io.File(apk)))
-            assertEquals("content",uri.scheme)
+            val result = runCatching { PythonInstaller.prepare(ctx,android.net.Uri.fromFile(java.io.File(apk))) }
+            if (version == CPython.version) {
+                assertEquals("content", result.getOrThrow().scheme)
+            } else {
+                assertTrue(result.exceptionOrNull()?.message.orEmpty().contains(CPython.version))
+            }
             assertTrue(runCatching {
                 PythonInstaller.prepare(ctx,android.net.Uri.fromFile(java.io.File(ctx.applicationInfo.sourceDir)))
             }.isFailure)

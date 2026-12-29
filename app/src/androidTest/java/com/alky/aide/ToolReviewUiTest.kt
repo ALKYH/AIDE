@@ -81,31 +81,66 @@ class ToolReviewUiTest {
         assertFalse(gate.permitted("list_root",JSONObject().put("path","/")))
     }
 
-    @Test fun fullAccessRequiresExplicitWarningConfirmation(){
+    private fun withExecutionPicker(
+        busy:androidx.compose.runtime.MutableState<Boolean> = androidx.compose.runtime.mutableStateOf(false),
+        test:(androidx.compose.runtime.MutableState<AgentMode>)->Unit
+    ){
+        val mode=androidx.compose.runtime.mutableStateOf(AgentMode.EXECUTE)
         ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
             scenario.onActivity {activity->
                 activity.setContent {
                     AideTheme(settings,false){
                         androidx.compose.runtime.CompositionLocalProvider(LocalReviewGate provides gate){
-                            ExecutionAccessPicker()
+                            ExecutionModePicker(mode.value,{mode.value=it},busy.value)
                         }
                     }
                 }
             }
+            ui.onNodeWithContentDescription("对话模式，当前执行").performClick()
+            ui.waitUntil(5000){ui.onAllNodesWithText("执行权限").fetchSemanticsNodes().isNotEmpty()}
+            test(mode)
+            ui.onNodeWithContentDescription("关闭执行设置").performClick()
+            ui.waitUntil(5000){ui.onAllNodesWithText("执行权限").fetchSemanticsNodes().isEmpty()}
+            ui.onNodeWithContentDescription("对话模式，当前"+mode.value.title).assert(
+                SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                    "执行权限，当前"+gate.access.label))
+        }
+    }
+
+    @Test fun switchingModeAndAccessInOneSheetKeepsEachChoice()=withExecutionPicker {mode->
+        ui.onNodeWithText("计划").performClick()
+        ui.waitUntil(3000){mode.value==AgentMode.PLAN}
+        assertEquals(ExecutionAccess.Restricted,gate.access)
+        ui.onNodeWithText("自动审批").performClick()
+        ui.waitUntil(3000){gate.access==ExecutionAccess.Auto}
+        assertEquals(AgentMode.PLAN,mode.value)
+        ui.onNodeWithText("目标").performClick()
+        ui.waitUntil(3000){mode.value==AgentMode.GOAL}
+        assertEquals(ExecutionAccess.Auto,gate.access)
+    }
+
+    @Test fun fullAccessRequiresExplicitWarningConfirmation(){
+        val busy=androidx.compose.runtime.mutableStateOf(false)
+        withExecutionPicker(busy){
             fun open(){
-                ui.onNodeWithContentDescription("执行权限，当前限制访问").performClick()
                 ui.onNodeWithText("完全访问").performClick()
-                ui.onNodeWithText("开启完全访问？").assertExists()
+                ui.waitUntil(5000){ui.onAllNodesWithText("开启完全访问？").fetchSemanticsNodes().isNotEmpty()}
                 assertEquals(ExecutionAccess.Restricted,gate.access)
             }
             open()
             ui.onNodeWithText("取消").performClick()
-            ui.waitForIdle()
+            ui.waitUntil(5000){ui.onAllNodesWithText("开启完全访问？").fetchSemanticsNodes().isEmpty()}
             open()
             ui.onNodeWithText("确认开启").performClick()
-            ui.waitUntil(3000){gate.access==ExecutionAccess.Full}
+            ui.waitUntil(5000){gate.access==ExecutionAccess.Full &&
+                ui.onAllNodesWithText("开启完全访问？").fetchSemanticsNodes().isEmpty()}
             assertFalse(gate.rootVerified)
+            ui.runOnIdle {busy.value=true}
+            ui.onNodeWithText("计划").assertIsNotEnabled()
+            ui.onNodeWithText("限制访问").performClick()
+            ui.waitUntil(3000){gate.access==ExecutionAccess.Restricted}
+            ui.onNodeWithText("请在当前任务结束后切换").assertExists()
         }
     }
 

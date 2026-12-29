@@ -28,9 +28,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 @Composable internal fun SpeechButton(draft:SpeechDraft,owner:Any?){
+    ActionIcon("mic","语音输入",onClick=rememberSpeechLauncher(draft,owner))
+}
+
+@Composable internal fun rememberSpeechLauncher(draft:SpeechDraft,owner:Any?):()->Unit{
     val keyboard=LocalSoftwareKeyboardController.current
     var open by remember(owner,draft.field.text,draft.field.selection){mutableStateOf(false)}
-    ActionIcon("mic","语音输入"){keyboard?.hide();open=true}
     if(open)SpeechDialog({open=false}){spoken->
         val next=insertSpeech(draft.field,spoken,draft.limit)
         if(next!=null){
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.first
         }
         next!=null
     }
+    return {keyboard?.hide();open=true}
 }
 
 internal fun hasMicrophonePermission(context:Context)=
@@ -115,7 +119,7 @@ internal fun hasMicrophonePermission(context:Context)=
             options.mode==SpeechMode.Offline -> "请先部署本地普通话模型。"
             else -> "未找到可用的语音服务，可部署本地普通话模型。"
         }
-        denied -> "麦克风权限未开启。允许 AIDE 使用麦克风后，再点语音输入。"
+        denied -> "麦克风权限未开启。允许 AIDE 使用麦克风后，请重新启动语音输入。"
         requesting -> "等待麦克风权限…"
         failed -> attempt.error
         phase==SpeechPhase.Listening -> "请说话，停顿后自动结束。"

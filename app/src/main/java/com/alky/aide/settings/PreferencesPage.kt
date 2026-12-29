@@ -33,26 +33,32 @@ import androidx.compose.ui.unit.dp
     keyboardType:androidx.compose.ui.text.input.KeyboardType=androidx.compose.ui.text.input.KeyboardType.Text){
     AideInput(value,change,modifier,label=title,keyboardType=keyboardType)
 }
-private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPage to reviewPage,pythonExtensionsPage to pythonGroup,"GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
+private val settingsParents=mapOf(
+    promptPage to contextPage, toolsPage to contextPage, skillsPage to contextPage, memoryPage to contextPage,
+    toolGrantsPage to toolsPage,
+    reviewOverridesPage to reviewPage,reviewLogPage to reviewPage,pythonExtensionsPage to pythonGroup,"GitHub" to "开发环境","Termux" to "开发环境","设备增强" to "开发环境","Git 身份" to "开发环境","环境空间清理" to "开发环境","工具链下载" to "开发环境","开源组件" to "关于")
 
-@Composable internal fun PrefsPage(settings:SharedPreferences,project:String,page:String,pages:androidx.compose.runtime.saveable.SaveableStateHolder,knowledgeStore:KnowledgeStore,go:(String)->Unit,modelContent:@Composable ()->Unit,
+@Composable internal fun PrefsPage(settings:SharedPreferences,project:String,page:String,pages:androidx.compose.runtime.saveable.SaveableStateHolder,knowledgeStore:KnowledgeStore,
+    prefix:PrefixInputs,usage:ContextUsage?,slot:String,go:(String)->Unit,modelContent:@Composable ()->Unit,
     storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit) {
     val parent=settingsParents[page].orEmpty()
     var gestureDestination by remember {mutableStateOf<String?>(null)}
     val back={go(parent)}
-    fun depth(route:String)=if(route.isEmpty())0 else if(route in settingsParents)2 else 1
+    fun depth(route:String):Int = if(route.isEmpty()) 0 else 1 + depth(settingsParents[route].orEmpty())
+    val report = if(page==contextPage || parent==contextPage || page==toolGrantsPage)
+        rememberPrefixReport(prefix) else null
     val progress=rememberBackPreview(page.isNotEmpty(),onGestureCommit={gestureDestination=parent;back()}){gestureDestination=null;back()}
     val previewing by remember {derivedStateOf {progress.floatValue!=0f}}
     CompositionLocalProvider(LocalSettingsUi provides true) {
         Box(Modifier.fillMaxSize()){
             if(previewing)Box(Modifier.fillMaxSize().clearAndSetSemantics {}){
-                SettingsContent(settings,project,knowledgeStore,parent,{}, {},{}, {},{}, {},{},{})
+                SettingsContent(settings,project,knowledgeStore,prefix,report,usage,slot,parent,{}, {},{}, {},{}, {},{},{})
             }
             Box(Modifier.fillMaxSize().graphicsLayer {translationX=size.width*progress.floatValue}){
                 PanelSwap(page,Modifier.fillMaxSize(),fixedSize=true,direction={from,to->depth(to).compareTo(depth(from))},
                     immediate=page==gestureDestination){shown->
                     pages.SaveableStateProvider(shown){
-                        SettingsContent(settings,project,knowledgeStore,shown,{next->gestureDestination=null;go(next)},
+                        SettingsContent(settings,project,knowledgeStore,prefix,report,usage,slot,shown,{next->gestureDestination=null;go(next)},
                             {gestureDestination=null;go(settingsParents[shown].orEmpty())},modelContent,storage,gitHub,termux,permissions,cleanup)
                     }
                 }
@@ -61,7 +67,8 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
     }
 }
 
-@Composable private fun SettingsContent(settings:SharedPreferences,project:String,knowledgeStore:KnowledgeStore,page:String,go:(String)->Unit,back:()->Unit,
+@Composable private fun SettingsContent(settings:SharedPreferences,project:String,knowledgeStore:KnowledgeStore,
+    prefix:PrefixInputs,report:ChatPrefix?,usage:ContextUsage?,slot:String,page:String,go:(String)->Unit,back:()->Unit,
     modelContent:@Composable ()->Unit,storage:@Composable ()->Unit,gitHub:@Composable ()->Unit,
     termux:@Composable ()->Unit,permissions:@Composable ()->Unit,cleanup:@Composable ()->Unit){
     val ctx=LocalContext.current
@@ -81,6 +88,10 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
             "工作区目录" ->storage()
             "设备增强" ->DeviceSettings(settings)
             "模型服务" -> modelContent()
+            contextPage -> ContextSettings(settings,prefix,report,usage,slot,go)
+            promptPage -> PromptSettings(settings,report)
+            toolsPage -> ContextTools(report,go)
+            toolGrantsPage -> ToolGrantSettings(settings)
             skillsPage -> SkillSettings(knowledgeStore.skills)
             memoryPage -> MemorySettings(knowledgeStore.memory)
             "GitHub" -> gitHub()
@@ -101,33 +112,9 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
                     SettingsInfo("连续调用","工具调用不限轮数，可随时停止。长任务可能增加模型用量。")
                     ToggleRow("显示工具记录",trace=="开"){trace=if(it)"开" else "关"}
                 }
-                val endpoint by pref(settings,"url","")
-                val defaultModel by pref(settings,"model","")
-                val model by pref(settings,"chatModel",defaultModel)
-                if(endpoint.isNotBlank() && model.isNotBlank() && model!=offlineModel)SettingsSection("上下文窗口"){
-                    var capacity by pref(settings,windowKey(endpoint,model),"")
-                    SettingsInfo(model,"优先使用服务返回的窗口大小。服务未提供时可填写模型容量，留空自动识别。")
-                    SettingsForm {
-                        Field(capacity,{if(it.isEmpty() || (it.length<=10 && (it.toLongOrNull() ?: 0)>0))capacity=it},
-                            "上下文容量（tokens）",keyboardType=androidx.compose.ui.text.input.KeyboardType.Number)
-                    }
-                }
             }
             "个性化", "外观" -> AppearanceSettings(settings)
-            "编辑器" -> {
-                var font by pref(settings,"editorFont","14");var numbers by pref(settings,"numbers","开");var indent by pref(settings,"indent","4")
-                var inline by pref(settings,"inlineCode","关闭")
-                SettingsSection("AI 辅助"){
-                    SettingsChoice("行内补全",inlineModes,inline,summary=inlineHelp){inline=it}
-                }
-                SettingsSection("代码显示"){
-                    SettingSlider("字号",font.toIntOrNull() ?: 14,12..20,{"$it sp"}){font=it.toString()}
-                    ToggleRow("显示行号",numbers=="开"){numbers=if(it)"开" else "关"}
-                }
-                SettingsSection("格式"){
-                    SettingsChoice("缩进空格数",listOf("2","4","8"),indent){indent=it}
-                }
-            }
+            "编辑器" -> EditorSettings(settings)
             "Git 身份" -> {
                 var author by pref(settings,"author","AIDE");var email by pref(settings,"email","studio@localhost")
                 SettingsSection("提交身份"){SettingsForm {Field(author,{author=it},"提交者姓名");Field(email,{email=it},"提交者邮箱",keyboardType=androidx.compose.ui.text.input.KeyboardType.Email)}}
@@ -169,5 +156,20 @@ private val settingsParents=mapOf(reviewOverridesPage to reviewPage,reviewLogPag
                 Triple("Dalvik DX","Apache 2.0","https://github.com/JakeWharton/dalvik-dx")
             ).forEach {(n,l,u)->MenuRow("book",n,l){link(u)}}}
         }
+    }
+}
+
+@Composable internal fun EditorSettings(settings: SharedPreferences) {
+    var font by pref(settings,"editorFont","14");var numbers by pref(settings,"numbers","开");var indent by pref(settings,"indent","4")
+    var inline by pref(settings,"inlineCode","关闭")
+    SettingsSection("AI 辅助"){
+        SettingsChoice("行内补全",inlineModes,inline,summary=inlineHelp){inline=it}
+    }
+    SettingsSection("代码显示"){
+        SettingSlider("字号",font.toIntOrNull() ?: 14,12..20,{"$it sp"}){font=it.toString()}
+        ToggleRow("显示行号",numbers=="开"){numbers=if(it)"开" else "关"}
+    }
+    SettingsSection("格式"){
+        SettingsChoice("缩进空格数",listOf("2","4","8"),indent){indent=it}
     }
 }

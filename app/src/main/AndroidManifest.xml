@@ -59,4 +59,5 @@
  </service>
  <service android:name=".TurnService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync"/>
  <service android:name=".CodexService" android:process=":codex" android:exported="false"/>
+ <service android:name=".PhoneCodexService" android:process=":codex_phone" android:exported="false"/>
  </application></manifest>

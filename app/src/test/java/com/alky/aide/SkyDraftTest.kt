@@ -19,10 +19,11 @@ class SkyDraftTest {
         assertNull(SkyDraft.open(goal,frame(opener,first,second,"Input [12,98,310,158] Title (empty)")))
     }
     @Test fun requireUniqueNonSensitiveNativeDestination(){
+        assertNotNull(SkyDraft.open(goal,frame("button [20,10,100,50] New Event")))
         for(page in listOf(frame(opener,opener),frame(first,second),frame(second,opener),
             frame(first,second,second,opener),frame(opener,first,second,"button [10,50,460,766] "),
             frame("button [10,50,460,766] Submit",opener),frame("Web content",opener),
-            frame("button [100,170,180,210] Save Event"),frame("button [20,10,100,50] New Event"),
+            frame("button [100,170,180,210] Save Event"),frame("button [20,10,100,50] New Event").copy(area=SkyArea(top=40)),
             frame(opener,"Focused editable field"),frame("button [100,110,250,140] New Event and publish"))){
             assertNull(page.controls,SkyDraft.open(goal,page))
         }

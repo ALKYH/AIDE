@@ -98,9 +98,31 @@ internal class RootInput:SkyInput {
     override fun skyCancel(){stopped=true;bridge.cancel()}
 }
 
+// The window and its insets are sampled together for observation and preflight.
+// Keep every visible application pixel, including edge-to-edge controls.
+internal fun skyWindowArea(win:Window,windows:List<Window>,size:Point):SkyArea {
+    fun boundsOf(window:Window)=Rect().also {window.getBoundsInScreen(it)}
+    val rect=boundsOf(win)
+    val w=size.x
+    val h=size.y
+    var area=SkyArea((rect.left*480+w-1)/w,(rect.top*800+h-1)/h,rect.right*480/w,rect.bottom*800/h)
+    for(other in windows){
+        if(other.layer<=win.layer)continue
+        val r=boundsOf(other)
+        when(other.type){
+            Window.TYPE_INPUT_METHOD->area=area.copy(bottom=minOf(area.bottom,r.top*800/h))
+            Window.TYPE_SYSTEM->area=area.excludeBar(r.left,r.top,r.right,r.bottom,w,h)
+        }
+    }
+    return checkNotNull(SkyArea().clip(area.left,area.top,area.right,area.bottom)){skyStaleFrame}
+}
+
 // Resolve each step against fresh semantic controls only.
 internal class AccessibilityInput(private val service:SkyAccessibility,private val size:Point):SkyInput {
-    private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val top:Int,val bottom:Int,val editor:Boolean,val bounds:Rect)
+    private data class Screen(val pkg:String,val uid:Int,val key:String,val controls:String,val area:SkyArea,val editor:Boolean,val bounds:Rect) {
+        val top get()=area.top
+        val bottom get()=area.bottom
+    }
     private data class Pending(val ticket:String,val screen:Screen,val time:Long=SystemClock.elapsedRealtime())
     private val pending=AtomicReference<Pending?>()
     // Keep only user-supplied values during this operation for local read-back.
@@ -209,9 +231,8 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         check(key=="$pkg:$uid:${win.id}" && root.packageName?.toString()==pkg){skyStaleFrame}
         val w=size.x
         val h=size.y
-        val top=bounds(win).top*800/h
-        val bottom=service.windows.filter {it.type==Window.TYPE_INPUT_METHOD}
-            .map {bounds(it).top}.plus(bounds(win).bottom).min()*800/h
+        val viewport=skyWindowArea(win,service.windows,size)
+        val visibleWindow=Rect(viewport.left,viewport.top,viewport.right,viewport.bottom)
         val lines=StringBuilder()
         val popup=!full(bounds(win))
         if(popup)lines.append("Popup\n")
@@ -257,13 +278,14 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                 }
                 check(!sensitiveLabel.containsMatchIn(raw)){"敏感页面已停止操作"}
                 val r=Rect().also {node.getBoundsInScreen(it)}
-                val box=Rect(r.left*480/w,r.top*800/h,r.right*480/w,r.bottom*800/h)
+                val box=Rect(r.left*480/w,r.top*800/h,(r.right*480+w-1)/w,(r.bottom*800+h-1)/h)
+                if(!box.intersect(visibleWindow))box.setEmpty()
                 if(node.isEnabled && node.packageName?.toString()==pkg && !box.isEmpty){
                     collect(node,box)
                     if(node.isEditable && !search && webRole==null){
                         val field=node.formLabel()
-                        val visible=Rect(box)
-                        if(field!=null && visible.intersect(5,maxOf(41,top),475,minOf(753,bottom))){
+                        val visible=box
+                        if(field!=null){
                             lines.append("Input [${visible.left},${visible.top},${visible.right},${visible.bottom}] ")
                                 .append(field).append(" (").append(node.formState(key,field)).append(")")
                             if(node.isFocused)lines.append(" (focused)")
@@ -271,29 +293,26 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                         }
                     }
                     if(node.isScrollable && !node.isEditable && !node.isCheckable && node.rangeInfo==null){
-                        val area=Rect(box)
-                        if(area.intersect(5,maxOf(41,top),475,minOf(753,bottom))){
-                            val collection=node.collectionInfo
-                            val actions=node.actionList
-                            val moves=SkyScroll.moves(node.className.toString(),collection?.rowCount,collection?.columnCount,
-                                r.width(),r.height(),scrollIds.filterValues {id->actions.any {it.id==id}}.keys)
-                            if(SkyScroll.vertical(moves)){
-                                val down=SkyScroll.Move.Down in moves || SkyScroll.Move.Forward in moves
-                                val up=SkyScroll.Move.Up in moves || SkyScroll.Move.Backward in moves
-                                val list=collection!=null || node.className?.toString()?.substringAfterLast('.') in setOf("GridView","ListView","RecyclerView")
-                                lines.append("Scrollable [${area.left},${area.top},${area.right},${area.bottom}]")
-                                    .append(if(list)"#list" else "#panel").append(if(down)"#down" else "").append(if(up)"#up" else "").append('\n')
-                            }
-                            if(scroll!=null && moves.isNotEmpty() && area.contains(scroll.x,scroll.y)){
-                                nestedParent=scroll.targets.size
-                                scroll.nodes.add(node)
-                                scroll.targets.add(SkyScroll.Target(parentScroll,moves))
-                            }
+                        val area=box
+                        val collection=node.collectionInfo
+                        val actions=node.actionList
+                        val moves=SkyScroll.moves(node.className.toString(),collection?.rowCount,collection?.columnCount,
+                            r.width(),r.height(),scrollIds.filterValues {id->actions.any {it.id==id}}.keys)
+                        if(SkyScroll.vertical(moves)){
+                            val down=SkyScroll.Move.Down in moves || SkyScroll.Move.Forward in moves
+                            val up=SkyScroll.Move.Up in moves || SkyScroll.Move.Backward in moves
+                            val list=collection!=null || node.className?.toString()?.substringAfterLast('.') in setOf("GridView","ListView","RecyclerView")
+                            lines.append("Scrollable [${area.left},${area.top},${area.right},${area.bottom}]")
+                                .append(if(list)"#list" else "#panel").append(if(down)"#down" else "").append(if(up)"#up" else "").append('\n')
+                        }
+                        if(scroll!=null && moves.isNotEmpty() && area.contains(scroll.x,scroll.y)){
+                            nestedParent=scroll.targets.size
+                            scroll.nodes.add(node)
+                            scroll.targets.add(SkyScroll.Target(parentScroll,moves))
                         }
                     }
                 }
-                if((!node.isEditable || node.formLabel()==null) && (raw.isNotBlank() || node.isClickable) && !box.isEmpty && box.left>=0 && box.right<=480 &&
-                    box.top>=top && box.bottom<=bottom){
+                if((!node.isEditable || node.formLabel()==null) && (raw.isNotBlank() || node.isClickable) && !box.isEmpty){
                     val tab=webRole==null && node.isEnabled && !node.isCheckable && !node.isEditable &&
                         (node.isSelected || node.isClickable) && node.packageName?.toString()==pkg &&
                         SkyBrowse.nativeTab(node.viewIdResourceName,node.className.toString(),navDepth>0 ||
@@ -337,7 +356,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         }
         visit(root,0)
         check(runCatching {skyWindow(pkg,uid)}.getOrNull()==key){skyStaleFrame}
-        return Screen(pkg,uid,key,lines.toString(),top,bottom,editor,bounds(win))
+        return Screen(pkg,uid,key,lines.toString(),viewport,editor,bounds(win))
     }
     override suspend fun skyObserve(pkg:String,uid:Int,key:String):String {
         var frame=inspect(pkg,uid,key)
@@ -369,12 +388,14 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         pending.set(Pending(id,frame))
         return JSONObject().put("frame",id).put("controls",frame.controls.take(7800))
             .put("ime",service.windows.any {it.type==Window.TYPE_INPUT_METHOD && bounds(it).height()>size.y/8})
+            .put("appLeft",frame.area.left).put("appRight",frame.area.right)
             .put("editor",frame.editor).put("appTop",frame.top).put("keyboardTop",frame.bottom).put("w",size.x).put("h",size.y).put("live",true).toString()
     }
     suspend fun visualTap(ticket:String,x:Int,y:Int,image:String,visual:SkyVisual){
         val prior=checkNotNull(pending.getAndSet(null)){skyStaleFrame}
         val f=prior.screen
         check(prior.ticket==ticket && SystemClock.elapsedRealtime()-prior.time<60000){skyStaleFrame}
+        if(!f.area.contains(x,y))throw SkyUnsent()
         SkyDeviceRules.input(1,x,y,0,0,"",size.x,size.y,f.bottom)
         check(inspect(f.pkg,f.uid,f.key)==f && ready){skyStaleFrame}
         check(visual.tap(f.pkg,f.uid,f.key,f.controls,f.top,f.bottom,x,y,image,userApproved=true)){"视觉点击未能确认，请检查画面"}
@@ -384,8 +405,8 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         val prior=checkNotNull(pending.getAndSet(null)){skyStaleFrame}
         val f=prior.screen
         check(prior.ticket==ticket && SystemClock.elapsedRealtime()-prior.time<60000){skyStaleFrame}
+        if((op==1 || op==2) && (!f.area.contains(x,y) || op==2 && !f.area.contains(endX,endY)))throw SkyUnsent()
         SkyDeviceRules.input(op,x,y,endX,endY,text,size.x,size.y,f.bottom)
-        if(op==1 || op==2)check(y>=f.top && (op!=2 || endY>=f.top))
         if(op==1)check(!SkyDeviceRules.restrictedTap(f.controls,x,y)){"请手动操作该按钮"}
         val targets=mutableListOf<Node>()
         val fields=mutableListOf<Node>()
@@ -422,8 +443,12 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
                     // activation. Select one dispatch method, never replay it.
                     check(targets.size==1 && node.isVisibleToUser && node.isEnabled)
                     val rect=Rect().also {node.getBoundsInScreen(it)}
+                    if(!rect.intersect((f.area.left*size.x+479)/480,(f.top*size.y+799)/800,
+                            f.area.right*size.x/480,f.bottom*size.y/800))throw SkyUnsent()
                     val px=rect.centerX()
                     val py=rect.centerY()
+                    val active=active()
+                    if(service.windows.any {it.layer>active.layer && bounds(it).contains(px,py)})throw SkyUnsent()
                     val cx=px*480/size.x
                     val cy=py*800/size.y
                     SkyDeviceRules.input(1,cx,cy,0,0,"",size.x,size.y,f.bottom)

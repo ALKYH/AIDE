@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,7 +34,9 @@ import kotlinx.coroutines.*
         val first=available*ratio
         val second=available-first
         fun pane(size:androidx.compose.ui.unit.Dp)=if(horizontal)Modifier.width(size).fillMaxHeight() else Modifier.height(size).fillMaxWidth()
-        Column(if(enabled)pane(first) else Modifier.fillMaxSize(),content=editor)
+        Column(if(enabled)pane(first) else Modifier.fillMaxSize()){
+            EditorDocument(path,editor)
+        }
         if(enabled){
             val handle=if(horizontal)Modifier.padding(start=first).width(gap).fillMaxHeight()
                 else Modifier.padding(top=first).height(gap).fillMaxWidth()
@@ -52,13 +53,13 @@ import kotlinx.coroutines.*
             val dark=state.dark ?: isSystemInDarkTheme()
             Column(pane(second).align(Alignment.BottomEnd)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text("实时预览",Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelLarge,
+                    Text("实时预览",Modifier.weight(1f).padding(start=8.dp),style=workspaceBody(),
                         color=MaterialTheme.colorScheme.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
                     if(kind==PreviewKind.Layout)ActionIcon(if(dark)"sun" else "moon",if(dark)"切换浅色主题" else "切换深色主题"){state.dark=!dark}
                     ActionIcon("expand","全屏预览",onClick=expand)
                     ActionIcon("close","关闭分屏",onClick=close)
                 }
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))){
+                Box(Modifier.fillMaxSize().clip(workspaceShape())){
                     key(ws,path){PreviewContent(ws,path,kind,dark,source,revision,close)}
                 }
             }

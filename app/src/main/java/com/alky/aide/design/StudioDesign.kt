@@ -51,6 +51,7 @@ internal val glyphs=mapOf(
     "redo" to "M15 5 L20 10 L15 15 M19 10 H10 A6 6 0 0 0 10 22",
     "indent" to "M4 5 H20 M4 19 H20 M11 10 H20 M11 14 H20 M4 9 L7 12 L4 15",
     "close" to "M5 5 L19 19 M19 5 L5 19",
+    "assistant" to "M20.6 11.8 Q20.5 19 12 19 H8 L3 22 L4 16 Q2 14 2 10.5 Q2 3 11 3 H12.5 M17.8 1.8 L19.2 5.6 L23 7 L19.2 8.4 L17.8 12.2 L16.4 8.4 L12.6 7 L16.4 5.6 Z M7 12 H11",
     "chat" to "M21 11 Q21 18 13 19 H8 L3 22 L4 16 Q2 14 2 10 Q2 3 12 3 Q21 3 21 11 Z",
     "files" to "M3 6 H9 L11 8 H21 V19 H3 Z",
     "release" to "M12 16 V3 M7 8 L12 3 L17 8 M4 15 V21 H20 V15",

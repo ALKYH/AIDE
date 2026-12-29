@@ -9,10 +9,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,43 +142,16 @@ import androidx.compose.ui.unit.dp
                     },tools={
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                            ExecutionAccessPicker()
                             AnimatedVisibility(c!=null){ActionIcon("plus","添加上下文与操作",!busy && c!=null){actionsOpen=true}}
-                            androidx.compose.animation.AnimatedVisibility(!busy || input.isBlank()){
-                                Box{
-                                    var modelMenu by remember {mutableStateOf(false)}
-                                    var effortMenu by remember(model){mutableStateOf(false)}
-                                    ChatSwap(model,align=Alignment.Center){name->
-                                        ActionIcon("model","模型，当前"+name,!busy){modelMenu=true}
-                                    }
-                                    WorkbenchMenu(modelMenu,{modelMenu=false},buildList {
-                                        models.forEach {name->add(WorkbenchChoice(name,selected=name==model){chooseModel(name)})}
-                                        if(c!=null && c.levels.isNotEmpty())add(WorkbenchChoice("推理强度 · "+effortLabel(c.effort)){effortMenu=true})
-                                        add(WorkbenchChoice("管理模型"){sheetOpen=true})
-                                    })
-                                    if(c!=null)EffortMenu(c,effortMenu){effortMenu=false}
-                                }
-                            }
-                            if(c!=null)AnimatedVisibility(c.codex && c.levels.isNotEmpty() && (!busy || input.isBlank())){
-                                val current=remember {mutableStateOf(c)}
-                                if(c.codex && c.levels.isNotEmpty())SideEffect {current.value=c}
-                                EffortPicker(if(c.codex && c.levels.isNotEmpty())c else current.value,!busy,compact=true)
-                            }
-                            Box{
-                                var modeMenu by remember {mutableStateOf(false)}
-                                ChatSwap(mode,align=Alignment.Center){shown->
-                                    val icon=when(shown){AgentMode.EXECUTE->"play";AgentMode.PLAN->"book";AgentMode.GOAL->"skill"}
-                                    ActionIcon(icon,"对话模式，当前"+shown.title,!busy){modeMenu=true}
-                                }
-                                WorkbenchMenu(modeMenu,{modeMenu=false},AgentMode.entries.map {option->
-                                    WorkbenchChoice(option.title,selected=option==mode){chooseMode(option)}
-                                })
+                            ExecutionModePicker(mode,chooseMode,busy)
+                            AnimatedVisibility(!busy || input.isBlank()){
+                                ChatModelPicker(model,models,chooseModel,busy){sheetOpen=true}
                             }
                         }
-                        SpeechButton(draft,LocalTimeline.current?.data?.thread)
-                        Spacer(Modifier.width(5.dp))
                     },submit={
-                        ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
+                        ChatDictation(draft,LocalTimeline.current?.data?.thread,active){
+                            ChatSubmitActions(input,busy,c?.steer,stop,"发送",send)
+                        }
                     })
                 }}
             }

@@ -49,55 +49,53 @@ internal enum class HunkChoice { Accept, Reject, AcceptRest }
         value=withContext(Dispatchers.Default){ordinal to review.preview(at)}
     }
     val ready=displayed?.first==ordinal && !locked && error.isEmpty()
-    Surface(Modifier.weight(1f).fillMaxWidth(),shape=MaterialTheme.shapes.large,color=colors.surfaceContainerLow,
-        border=BorderStroke(1.dp,colors.outlineVariant.copy(alpha=.55f))){
-        Column {
-            Row(Modifier.fillMaxWidth().padding(start=12.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){
-                    Text(path.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
-                    Text("AI "+action.label+" · 第 $ordinal / $total 处",maxLines=1,
-                        color=colors.primary,style=MaterialTheme.typography.labelMedium)
-                }
-                ActionIcon("up","上一处建议",at>0 && !locked){move(at-1)}
-                ActionIcon("down","下一处建议",at<count-1 && !locked){move(at+1)}
-                ActionIcon("close","放弃剩余建议",!locked,close)
+    WorkspaceSurface(Modifier.weight(1f)){
+        Row(Modifier.fillMaxWidth().padding(start=12.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
+            WorkspaceFileIcon(path,false,Modifier.padding(end=8.dp),compact=true)
+            Column(Modifier.weight(1f).padding(vertical=6.dp)){
+                Text(path.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis,style=workspaceBody())
+                Text("AI "+action.label+" · 第 $ordinal / $total 处",maxLines=1,
+                    color=colors.primary,style=workspaceMeta())
             }
-            HorizontalDivider(color=colors.outlineVariant.copy(alpha=.5f))
-            val frame=displayed
-            if(frame!=null)PanelSwap(frame,Modifier.weight(1f).fillMaxWidth(),direction={a,b->b.first.compareTo(a.first)},fixedSize=true){shown->
-                val rows=shown.second
-                val start=remember(rows){(rows.indexOfFirst {it.sign!=' '}-5).coerceAtLeast(0)}
-                LazyColumn(Modifier.fillMaxSize().semantics {contentDescription="选区修改预览"},
-                    state=rememberLazyListState(start),contentPadding=PaddingValues(vertical=8.dp)){
-                    items(rows.size,contentType={rows[it].sign}){i->
-                        val line=rows[i]
-                        val ink=when(line.sign){'+'->plus;'-'->minus;else->colors.onSurfaceVariant}
-                        val background=if(line.sign==' ')Color.Transparent else lerp(colors.surface,ink,if(dark).18f else .1f)
-                        Row(Modifier.fillMaxWidth().background(background).padding(top=3.dp,bottom=3.dp,end=6.dp)){
-                            Text((line.new ?: line.old).toString(),Modifier.width(42.dp),textAlign=TextAlign.End,color=ink,style=gutter)
-                            Text(line.sign.toString(),Modifier.width(20.dp),textAlign=TextAlign.Center,color=ink,style=code)
-                            val text=remember(line.text,dark){highlight(AnnotatedString(line.text.ifEmpty {" "}),dark).text}
-                            SelectionContainer {Text(text,style=code,color=colors.onSurface)}
-                        }
+            ActionIcon("up","上一处建议",at>0 && !locked){move(at-1)}
+            ActionIcon("down","下一处建议",at<count-1 && !locked){move(at+1)}
+            ActionIcon("close","放弃剩余建议",!locked,close)
+        }
+        HorizontalDivider(Modifier.padding(horizontal=12.dp),color=colors.onSurface.copy(alpha=.075f))
+        val frame=displayed
+        if(frame!=null)PanelSwap(frame,Modifier.weight(1f).fillMaxWidth(),direction={a,b->b.first.compareTo(a.first)},fixedSize=true){shown->
+            val rows=shown.second
+            val start=remember(rows){(rows.indexOfFirst {it.sign!=' '}-5).coerceAtLeast(0)}
+            LazyColumn(Modifier.fillMaxSize().semantics {contentDescription="选区修改预览"},
+                state=rememberLazyListState(start),contentPadding=PaddingValues(vertical=8.dp)){
+                items(rows.size,contentType={rows[it].sign}){i->
+                    val line=rows[i]
+                    val ink=when(line.sign){'+'->plus;'-'->minus;else->colors.onSurfaceVariant}
+                    val background=if(line.sign==' ')Color.Transparent else lerp(colors.surface,ink,if(dark).18f else .1f)
+                    Row(Modifier.fillMaxWidth().background(background).padding(top=3.dp,bottom=3.dp,end=6.dp)){
+                        Text((line.new ?: line.old).toString(),Modifier.width(42.dp),textAlign=TextAlign.End,color=ink,style=gutter)
+                        Text(line.sign.toString(),Modifier.width(20.dp),textAlign=TextAlign.Center,color=ink,style=code)
+                        val text=remember(line.text,dark){highlight(AnnotatedString(line.text.ifEmpty {" "}),dark).text}
+                        SelectionContainer {Text(text,style=code,color=colors.onSurface)}
                     }
                 }
-            }else Spacer(Modifier.weight(1f))
-            if(error.isNotEmpty()){
-                Text(error,Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall,color=colors.error)
-            }else if(frame!=null){
-                val rows=frame.second
-                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text("+${rows.count {it.sign=='+'}}",style=gutter,color=plus)
-                    Spacer(Modifier.width(8.dp))
-                    Text("−${rows.count {it.sign=='-'}}",style=gutter,color=minus)
-                    Spacer(Modifier.weight(1f))
-                    Text(if(review.accepted+review.rejected==0)"等待确认" else "已接受 ${review.accepted} · 已拒绝 ${review.rejected}",
-                        color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
-                }
+            }
+        }else Spacer(Modifier.weight(1f))
+        if(error.isNotEmpty()){
+            Text(error,Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall,color=colors.error)
+        }else if(frame!=null){
+            val rows=frame.second
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                Text("+${rows.count {it.sign=='+'}}",style=gutter,color=plus)
+                Spacer(Modifier.width(8.dp))
+                Text("−${rows.count {it.sign=='-'}}",style=gutter,color=minus)
+                Spacer(Modifier.weight(1f))
+                Text(if(review.accepted+review.rejected==0)"等待确认" else "已接受 ${review.accepted} · 已拒绝 ${review.rejected}",
+                    color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(top=6.dp,end=52.dp),verticalAlignment=Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().padding(top=WorkbenchGap,end=56.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(6.dp)){
         if(error.isNotEmpty()){
             WorkbenchButton(close,Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){Text("返回编辑器")}

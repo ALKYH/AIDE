@@ -54,7 +54,8 @@ internal class SkyVisual(
         }
         internal fun blocked(text:String)=sensitiveLabel.containsMatchIn(text) || sensitive.containsMatchIn(text)
         internal fun canTap(controls:String,x:Int,y:Int,top:Int,bottom:Int,approved:Boolean):Boolean =
-            approved && sparse(controls) && x in 5..474 && y in maxOf(41,top) until minOf(753,bottom) &&
+            approved && !blocked(controls) && "Web content" !in controls && "Input [" !in controls &&
+                "Focused " !in controls && "[input]" !in controls && x in 0..479 && y in maxOf(0,top) until minOf(800,bottom) &&
                 SkyDeviceRules.buttonAt(controls,x,y)==null && !SkyDeviceRules.restrictedTap(controls,x,y)
 
         // Round outwards and leave a margin for scaling filters and glyphs
@@ -86,14 +87,14 @@ internal class SkyVisual(
         val bounds=Rect().also {win.getBoundsInScreen(it)}
         val w=size.x
         val h=size.y
-        val keyboard=windows.filter {it.type==Window.TYPE_INPUT_METHOD}
-            .minOfOrNull {Rect().also {r->it.getBoundsInScreen(r)}.top} ?: h
+        val area=skyWindowArea(win,windows,size)
         check(bounds.left==0 && bounds.right==w && bounds.top in 0..h/8 && bounds.bottom in h*7/8..h &&
-            bounds.top*800/h==scope.top && minOf(bounds.bottom,keyboard)*800/h==scope.bottom){skyStaleFrame}
+            area.top==scope.top && area.bottom==scope.bottom){skyStaleFrame}
         if(point!=null)check(windows.none {other->other.layer>win.layer &&
-            Region().also {other.getRegionInScreen(it)}.contains(point.x,point.y)}){"请先移开遮挡目标的浮窗"}
+            Region().also {other.getRegionInScreen(it)}.contains(point.x,point.y)}){skyStaleFrame}
 
-        val masks=mutableListOf(Rect(0,0,480,maxOf(41,scope.top+1)),Rect(0,minOf(753,scope.bottom-1),480,800))
+        val masks=mutableListOf(Rect(0,0,480,scope.top),Rect(0,scope.bottom,480,800),
+            Rect(0,0,area.left,800),Rect(area.right,0,480,800))
         fun redact(rect:Rect){
             val x=interval(rect.left,rect.right,w,480)
             val y=interval(rect.top,rect.bottom,h,800)
@@ -125,7 +126,7 @@ internal class SkyVisual(
             for(i in 0 until node.childCount)visit(checkNotNull(node.getChild(i)){skyStaleFrame},depth+1)
         }
         visit(root,0)
-        if(point!=null)check(masks.none {it.contains(point.x*480/w,point.y*800/h)}){"目标位于遮挡区域"}
+        if(point!=null && masks.any {it.contains(point.x*480/w,point.y*800/h)})throw SkyUnsent()
         return Layout(win.id,bounds,masks)
     }
 
@@ -212,10 +213,10 @@ internal class SkyVisual(
     suspend fun tap(pkg:String,uid:Int,key:String,controls:String,appTop:Int,keyboardTop:Int,
                     x:Int,y:Int,approvedJpeg:String,userApproved:Boolean):Boolean {
         if(Build.VERSION.SDK_INT<34 || approvedJpeg.isBlank() || !enabled() ||
-            !canTap(controls,x,y,appTop,keyboardTop,userApproved))return false
+            !canTap(controls,x,y,appTop,keyboardTop,userApproved))throw SkyUnsent()
         val position=Point(x*(size.x-1)/479,y*(size.y-1)/799)
         val scope=Scope(pkg,uid,key,appTop,keyboardTop)
-        val image=capture(scope,position) ?: return false
+        val image=capture(scope,position) ?: throw SkyUnsent()
         if(image!=approvedJpeg){
             check(SkyVisualStability.sameTarget(approvedJpeg,image,x,y)){skyStaleFrame}
             // Decoding both images takes time. Recheck ownership, masks and

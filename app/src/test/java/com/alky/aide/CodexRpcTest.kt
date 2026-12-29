@@ -40,6 +40,24 @@ class CodexRpcTest {
         assertFalse(frames.last().getJSONObject("result").getBoolean("success"))
     }
 
+    @Test fun pythonVirtualWritesDoNotChangeTheHostSandbox() {
+        val messages = """
+            {"id":1,"result":{}}
+            {"id":2,"result":{"thread":{"id":"t"}}}
+            {"id":3,"result":{"turn":{"id":"u"}}}
+            {"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}
+        """.trimIndent()
+        for (allowed in listOf(setOf("read_file"), setOf(pythonTool), setOf(registerPythonTool))) {
+            val sent = StringWriter()
+            val rpc = CodexRpc(messages.reader().buffered(),sent.buffered(),"/test","model")
+            rpc.step(JSONArray().put(msg("user","test")),allowed) {}
+            val options = sent.toString().lineSequence().map(::JSONObject)
+                .first { it.optString("method")=="thread/start" }.getJSONObject("params")
+            assertEquals("read-only", options.getString("sandbox"))
+            assertEquals("read_file" !in allowed,"writable virtual" in options.getString("developerInstructions"))
+        }
+    }
+
     @Test fun providerAddressKeepsConfiguredHostAndPath() {
         assertEquals("https://host.test/v1",codexBaseUrl("https://host.test"))
         assertEquals("https://host.test/nested/v1",codexBaseUrl("https://host.test/nested/v1/chat/completions"))

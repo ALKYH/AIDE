@@ -14,7 +14,7 @@
 // from outliving the service and limit native allocations on the worker.
 #define DENY(n) BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K, __NR_##n, 0, 1), \
     BPF_STMT(BPF_RET|BPF_K, SECCOMP_RET_ERRNO | EPERM)
-static int restrict_worker(void) {
+static int restrict_worker(int archive_count) {
     struct sock_filter code[] = {
         BPF_STMT(BPF_LD|BPF_W|BPF_ABS, offsetof(struct seccomp_data, nr)),
         DENY(execve), DENY(execveat), DENY(socket), DENY(connect),
@@ -37,7 +37,12 @@ static int restrict_worker(void) {
     FILE *statm = fopen("/proc/self/statm", "r");
     if (!statm || fscanf(statm, "%lu", &pages) != 1) return -1;
     fclose(statm);
-    rlim_t cap = pages * (unsigned long)sysconf(_SC_PAGESIZE) + (192UL << 20);
+    // The host supplies verified wheels, including transitive dependencies.
+    // Their extracted sources, compiled modules and linker mappings all count
+    // against RLIMIT_AS. Allow bounded address space, not a heap preallocation.
+    unsigned long wheel_count = archive_count > 6 ? 6 : (unsigned long)archive_count;
+    rlim_t cap = pages * (unsigned long)sysconf(_SC_PAGESIZE)
+        + ((192UL + 16UL * wheel_count) << 20);
     struct rlimit heap = {cap, cap};
     if (setrlimit(RLIMIT_CPU, &cpu) || setrlimit(RLIMIT_AS, &heap)) return -1;
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return -1;
@@ -73,12 +78,12 @@ JNIEXPORT jbyteArray JNICALL Java_com_alky_aide_python_PythonService_evaluate(
         PyImport_AppendInittab("zlib", PyInit_zlib)) return NULL;
     PyStatus status = Py_InitializeFromConfig(&cfg);
     PyConfig_Clear(&cfg);
-    if (PyStatus_Exception(status) || restrict_worker() != 0) {
+    int count = (*env)->GetArrayLength(env, archives);
+    if (PyStatus_Exception(status) || restrict_worker(count) != 0) {
         __android_log_print(ANDROID_LOG_ERROR, "AidePython", "%s (%d)",
             status.err_msg ? status.err_msg : "worker limits", errno);
         return NULL;
     }
-    int count = (*env)->GetArrayLength(env, archives);
     PyObject *wheels = PyList_New(count);
     if (!wheels) return NULL;
     for (int i = 0; i < count; i++) {

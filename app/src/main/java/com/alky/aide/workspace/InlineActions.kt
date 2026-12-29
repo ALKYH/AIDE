@@ -1,7 +1,6 @@
 package com.alky.aide
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -15,17 +14,15 @@ import androidx.compose.ui.unit.dp
 internal val inlineModes=listOf("关闭","单行","多行")
 internal const val inlineHelp="启用后，输入时会将文件名和光标附近的代码发送给当前在线模型。右滑接受，左滑忽略。"
 
-@Composable internal fun InlineActions(path:String,ghost:String,accept:(Boolean)->Unit,dismiss:()->Unit){
+@Composable internal fun InlineActions(ghost:String,accept:(Boolean)->Unit,dismiss:()->Unit){
     val multiple=firstLineLength(ghost)<ghost.length
     val color=MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(end=50.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f)){
-            Text(path.substringAfterLast('/'),style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text(if(multiple)"多行补全" else "行内补全",color=color.primary,style=MaterialTheme.typography.labelSmall,maxLines=1)
-        }
+    Row(Modifier.fillMaxWidth().padding(top=WorkbenchGap,end=56.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(if(multiple)"多行补全" else "行内补全",Modifier.weight(1f),color=color.primary,
+            style=workspaceMeta(),maxLines=1,overflow=TextOverflow.Ellipsis)
         Surface(Modifier.completionSwipe({accept(false)},dismiss).semantics {
             contentDescription="补全操作，右滑接受，左滑忽略"
-        },shape=RoundedCornerShape(24.dp),color=color.surfaceContainerHigh){
+        },shape=workspaceShape(),color=color.surfaceContainer){
             Row(verticalAlignment=Alignment.CenterVertically){
                 WorkbenchButton(dismiss){
                     Glyph("back",15,tint=color.onSurfaceVariant)

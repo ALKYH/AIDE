@@ -89,13 +89,30 @@ class SkyDeviceRulesTest {
         for(text in listOf("测试\n文字","北京;id","验证码","上海\u202e北京","字".repeat(161)))
             assertThrows(IllegalArgumentException::class.java){input(3,text=text)}
     }
+    @Test fun edgeCoordinatesUseActualBarAndKeyboardGeometry(){
+        assertEquals(listOf("0","0"),input(1,0,0).takeLast(2))
+        assertEquals(listOf("1079","2399"),input(1,479,799).takeLast(2))
+        val dump="InsetsSource type=statusBars frame=[0,0][720,45] visible=true\n"+
+            "InsetsSource type=navigationBars frame=[0,1510][720,1560] visible=true"
+        val geo=SkyDeviceRules.Geometry(720,1560,0,800)
+        val area=SkyDeviceRules.visibleArea(dump,geo,800)
+        assertTrue(area.contains(0,24))
+        assertTrue(area.contains(479,773))
+        assertFalse(area.contains(0,23))
+        assertFalse(area.contains(479,774))
+        assertEquals(510,SkyDeviceRules.visibleArea(dump,geo,510).bottom)
+        assertEquals(SkyArea(),SkyDeviceRules.visibleArea(dump.replace("true","false"),geo,800))
+        assertEquals(SkyArea(0,24,20,32),area.clip(-10,0,20,32))
+        assertNull(area.clip(0,775,40,800))
+        assertFalse(SkyArea().excludeBar(1510,0,1560,720,1560,720).contains(479,400))
+    }
     @Test fun argumentsAreSeparateAndBounded(){
         assertEquals(listOf("/system/bin/input","tap","135","1297"),input(1))
         assertEquals("swipe",input(2)[1])
         assertEquals(listOf("/system/bin/input","text","Hello%sAIDE"),input(3))
         assertEquals("KEYCODE_BACK",input(4).last())
-        for(x in listOf(-1,0,4,475,480))assertThrows(IllegalArgumentException::class.java){input(1,x=x)}
-        for(y in listOf(40,753,800))assertThrows(IllegalArgumentException::class.java){input(2,y=y)}
+        for(x in listOf(-1,480))assertThrows(IllegalArgumentException::class.java){input(1,x=x)}
+        for(y in listOf(-1,800))assertThrows(IllegalArgumentException::class.java){input(2,y=y)}
         for(text in listOf("a%s","", "a\nb","a;id","a".repeat(161)))assertThrows(IllegalArgumentException::class.java){input(3,text=text)}
         assertThrows(IllegalStateException::class.java){input(5)}
     }

@@ -1,6 +1,21 @@
 package com.alky.aide
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.UiAutomation
 import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.json.JSONArray
+import org.json.JSONObject
+import javax.net.ssl.HttpsURLConnection
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.ui.test.*
@@ -16,6 +31,209 @@ import org.junit.Test
 // overlays and phone control in Settings first. Only -e share 1 requires capture consent.
 class PhoneFlowTest {
     @get:Rule val ui=createEmptyComposeRule()
+
+    // Read only the new turn. Repeated tasks can have identical results in earlier cards.
+    private fun awaitPhoneTurn(prefs:SharedPreferences,before:String,task:String,detail:String,
+        reply:String?=null,timeout:Long=25000,onPoll:()->Unit={}){
+        val prefix=if(before.isEmpty())"" else before+"\n\n"
+        fun lines():List<String>{
+            val chat=prefs.getString("chat","").orEmpty()
+            if(!chat.startsWith(prefix))return emptyList()
+            return chatLines(chat.substring(prefix.length)).map {it.text}
+        }
+        var id=""
+        ui.waitUntil(timeout){
+            onPoll()
+            val appended=lines()
+            val key=appended.getOrNull(1)?.takeIf {it.startsWith("工具 · @")} ?: return@waitUntil false
+            id=key.removePrefix("工具 · @")
+            val state=JSONObject(prefs.getString("call.$id","{}")!!).optString("state")
+            state.isNotBlank() && state!="running" && (state!="ok" || reply==null || appended.size>=3)
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        val card=JSONObject(prefs.getString("call.$id",null)!!)
+        assertEquals(phoneTool,card.getString("name"))
+        assertEquals("ok",card.getString("state"))
+        assertTrue(card.getString("detail").contains(detail))
+        assertFalse(card.getString("detail").startsWith("助手 · "))
+        assertEquals(prefs.getString(ChatTimeline(prefs).turnKey(prefix.length),null),card.getString("turn"))
+        assertFalse(before.contains("工具 · @$id"))
+        assertEquals(listOfNotNull("你 · $task","工具 · @$id",reply?.let {"助手 · $it"}),lines())
+    }
+
+    private fun sendFromOverlay(automation:UiAutomation,prefs:SharedPreferences,binding:SkyBinding){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val oldFlags=automation.serviceInfo.flags
+        automation.serviceInfo=automation.serviceInfo.apply {
+            flags=oldFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        fun find(root:AccessibilityNodeInfo,label:String)=root.findAccessibilityNodeInfosByText(label)
+            .firstOrNull {it.packageName==context.packageName && it.contentDescription?.toString()==label && it.isVisibleToUser}
+        fun node(label:String):AccessibilityNodeInfo {
+            repeat(60){
+                automation.windows.forEach {window->window.root?.let {find(it,label)}?.let {return it}}
+                Thread.sleep(100)
+            }
+            error("未找到悬浮窗控件 $label")
+        }
+        fun click(label:String)=assertTrue(label,node(label).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        try {
+            click("展开工具")
+            // Scope both strings to the overlay. The same text also exists in Studio underneath it.
+            ui.waitUntil(8000){
+                automation.windows.any {window->
+                    val root=window.root ?: return@any false
+                    find(root,"输入文字任务")!=null && listOf("查看刚才的计数","同轮收到了计数结果").all {text->
+                        root.findAccessibilityNodeInfosByText(text).any {it.isVisibleToUser}
+                    }
+                }
+            }
+            if(InstrumentationRegistry.getArguments().getString("skyShots")=="1"){
+                Thread.sleep(350)
+                val image=checkNotNull(automation.takeScreenshot())
+                try {
+                    context.cacheDir.resolve("phone-live.png").outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG,100,it))
+                    }
+                }finally {image.recycle()}
+            }
+            val before=prefs.getString("chat","").orEmpty()
+            val task="打开 Sky Test"
+            click("输入文字任务")
+            val editor=node("悬浮窗任务输入")
+            assertTrue(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,task)
+            }))
+            click("发送文字任务")
+            awaitPhoneTurn(prefs,before,task,"已核验 · 已打开 Sky Test")
+            assertEquals(binding,SkyBinding.current(context))
+            ui.waitUntil(4000){PhoneOverlayCall.activeCard==null}
+            click("输入文字任务")
+            node("悬浮窗任务输入")
+            val saved=prefs.getString("chat",null)
+            click("取消输入")
+            node("输入文字任务")
+            assertEquals(saved,prefs.getString("chat",null))
+            click("关闭悬浮窗")
+            ui.waitUntil(6000){!SkyDeviceService.inConversation(context)}
+            Log.i("PhoneEdgeQA","verified live summary, overlay tool turn, cancel and close")
+        }finally {automation.serviceInfo=automation.serviceInfo.apply {flags=oldFlags}}
+    }
+
+    // Opt-in on a disposable emulator running the edge fixture. Exercise the real
+    // conversation, accessibility IPC and overlay. Script the model for a bad point,
+    // a fresh read, independent verification, then continuation of the same parent.
+    @Test fun delegatedPhoneEdges(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("phoneEdge")=="yes" &&
+            android.os.Build.HARDWARE=="ranchu")
+        val run=InstrumentationRegistry.getInstrumentation()
+        val automation=run.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val ctx=run.targetContext
+        val prefs=ctx.getSharedPreferences("studio",0)
+        check(!prefs.contains("chat") && !prefs.contains("url"))
+        val tls=HttpsURLConnection.getDefaultSSLSocketFactory()
+        val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
+        val marker="薄荷河流"
+        val evidence="BottomEdge = 4"
+        val server=MockWebServer()
+        val stages=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val frames=mutableSetOf<String>()
+        server.dispatcher=object:Dispatcher(){
+            override fun dispatch(request:RecordedRequest):MockResponse {
+                val body=JSONObject(request.body.readUtf8())
+                val messages=body.getJSONArray("messages")
+                val tail=messages.getJSONObject(messages.length()-1)
+                fun tool(id:String,name:String,args:JSONObject)=call(name,args).apply {
+                    getJSONArray("tool_calls").getJSONObject(0).put("id",id)
+                }
+                val answer=when {
+                    tail.optString("role")=="tool" && tail.optString("tool_call_id")=="device-task"->{
+                        check(evidence in tail.getString("content"))
+                        stages.add("resumed")
+                        reply("同轮收到了计数结果")
+                    }
+                    body.optJSONArray("tools")?.toString()?.contains(phoneTool)==true->{
+                        check("手机操作请求" in messages.toString())
+                        stages.add("parent")
+                        tool("device-task",phoneTool,JSONObject().put("task","核对上面提到的计数值").put("app","Sky Test"))
+                    }
+                    else->{
+                        check(marker in tail.getString("content"))
+                        val info=JSONObject(tail.getString("content").substringAfterLast('\n'))
+                        val frame=info.getString("frame")
+                        check(frames.add(frame) && evidence in info.getString("controls"))
+                        if(frames.size==1){
+                            stages.add("bad-point")
+                            tool("bad-point",SkyTool.Tap.wire,JSONObject().put("frame",frame).put("x",0).put("y",0))
+                        }else{
+                            stages.add("verify")
+                            reply(JSONObject().put("status","done").put("result",evidence).put("evidence",evidence)
+                                .put("frame",frame).toString())
+                        }
+                    }
+                }
+                return MockResponse().setBody(JSONObject().put("choices",JSONArray().put(JSONObject().put("message",answer)))
+                    .put("usage",JSONObject().put("prompt_tokens",30).put("completion_tokens",3)).toString())
+            }
+        }
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(HandshakeCertificates.Builder()
+                .addTrustedCertificate(cert.certificate).build().sslSocketFactory())
+            server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false)
+            server.start()
+            prefs.setPhoneAccess(phoneControl)
+            prefs.edit().putString("phone.channel","无障碍").putString("phone.share","off")
+                .putString("url",server.url("/v1").toString()).putString("model","fixture")
+                .putString("chatModel","fixture").putString("modelEngine",ModelEngine.Native.name)
+                .putString("chat","你 · 项目代号为"+marker+"\n\n助手 · 已收到代号")
+                .putString("chatSuggestions","关").putString("taskAlerts","关").commit()
+            ctx.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
+            Log.i("PhoneEdgeQA","waiting for service")
+            ui.waitUntil(40000){SkyAccessibility.connected!=null}
+            ActivityScenario.launch<Studio>(Intent(ctx,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
+                val binding=SkyBinding.current(ctx)
+                fun send(task:String,expected:String,reply:String?=null){
+                    val before=prefs.getString("chat","").orEmpty()
+                    ui.waitUntil(15000){ui.onAllNodesWithContentDescription("消息").fetchSemanticsNodes().isNotEmpty()}
+                    ui.onNodeWithContentDescription("消息").performTextReplacement(task)
+                    ui.onNodeWithContentDescription("发送").performClick()
+                    val start=SystemClock.elapsedRealtime()
+                    try {
+                        awaitPhoneTurn(prefs,before,task,expected,reply){
+                            if(stages.size==1){
+                                val ask=ui.onAllNodesWithText("仅允许这次")
+                                if(runCatching {ask.fetchSemanticsNodes().isNotEmpty()}.getOrDefault(false))
+                                    ask.onFirst().performClick()
+                            }
+                        }
+                    }catch(e:Throwable){
+                        Log.e("PhoneEdgeQA","stages=$stages tail="+prefs.getString("chat","").orEmpty().takeLast(160))
+                        throw e
+                    }
+                    assertEquals(binding,SkyBinding.current(ctx))
+                    Log.i("PhoneEdgeQA","verified $expected ms="+(SystemClock.elapsedRealtime()-start))
+                    Thread.sleep(850)
+                }
+                for(label in listOf("LeftEdge","RightEdge","TopEdge","BottomEdge"))
+                    send("打开 Sky Test，点击 "+label,"已向「"+label+"」发送 1 次点击")
+                send("打开 Sky Test，查看刚才的计数并回来汇总",evidence,"同轮收到了计数结果")
+                assertEquals(listOf("parent","bad-point","verify","verify","resumed"),stages.toList())
+                val timeline=ChatTimeline(prefs)
+                val rows=timeline.rows.read(prefs.getString("chat","").orEmpty(),false)
+                val offset=rows.first {it.role=="你"}.offset
+                assertEquals(165L,timeline.readUsage(binding.thread,offset)?.parts?.total)
+                assertEquals(5,rows.count {it.role=="工具" && it.body.startsWith("@")})
+                Log.i("PhoneEdgeQA","verified $stages usage=165")
+                sendFromOverlay(automation,prefs,binding)
+            }
+        } finally {
+            prefs.setPhoneAccess(phoneOff)
+            ctx.stopService(Intent(ctx,SkyDeviceService::class.java))
+            server.shutdown()
+            HttpsURLConnection.setDefaultSSLSocketFactory(tls)
+        }
+    }
+
     @Test fun consecutiveChatRequests(){
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("phoneFlow")=="1")
@@ -59,10 +277,7 @@ class PhoneFlowTest {
                     Thread.sleep(500)
                     val start=SystemClock.elapsedRealtime()
                     ui.onNodeWithContentDescription("发送").performClick()
-                    ui.waitUntil(if(share)80000 else 18000){
-                        val latest=prefs.getString("chat","").orEmpty()
-                        latest!=old && latest.substringAfterLast("你 · ").contains(pair.second)
-                    }
+                    awaitPhoneTurn(prefs,old,pair.first,pair.second,timeout=if(share)80000 else 18000)
                     assertEquals(binding,SkyBinding.current(context))
                     assertTrue(SkyDeviceService.inConversation(context))
                     Log.i("PhoneFlow","verified round=$round request=$index ms=${SystemClock.elapsedRealtime()-start} share=$share access=$access")

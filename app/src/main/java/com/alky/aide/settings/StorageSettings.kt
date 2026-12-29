@@ -40,7 +40,7 @@ import kotlinx.coroutines.*
     }
 }
 
-@Composable internal fun StorageSettings(ws:Workspace,canMove:Boolean){
+@Composable internal fun StorageSettings(ws:Workspace,canMove:Boolean, newProjectsOnly:Boolean = false){
     val ctx=LocalContext.current
     val prefs=WorkspaceStorage.prefs(ctx)
     val mode by pref(prefs,"default",WorkspaceStorage.external)
@@ -65,8 +65,8 @@ import kotlinx.coroutines.*
             else notice="Git 需要直接读写此目录。请授权文件访问，或选择默认外部目录。"
         }.onFailure {notice=it.localizedMessage.orEmpty()}
     }
-    DirectoryAccessSettings(ctx.getSharedPreferences("studio",0))
-    SettingsSection("新项目"){
+    if (!newProjectsOnly) DirectoryAccessSettings(ctx.getSharedPreferences("studio",0))
+    val content: @Composable ColumnScope.() -> Unit = {
         val outside=WorkspaceStorage.title(WorkspaceStorage.external)
         val inside=WorkspaceStorage.title(WorkspaceStorage.internal)
         val detail=when(mode){
@@ -74,7 +74,7 @@ import kotlinx.coroutines.*
             WorkspaceStorage.internal->"仅 AIDE 可访问"
             else->"本机或 SD 卡"
         }
-        SettingsChoice("默认位置",listOf(outside,inside,"自选目录"),WorkspaceStorage.title(mode),summary=detail){label->
+        SettingsChoice(if(newProjectsOnly)"新项目位置" else "默认位置",listOf(outside,inside,"自选目录"),WorkspaceStorage.title(mode),summary=detail){label->
             when(label){
                 outside->{custom="";choose(WorkspaceStorage.external)}
                 inside->{custom="";choose(WorkspaceStorage.internal)}
@@ -83,10 +83,15 @@ import kotlinx.coroutines.*
         }
         val path=runCatching {WorkspaceStorage.base(ctx,mode).path}.getOrDefault(mode)
         if(mode.startsWith("/"))SettingsLink("files","选择其他目录",path){picker.launch(null)}
-        else SettingsInfo("存储路径",path)
-        if(ws.isDeviceProject && notice.isNotBlank())SettingsInfo("保存状态",notice)
+        else if (!newProjectsOnly) SettingsInfo("存储路径",path)
+        if((newProjectsOnly || ws.isDeviceProject) && notice.isNotBlank())SettingsInfo("保存状态",notice)
         if(custom.isNotEmpty() && custom!=mode)SettingsAction("授权并使用所选目录",custom){grant()}
     }
+    if (newProjectsOnly) {
+        SettingsCard(content=content)
+        return
+    }
+    SettingsSection("新项目",content)
     if(!ws.isDeviceProject)SettingsSection("当前工作区"){
         SettingsInfo("项目路径",ws.root.path)
         if(prefs.getString("mode."+ws.projectId,null)!=mode){

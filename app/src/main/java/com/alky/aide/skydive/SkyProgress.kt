@@ -9,7 +9,7 @@ internal const val skyIdleMs=240_000L
 internal class SkyPause(val reason:String):Exception(reason)
 internal class SkyRetry:Exception()
 
-private val transientBlock=Regex("加载|刷新|未找到|未显示|尚未出现|未生效|无效操作|无变化|未变化|暂时不可见|loading|not (?:yet )?(?:found|visible)|no (?:visible )?(?:change|effect)",RegexOption.IGNORE_CASE)
+private val transientBlock=Regex("加载|刷新|边缘|越界|被遮挡|目标被键盘|窗口变化|布局变化|动画中|outside bounds|obscured|未找到|未显示|尚未出现|未生效|无效操作|无变化|未变化|暂时不可见|loading|not (?:yet )?(?:found|visible)|no (?:visible )?(?:change|effect)",RegexOption.IGNORE_CASE)
 private val intervention=Regex("密码|验证码|授权|权限|拒绝|登录|锁屏|支付|安全|敏感|人工|确认|手动|permission|denied|login|sign in|password|security|payment|manual|confirm|unsafe",RegexOption.IGNORE_CASE)
 private val labelSpacing=Regex("""[\s\p{Zs}]+""")
 private fun displayLabel(value:String)=value.replace(labelSpacing," ").trim()
@@ -141,7 +141,9 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
     private var started=clock()
     private var misses=0
     private var corrections=0
-    fun correctProposal():Long {
+    private var correctionHint=""
+    fun correctProposal(hint:String=""):Long {
+        correctionHint=hint
         checking=false
         if(++corrections>3)throw SkyPause("连续未能确定安全的下一步，请核对当前页面")
         return recheckDelay
@@ -218,6 +220,7 @@ internal class SkyProgress(val task:String,private val clock:()->Long){
         if(plannedTap!=null)append("The final navigation button was already tapped. Compare this app's previous labels with the current screen. Do not tap it again. ")
         if(keypadSent)append("A calculator key sequence was already attempted. Inspect the result, never replay it. ")
         if(strictRoute && !linksComplete)append("The explicitly requested link number ${visitedLinks.size+1} has not been verified yet. Its label appearing in the list does not prove navigation. Finish the route before reporting. ")
+        if(corrections>0 && correctionHint.isNotEmpty())append(correctionHint+" ")
         if(corrections>0)append("Re-evaluate this fresh frame. The previous proposal was blocked or unusable. Choose a different safe next step, wait with observe if loading, or verify if complete. Use just one valid call with the latest frame ID. Never replay uncertain input. ")
         if(misses>0)append("For execution tasks, a how-to guide is not a result. Take the next permitted tool action yourself, or report a concrete blocker. Respect observe-only mode. ")
         if(checking)append("INDEPENDENT FINAL CHECK on a new observation. Treat prior completion as unproven. Check the goal and dispatched steps again. If incomplete continue with a tool. ")

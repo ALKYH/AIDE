@@ -1,6 +1,8 @@
 package com.alky.aide
 
 import androidx.compose.animation.core.animate
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.nestedscroll.*
@@ -16,39 +18,18 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-private fun readDirectory(ws:Workspace,previous:DirectoryIndex?):DirectoryIndex{
-    val names=mutableSetOf<String>()
-    val folders=mutableSetOf<String>()
-    for(entry in ws.entries()){
-        val path=entry.relativeTo(ws.root).invariantSeparatorsPath
-        if(entry.isDirectory)folders.add(path) else if(entry.isFile)names.add(path)
-    }
-    if(previous!=null && names==previous.sourceFiles && folders==previous.folders)return previous
-    return indexDirectory(names, folders)
-}
 
 @Composable
 internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit) {
@@ -67,47 +48,27 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
 }
 
 @Composable internal fun WorkspaceDirectorySheet(ws:Workspace,directory:String,current:String,mode:String,revision:Int,
-    visible:MutableState<Boolean>,reveal:MutableFloatState,selectMode:(String)->Unit,browse:(String)->Unit,expand:()->Unit,showDiff:(GitChange)->Unit,open:(String)->Unit,create:()->Unit,
+    visible:MutableState<Boolean>,reveal:MutableFloatState,project:ProjectTreeState,selectMode:(String)->Unit,browse:(String)->Unit,expand:()->Unit,showDiff:(GitChange)->Unit,open:(String)->Unit,create:()->Unit,
     deviceContent:(@Composable (Boolean)->Unit)?=null) {
     val listMotion=LocalWorkspaceListMotion.current
     val files=mode!="Git"
     val backdrop=remember {mutableFloatStateOf(0f)}
     val threshold=with(LocalDensity.current){28.dp.toPx()}
-    var refresh by remember {mutableIntStateOf(0)}
     val keyboard=LocalSoftwareKeyboardController.current
-    var index by remember(ws,revision){mutableStateOf<DirectoryIndex?>(null)}
     RetainedWorkspacePanel(visible.value,Modifier.padding(top=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()+ProjectBarHeight).graphicsLayer {clip=true}){
         val showing=visible.value
         val focusManager=LocalFocusManager.current
         var ownsFocus by remember {mutableStateOf(false)}
-        LaunchedEffect(showing,ws,revision,files){
-            if(deviceContent!=null || !showing || !files)return@LaunchedEffect
-            val previous=index
-            index=withContext(Dispatchers.IO){readDirectory(ws,previous)}
+        LaunchedEffect(showing,files,ws,revision,project.refresh){
+            if(deviceContent==null && showing)project.loadGit(ws,revision,!files)
         }
-        var tree by remember(ws,revision,showing,refresh){mutableStateOf<GitWorkingTree?>(null)}
-        var gitError by remember(ws,revision,showing,refresh){mutableStateOf<String?>(null)}
-        LaunchedEffect(showing,files,ws,revision,refresh){
-            if(deviceContent==null && showing && tree==null && (!files || ws.isRepository || java.io.File(ws.projectDir,"history.git").exists()))try {tree=withContext(Dispatchers.IO){ProjectGit(ws).workingTree()}}
-            catch(e:kotlinx.coroutines.CancellationException){throw e}
-            catch(e:Exception){gitError=e.localizedMessage ?: "读取变更失败"}
-        }
-        val changeMap=remember(tree){tree?.changes.orEmpty().associateBy {it.path}}
+        val tree=project.git
+        val gitError=project.gitError
         val previewPage by rememberUpdatedState(mode)
-        val currentIndex by rememberUpdatedState(index)
         val currentTree by rememberUpdatedState(tree)
-        val folders=index?.folders.orEmpty()
-        var visibleDirs by remember(ws,current){mutableStateOf(directoryParents(current).toSet())}
         var query by rememberSaveable {mutableStateOf("")}
         var searching by rememberSaveable {mutableStateOf(false)}
         val searchFocus=remember {FocusRequester()}
-        val entries=if(query.isBlank())remember(index,visibleDirs){index?.visible(visibleDirs).orEmpty()} else {
-            val matches by produceState(emptyList<String>(),index,query){
-                val snapshot=index
-                value=withContext(Dispatchers.Default){snapshot?.paths.orEmpty().filter {it !in folders && it.contains(query,true)}}
-            }
-            matches
-        }
         val scope=rememberCoroutineScope()
         var motion by remember {mutableStateOf<Job?>(null)}
         var extra by remember {mutableFloatStateOf(0f)}
@@ -141,15 +102,20 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
         }
         DisposableEffect(backdrop){onDispose {backdrop.floatValue=0f;reveal.floatValue=1f;listMotion?.finish()}}
         val close={if(!handingOff){keyboard?.hide();settle(false)}}
+        val dismiss by rememberUpdatedState(close)
+        DisposableEffect(showing,listMotion){
+            if(showing)listMotion?.dismissSheet={dismiss()}
+            onDispose {listMotion?.dismissSheet=null}
+        }
         fun stopSearch(){query="";searching=false;keyboard?.hide()}
         val backProgress=rememberBackPreview(showing){if(searching)stopSearch() else close()}
         val focus=remember {FocusRequester()}
-        LaunchedEffect(showing){if(showing)focus.requestFocus()}
+        LaunchedEffect(showing){if(showing && !searching)focus.requestFocus()}
         BoxWithConstraints(Modifier.fillMaxSize()
             .onFocusChanged {ownsFocus=it.hasFocus}
             .focusProperties {onExit={if(visible.value)cancelFocusChange()}}.focusGroup()){
             val ime=WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-            val height=minOf((maxHeight-ime).coerceAtLeast(0.dp),if(maxHeight<480.dp)minOf(320.dp,maxHeight*.8f) else maxHeight/2)
+            val height=minOf((maxHeight-ime).coerceAtLeast(0.dp),if(maxHeight<480.dp)minOf(340.dp,maxHeight*.84f) else maxHeight*.52f)
             val heightPx=with(LocalDensity.current){height.toPx().coerceAtLeast(1f)}
             val density=LocalDensity.current
             val remaining=with(density){(maxHeight-ime-height).toPx().coerceAtLeast(0f)}
@@ -157,7 +123,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                 if(handingOff)return
                 motion?.cancel();handingOff=true;keyboard?.hide()
                 val startProgress=if(listMotion?.active==true)reveal.floatValue else 0f
-                if(listMotion?.active!=true)listMotion?.start(previewPage,currentTree,currentIndex)
+                if(listMotion?.active!=true)listMotion?.start(previewPage,currentTree,project.rows)
                 val start=extra
                 reveal.floatValue=startProgress
                 expand()
@@ -177,7 +143,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                 backdrop.floatValue=(position/heightPx).coerceAtMost(1f)
                 extra=(position-heightPx).coerceAtLeast(0f)
                 if(remaining>0f && (extra>0f || listMotion?.active==true)){
-                    if(listMotion?.active!=true)listMotion?.start(previewPage,currentTree,currentIndex)
+                    if(listMotion?.active!=true)listMotion?.start(previewPage,currentTree,project.rows)
                     reveal.floatValue=(extra/remaining).coerceIn(0f,1f)
                 }
             }
@@ -202,7 +168,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                         handlePull(available.y);return Offset(0f,available.y)
                     }
                     override suspend fun onPreFling(available:Velocity):Velocity{
-                        if(extra<=0f)return Velocity.Zero
+                        if(extra<=0f && listMotion?.active!=true)return Velocity.Zero
                         finishPull(available.y);return Velocity(0f,available.y)
                     }
                 }
@@ -214,9 +180,21 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                 .clickable(interactionSource=remember { MutableInteractionSource() },indication=null,onClick=close)
                 .semantics {contentDescription="关闭目录"})
             val settled by remember(backdrop,backProgress){derivedStateOf {extra==0f && backdrop.floatValue==1f && backProgress.floatValue==0f}}
-            FloatingPanel(Modifier.widthIn(max=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.maxWidth).fillMaxWidth().height(height+with(density){extra.toDp()}).align(Alignment.TopCenter)
-                .graphicsLayer {alpha=handoffAlpha();translationY=-(1f-backdrop.floatValue*(1f-kotlin.math.abs(backProgress.floatValue)))*heightPx}
-                .semantics {paneTitle=if(files)"项目目录" else "工作区变更"},settled=settled,cacheContent=true,
+            // Read drag distance during measure and draw. The list retains its half-sheet
+            // viewport throughout the hand-off, so no row is added or clipped mid-flight.
+            FloatingPanel(Modifier.widthIn(max=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.maxWidth)
+                .fillMaxWidth().layout {measurable,constraints->
+                    val h=(height.roundToPx()+extra.roundToInt()).coerceIn(constraints.minHeight,constraints.maxHeight)
+                    val panel=measurable.measure(constraints.copy(minHeight=h,maxHeight=h))
+                    layout(panel.width,h){panel.place(0,0)}
+                }.align(Alignment.TopCenter).graphicsLayer {
+                    val slide=(backdrop.floatValue*(1f-kotlin.math.abs(backProgress.floatValue))).coerceIn(0f,1f)
+                    alpha=handoffAlpha()
+                    translationY=-(1f-slide)*heightPx
+                    transformOrigin=androidx.compose.ui.graphics.TransformOrigin(.5f,0f)
+                    scaleX=.995f+.005f*slide
+                }
+                .semantics {paneTitle=if(files)"项目目录" else "工作区变更"},settled=settled,cacheContent=false,
                 shape=RoundedCornerShape(bottomStart=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius,
                     bottomEnd=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius)) {
                 Column(Modifier.focusRequester(focus).focusable().fillMaxSize()
@@ -236,71 +214,33 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                                     if(searching)stopSearch() else searching=true
                                 }
                                 ActionIcon("plus","新建文件"){close();create()}
-                            }else if(deviceContent==null)ActionIcon("redo","刷新变更"){refresh++}
-                            ActionIcon("down",if(files)"展开文件页面" else "展开 Git 页面"){enter()}
+                            }else if(deviceContent==null)ActionIcon("refresh","刷新变更"){project.changed(null,null)}
+                            ActionIcon("expand",if(files)"展开文件页面" else "展开 Git 页面"){enter()}
                         }
                     }
-                    PanelSwap(searching,Modifier.fillMaxWidth().then(headingExit).padding(horizontal=16.dp)){showSearch->
+                    PanelSwap(searching,Modifier.fillMaxWidth().then(headingExit).padding(horizontal=WorkbenchGutter)){showSearch->
                         if(showSearch){
                             AideInput(query,{query=it},Modifier.fillMaxWidth().focusRequester(searchFocus),
-                                hint="搜索项目文件",clearable=true)
+                                hint="搜索项目文件",icon="search",clearable=true)
                             LaunchedEffect(Unit){searchFocus.requestFocus();keyboard?.show()}
                         }else top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf("文件",if(deviceContent!=null)"变更" else "Git"),if(files)0 else 1,
                             onTabSelected={selectMode(if(it==0)"文件" else "Git")},
-                            modifier=Modifier.fillMaxWidth(),height=44.dp)
+                            modifier=Modifier.fillMaxWidth(),height=42.dp)
                     }
-                    PanelSwap(files,Modifier.fillMaxWidth().weight(1f).nestedScroll(scrollPull),direction={_,to->if(to)-1 else 1}){filePreview->
+                    PanelSwap(files,Modifier.fillMaxWidth().weight(1f).nestedScroll(scrollPull),fixedSize=true,direction={_,to->if(to)-1 else 1}){filePreview->
                         if(deviceContent!=null){
                             if(showing)deviceContent(!filePreview)
                         }else if(!filePreview){
                             GitChangesPreview(tree?.changes,gitError){change->showDiff(change);close()}
                         }else{
-                            val listState=rememberLazyListState((entries.indexOf(current)-1).coerceAtLeast(0))
-                            LaunchedEffect(index!=null,query){
-                                if(index!=null)listState.scrollToItem(if(query.isEmpty())(entries.indexOf(current)-1).coerceAtLeast(0) else 0)
-                            }
-                            LazyColumn(Modifier.fillMaxSize().graphicsLayer {
-                                if(listMotion?.mode=="文件")alpha=(1f-reveal.floatValue*1.6f).coerceIn(0f,1f)
-                            },state=listState,contentPadding=PaddingValues(horizontal=12.dp,vertical=6.dp)) {
-                                if(entries.isEmpty())item {Text(if(index==null)"正在读取目录…" else if(query.isNotBlank())"没有匹配的文件" else "目录为空",Modifier.padding(12.dp))}
-                                items(entries,key={it}){entry->
-                                    val folder=entry in folders
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                                        if(folder){
-                                            val collapsing=entry in visibleDirs
-                                            visibleDirs=if(collapsing)visibleDirs-entry else visibleDirs+entry
-                                            browse(if(collapsing)entry.substringBeforeLast('/',"") else entry)
-                                        }
-                                        else {open(entry);close()}
-                                    }.background(if(entry==current && files)MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                                        .heightIn(min=40.dp).padding(start=4.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically){
-                                        if(query.isBlank())TreeGuides(entry,index,MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Box(Modifier.width(16.dp),contentAlignment=Alignment.Center){
-                                            if(folder && entry in visibleDirs && query.isBlank()){
-                                                val guide=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.42f)
-                                                androidx.compose.foundation.Canvas(Modifier.size(16.dp,40.dp)){
-                                                    val x=6.dp.toPx()
-                                                    drawLine(guide,Offset(x,size.height/2+7.dp.toPx()),Offset(x,size.height),1.dp.toPx())
-                                                }
-                                            }
-                                            if(folder)Glyph(if(entry in visibleDirs)"down" else "right",12)
-                                        }
-                                        MovingFileLabel(entry,folder,true,Modifier.weight(1f),showPath=query.isNotBlank())
-                                        if(!folder){
-                                            val change=changeMap[entry]
-                                            if(change!=null){
-                                                change.index?.let {GitStatusMark(it,"暂存区")}
-                                                change.worktree?.let {GitStatusMark(it,"工作区")}
-                                            }else if(tree?.tracked?.contains(entry)==true)GitStatusMark("已跟踪")
-                                            else if(tree?.ignored?.let {ignored->entry in ignored || directoryParents(entry).any {it in ignored}}==true)GitStatusMark("已忽略")
-                                        }
-                                        if(entry==current && files)Glyph("check",16,tint=MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                            }
+                            ProjectTreeList(ws,project,current,directory,revision,showing && files,true,query,
+                                browse=browse,open={entry->open(entry);close()},
+                                contextRows=((height.value-145f)/40f).toInt().minus(1).coerceIn(0,8))
                         }
                     }
-                    if(listMotion?.active==true)Spacer(Modifier.height(with(density){extra.toDp()}))
+                    if(listMotion?.active==true)Spacer(Modifier.layout {_,constraints->
+                        layout(0,extra.roundToInt().coerceAtMost(constraints.maxHeight)){}
+                    })
                     PanelHandle("收起目录",dragArea,close)
 
                 }

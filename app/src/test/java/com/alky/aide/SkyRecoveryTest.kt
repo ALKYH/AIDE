@@ -11,6 +11,24 @@ class SkyRecoveryTest {
 Input [10,85,460,130] Title (verified)
 Input [10,155,460,200] Location (verified)
 Input [10,230,460,265] Description (verified) (focused)""",true)
+    @Test fun rejectOutOfWindowProposalsBeforeCallingAndroid(){
+        val area=SkyArea(0,23,480,776)
+        val tap=SkyAction(SkyTool.Tap,"seen",mapOf("x" to 479,"y" to 775),"")
+        assertTrue(tap.fits(area))
+        assertFalse(tap.copy(coordinates=mapOf("x" to 0,"y" to 22)).fits(area))
+        val swipe=tap.copy(op=SkyTool.Swipe,coordinates=tap.coordinates+mapOf("endX" to 0,"endY" to 23))
+        assertTrue(swipe.fits(area))
+        assertFalse(swipe.copy(coordinates=swipe.coordinates+("endY" to 776)).fits(area))
+    }
+
+    @Test fun recoverGeometryWithoutRetryingAnExplicitDenial(){
+        val run=SkyProgress("读取标题"){0L}
+        assertNull(run.verdict("""{"status":"blocked","reason":"目标被键盘遮挡"}""",frame))
+        assertTrue(run.recheckDelay>0)
+        assertThrows(SkyPause::class.java){
+            run.verdict("""{"status":"blocked","reason":"用户拒绝了屏幕边缘操作"}""",frame)
+        }
+    }
     @Test fun noCompletionWhileAFieldOrAppIsStillMissing(){
         val run=SkyProgress(task){0L}
         val reply="""{"frame":"first","status":"done","evidence":"Title (verified)","result":"完成"}"""

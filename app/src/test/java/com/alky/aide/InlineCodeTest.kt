@@ -25,6 +25,23 @@ class InlineCodeTest {
         assertTrue(shown.text.spanStyles.any {it.start==at && it.end==at+insert.length})
     }
 
+    @Test fun markdownPreservesOffsetsAndOnlyStylesRealHeadings(){
+        val source=AnnotatedString("# 文件\n- [x] 读取 `tasks.md`\n~~~sh\n# comment\n~~~\n## 下一步")
+        val cursor=source.text.indexOf("读取")
+        val accent=androidx.compose.ui.graphics.Color.Green
+        val syntax=EditorSyntax(true,accent)
+        val rendered=syntax.render(source,cursor,"")
+        assertEquals(source.text,rendered.text.text)
+        val markers=rendered.text.spanStyles.filter {it.item.color==accent}.map {source.text.substring(it.start,it.end)}
+        assertEquals(listOf("# 文件","- [x]","~~~","~~~","## 下一步"),markers)
+        assertSame(rendered,syntax.render(source,0,""))
+        val shown=syntax.render(source,cursor,"测试\n")
+        for(i in 0..source.length){
+            assertEquals(i,rendered.offsetMapping.originalToTransformed(i))
+            assertEquals(i,shown.offsetMapping.transformedToOriginal(shown.offsetMapping.originalToTransformed(i)))
+        }
+    }
+
     @Test fun previewAndDismissReuseOnlyUnchangedSource(){
         val syntax=EditorSyntax(true)
         val source=AnnotatedString("val x = 10")

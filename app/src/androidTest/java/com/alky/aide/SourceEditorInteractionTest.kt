@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -74,6 +75,30 @@ class SourceEditorInteractionTest {
             ui.runOnIdle {assertEquals(expected,asked)}
             ui.onNodeWithText("Ln 2   Col 1").performClick()
             ui.runOnIdle {assertEquals("跳至行",command)}
+        }
+    }
+
+    @Test fun narrowFileHeaderPreservesCommandsAndUnsavedState(){
+        var source by mutableStateOf("val n = 1")
+        var dirty by mutableStateOf(false)
+        val commands=mutableListOf<String>()
+        show {
+            Column(Modifier.width(292.dp).fillMaxHeight()){
+                SourceEditor("src/main/kotlin/example/Result.kt",source,{source=it;dirty=true},14,true,4,
+                    dirty=dirty,command={commands+=it;if(it=="保存文件")dirty=false},
+                    actions={ActionIcon("undo","撤销编辑"){}; ActionIcon("redo","重做编辑"){} })
+            }
+        }.use {
+            ui.onNodeWithText("Result.kt").assertIsDisplayed()
+            ui.onNodeWithText("src/main/kotlin/example").assertIsDisplayed()
+            ui.onNodeWithContentDescription("增加缩进").assertIsDisplayed()
+            ui.onNodeWithContentDescription("保存文件").assertIsNotEnabled()
+            ui.onNodeWithContentDescription("查找与替换").performClick()
+            ui.onNodeWithContentDescription("源码编辑器").performTextInput("// edit")
+            ui.onNodeWithContentDescription("未保存").assertIsDisplayed()
+            ui.onNodeWithContentDescription("保存文件").assertIsEnabled().performClick()
+            ui.onNodeWithContentDescription("未保存").assertDoesNotExist()
+            ui.runOnIdle {assertEquals(listOf("查找与替换","保存文件"),commands)}
         }
     }
 
