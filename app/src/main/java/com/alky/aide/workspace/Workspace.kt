@@ -17,7 +17,7 @@ internal data class OpenProject(val workspace:Workspace,val path:String,val sour
 // Called on the IO dispatcher. Prefer the stored file and root Gradle scripts before searching a nested checkout.
 internal fun openProject(context:Context,id:String):OpenProject {
     val ws=Workspace(context,id)
-    ChatTimeline(ws.preferences).interruptOrphans()
+    if(FlowRuns.runningProject!=id)ChatTimeline(ws.preferences).interruptOrphans()
     if(ws.isDeviceProject){
         val journal=DeviceJournal(DeviceFiles(ws))
         journal.recover()
@@ -130,7 +130,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
         check(WorkspaceStorage.prefs(context).getString("root.$projectId",null)==root.path){"工作区位置已改变，请重新打开"}
         invalidateBuild()
         val files=names()
-        check(!requiresGradle(files)) { "工程含 Kotlin 或多文件 Java 源码，请在产出页选择 Gradle 构建。" }
+        check(!requiresGradle(files)) { "工程含 Kotlin 或多文件 Java 源码，请在「工作流 → 构建」选择 Gradle 构建。" }
         val native=if("Preview.java" in files)nativeDex(file("Preview.java"),buildCache) else null
         val raw=File(buildCache,"unsigned.apk")
         val output=File(projectDir,"pending.apk")
@@ -203,7 +203,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
             }
             val pkg = context.packageManager.getPackageArchiveInfo(input.path,0)
                 ?: error("无法读取 APK 清单")
-            require(pkg.packageName==expectedId) { "安装包 ID 为 "+pkg.packageName+"，与产出页的 "+expectedId+" 不同" }
+            require(pkg.packageName==expectedId) { "安装包 ID 为 "+pkg.packageName+"，与「工作流 → 构建」的 "+expectedId+" 不同" }
             val app = requireNotNull(pkg.applicationInfo)
             require((app.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)==debug) { "APK 与所选构建类型不符" }
             require(app.minSdkVersion >= 24) { "该签名流程需要最低 API 24" }

@@ -16,7 +16,7 @@ internal fun toolArguments(arguments:JSONObject):String{
     }
 }
 
-internal class ChatTimeline(val prefs:SharedPreferences){
+internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread:String?=null){
     val changeRevision=androidx.compose.runtime.mutableIntStateOf(0)
     fun savePlan(turn:String,steps:List<String>){
         val key="plan.$turn"
@@ -64,7 +64,7 @@ internal class ChatTimeline(val prefs:SharedPreferences){
         prefs.edit {putBoolean("undone.$id",true)}
         undoneThisSession[id]=Unit
     }
-    val thread:String get()=prefs.getString("chatThread","first") ?: "first"
+    val thread:String get()=fixedThread ?: prefs.getString("chatThread","first") ?: "first"
     fun turnKey(offset:Int)="turn.$thread.$offset"
     fun openTurn(offset:Int,id:String){prefs.edit(commit=true){putString(turnKey(offset),id)}}
     private fun tool(id:String)=runCatching {JSONObject(prefs.getString("call.$id","{}")!!)}.getOrDefault(JSONObject())

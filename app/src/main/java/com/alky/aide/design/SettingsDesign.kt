@@ -38,7 +38,8 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
     val parentScheme=MaterialTheme.colorScheme
     val scheme=remember(parentScheme,colors){parentScheme.copy(surface=colors.surface,surfaceContainer=colors.surfaceContainer,
         onSurface=colors.onSurface,onSurfaceVariant=colors.onSurfaceVariantSummary,primary=colors.primary)}
-    CompositionLocalProvider(LocalSettingsUi provides true,androidx.compose.material3.LocalContentColor provides colors.onSurface){
+    CompositionLocalProvider(LocalSettingsUi provides true,androidx.compose.material3.LocalContentColor provides colors.onSurface,
+        top.yukonga.miuix.kmp.theme.LocalContentColor provides colors.onSurface){
         MaterialTheme(colorScheme=scheme,typography=typography){androidx.compose.material3.ProvideTextStyle(text.main,content)}
     }
 }

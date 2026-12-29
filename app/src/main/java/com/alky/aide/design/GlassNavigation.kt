@@ -137,7 +137,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     val display=LocalDisplay.current
     val glass=display.style==VisualStyle.GLASS
     val withOutput=if(clock==null)showOutput else clock.fromOutput || clock.toOutput
-    val items=remember(withOutput){destinations.filter {withOutput || it.tab!=2}}
+    val items=remember(withOutput){destinations.filter {withOutput || it.tab!=2}.map {if(it.tab==2)it.copy(label="工作流",icon="workflow") else it}}
     val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
     val transfer=if(clock==null)null else remember(clock,items,rtl){DockTransfer(clock,items,rtl)}
     val height=dockHeight()

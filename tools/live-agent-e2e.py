@@ -9,6 +9,60 @@ from urllib.parse import urlsplit
 
 APP = "com.alky.aide"
 STEPS = "create register reuse files upgrade update recall private drop gone".split()
+WORKFLOW_STAGES = ("setup", "generate", "manual", "timed")
+WORKFLOW_METRICS = re.compile(
+    r"state=(success|failed|stopped) sent=(\d+) turns=(\d+) calls=(\d+) list_ok=(\d+) "
+    r"auto=(\d+) usage=(\d+) codex=(\d+) run_ms=(\d+) ms=(\d+)", re.ASCII)
+
+
+def run_workflow(adb, guard, engine):
+    # Each invocation is a new process. In particular, timed must have no Studio
+    # Activity and must use the persisted key, workflow, thread and scheduler.
+    for stage in WORKFLOW_STAGES:
+        guard()
+        adb("shell", "am", "force-stop", APP)
+        result = adb("shell", "am", "instrument", "-w", "-r",
+                     "-e", "class", APP + ".LiveFlowTest", "-e", "flowLive", "yes",
+                     "-e", "engine", engine, "-e", "stage", stage,
+                     APP + ".test/androidx.test.runner.AndroidJUnitRunner", timeout=800)
+        report = adb("shell", "run-as", APP, "cat", "cache/live-flow-report")
+        rows = [line[len(stage) + 1:] for line in report.splitlines() if line.startswith(stage + " ")]
+        # Do not print instrumentation output, UI trees, model text, URLs or
+        # arbitrary exception messages. Accept only the probe's fixed vocabulary.
+        verified = [row for row in rows if re.fullmatch(r"verified=1 ms=[0-9]+", row)]
+        valid = "OK (1 test)" in result and len(verified) == 1
+        if stage == "generate":
+            previews = [row for row in rows if re.fullmatch(r"preview_ms=[0-9]+ ms=[0-9]+", row)]
+            shape = [row for row in rows if re.fullmatch(r"shape=condition-loop2-loop2 ms=[0-9]+", row)]
+            valid = valid and len(previews) == len(shape) == 1
+            for row in previews + shape:
+                print(engine, stage, row, flush=True)
+        if stage in ("manual", "timed"):
+            metrics = [m for row in rows if (m := WORKFLOW_METRICS.fullmatch(row))]
+            valid = valid and len(metrics) == 1
+            for m in metrics:
+                print(engine, stage, m[0], flush=True)
+                sent, turns, calls, listed, auto, usage, codex = map(int, m.groups()[1:8])
+                valid = (valid and m[1] == "success" and sent == turns == 6
+                         and calls >= listed >= 1 and auto > 0 and 1 <= usage <= 6
+                         and codex == (6 if engine == "Codex" else 0))
+        if stage == "timed":
+            rearmed = [row for row in rows if re.fullmatch(r"activity=0 rearmed=1 ms=[0-9]+", row)]
+            valid = valid and len(rearmed) == 1
+            for row in rearmed:
+                print(engine, stage, row, flush=True)
+        if not valid:
+            for row in rows:
+                failure = re.fullmatch(
+                    r"failed=(guard|read-only|prepare|structure|open-generator|model-generation|"
+                    r"parse-generated-dsl|save|schedule|job-delivery|rearm|open-workflow|manual-run|"
+                    r"route|messages|tool-receipt|usage|open-thread) type=\S* ms=([0-9]+)", row)
+                if failure:
+                    print(engine, stage, "failed=" + failure[1], "ms=" + failure[2], flush=True)
+                elif re.fullmatch(r"thread_turns=[0-9]+ ms=[0-9]+", row):
+                    print(engine, stage, row, flush=True)
+            raise RuntimeError(f"Workflow {stage} did not pass all checks")
+        print(engine, stage, verified[0], flush=True)
 
 
 def main():
@@ -16,7 +70,10 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--disposable-avd", required=True, help="Exact AVD name. Clears test app data on exit.")
     parser.add_argument("--engine", choices=("Native", "Codex"), required=True)
-    parser.add_argument("--context", action="store_true", help="Only verify the last-request inspector with two paid messages")
+    probes = parser.add_mutually_exclusive_group()
+    probes.add_argument("--context", action="store_true", help="Only verify the last-request inspector with two paid messages")
+    probes.add_argument("--workflow", action="store_true",
+                        help="Paid workflow generation and two six-turn runs, including a scheduled job without an Activity")
     parser.add_argument("--provider", required=True, help="OpenCode provider name, not a token")
     parser.add_argument("--model", required=True)
     parser.add_argument("--config", type=Path, default=Path.home()/".config/opencode/opencode.json")
@@ -51,6 +108,9 @@ def main():
     try:
         adb("shell", "-T", "run-as", APP, "sh", "-c",
             "'umask 077; mkdir -p cache && cat > cache/live-model.json'", data=payload)
+        if args.workflow:
+            run_workflow(adb, guard, args.engine)
+            return
         if args.context:
             guard()
             result = adb("shell", "am", "instrument", "-w", "-r",

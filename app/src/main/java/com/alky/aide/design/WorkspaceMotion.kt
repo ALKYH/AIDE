@@ -109,7 +109,7 @@ internal class WorkspaceMotion {
             fromOutput=request.showOutput
             fromDevice=device
             toDevice=opened.workspace.isDeviceProject
-            toOutput=!toDevice && opened.workspace.preferences.getString("projectType","")!="apk"
+            toOutput=true // Workflows are available in every workspace.
             oldTitle=request.title
             nextTitle=title(opened.workspace.projectId)
             outgoing=first.await()

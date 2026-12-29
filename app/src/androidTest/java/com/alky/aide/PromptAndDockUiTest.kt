@@ -55,7 +55,7 @@ class PromptAndDockUiTest {
             }
         }.use {
             val chat=ui.onNodeWithText("对话")
-            val output=ui.onNodeWithText("产出")
+            val output=ui.onNodeWithText("工作流")
             chat.performTouchInput {click()}
             output.performTouchInput {down(center);moveBy(Offset(width*.23f,-height*.36f));up()}
             chat.performTouchInput {down(center);moveBy(Offset(-width*.8f,0f));moveBy(Offset(0f,-height*1.3f));up()}

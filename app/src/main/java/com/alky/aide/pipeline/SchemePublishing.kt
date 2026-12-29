@@ -64,7 +64,7 @@ internal fun preparePublication(raw:String,scheme:ToolchainScheme,original:Strin
     val previous=schemes.drop(builtinSchemes.size).firstOrNull {it.id==original}
     require(original.isEmpty() || (previous!=null && original==scheme.id)){"原方案不存在或 ID 已改变"}
     if(base!=null)require((base in builtinSchemes || previous==base) && scheme.copy(ui=base.ui)==base.editableCopy()){
-        "原方案已变化，请从产出页重新设计面板"
+        "原方案已变化，请从「工作流 → 构建」重新设计面板"
     }
     require(schemes.none {it.id!=original && (it.id==scheme.id || it.name==scheme.name)}){"方案 ID 或名称已存在"}
     val custom=schemes.drop(builtinSchemes.size).filter {it.id!=original}+scheme
