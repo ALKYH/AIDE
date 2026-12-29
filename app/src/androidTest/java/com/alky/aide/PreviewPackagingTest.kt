@@ -24,6 +24,12 @@ class PreviewPackagingTest {
             ws.write("docs/notes.txt","资料 A")
             ws.write("assets/docs/notes.txt","同名资料")
             val receipt=ws.buildWithReceipt()
+            fun assertNoIntermediates(){
+                val cache=File(context.cacheDir,"builds/$id")
+                for(name in listOf("input.jar","compiled.dex","unsigned.apk"))assertFalse(File(cache,name).exists())
+                for(name in listOf("pending.apk","pending-receipt"))assertFalse(File(ws.projectDir,name).exists())
+            }
+            assertNoIntermediates()
             val apk=ws.artifact
             assertTrue(ws.readyToInstall)
             assertTrue("assets/assets/" in receipt && "1 项与上层同名" in receipt)
@@ -56,6 +62,8 @@ class PreviewPackagingTest {
             assertFalse(ws.readyToInstall)
             assertEquals("",ws.previewReceipt())
             assertEquals(lastGood,apkFileSha256(apk))
+            assertTrue(ws.chatArtifacts().isEmpty())
+            assertNoIntermediates()
         } finally {
             privateProjectDir(context,id).deleteRecursively()
             File(context.filesDir,"releases/$id").deleteRecursively()

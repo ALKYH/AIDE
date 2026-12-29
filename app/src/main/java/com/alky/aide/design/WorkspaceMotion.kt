@@ -1,18 +1,13 @@
 package com.alky.aide
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
-import kotlin.math.sin
+import kotlinx.coroutines.flow.first
 
 internal val LocalWorkspaceMotion=staticCompositionLocalOf<WorkspaceMotion?> {null}
 
@@ -23,7 +18,7 @@ internal data class WorkspaceReturn(
 
 internal data class WorkspaceDestination(
     val id:String?,val device:Boolean,val fromTab:Int,val toTab:Int,
-    val showOutput:Boolean,val settingsPage:String,val origin:String,val title:String,
+    val settingsPage:String,val origin:String,val title:String,
     val resume:WorkspaceReturn
 )
 
@@ -36,20 +31,21 @@ internal fun Float.ease():Float=this*this*(3f-2f*this)
 internal class WorkspaceMotion {
     private val clock=Animatable(0f)
     val fraction:State<Float> = clock.asState()
-    var preparing by mutableStateOf(false)
-        private set
     var active by mutableStateOf(false)
         private set
-    val locked get()=preparing || active
+    val locked get()=active
+    suspend fun awaitIdle(){
+        if(active)snapshotFlow {active}.first { !it }
+    }
+    // True only for the destination's first composition. The original page
+    // stays mounted until preparation finishes; input unlocks only after entry.
+    var mounting by mutableStateOf(false)
+        private set
     var arrived by mutableStateOf(false)
         private set
     var fromTab=0
         private set
     var toTab=0
-        private set
-    var fromOutput=true
-        private set
-    var toOutput=true
         private set
     var oldTitle=""
         private set
@@ -60,7 +56,20 @@ internal class WorkspaceMotion {
     var toDevice=false
         private set
     val direction get()=if(toDevice || fromDevice==toDevice)1f else -1f
-    val global:State<Float> = derivedStateOf {
+    // Equality gates keep the full-page layer out of the invalidation set
+    // while only the toolbar is changing, including at lock and unlock.
+    val bodyOffset:State<Float> = derivedStateOf(structuralEqualityPolicy()){
+        val t=fraction.value
+        when{
+            t<=0f || !active->0f
+            !arrived->-t.part(0f,.30f).ease()
+            else->{
+                val rest=1f-t.part(.30f,1f)
+                rest*rest*rest
+            }
+        }
+    }
+    val global:State<Float> = derivedStateOf(structuralEqualityPolicy()) {
         val t=FastOutSlowInEasing.transform(fraction.value.part(0f,.84f))
         when {
             !active || fromDevice==toDevice->if(toDevice)1f else 0f
@@ -71,7 +80,7 @@ internal class WorkspaceMotion {
     // The project key is replaced one third into the switch. Keep the reveal
     // on the same clock so neither the rail nor its captions jump at handoff.
     private val captionHold=Animatable(0f)
-    val modeCaptions:State<Float> = derivedStateOf {
+    val modeCaptions:State<Float> = derivedStateOf(structuralEqualityPolicy()) {
         val rest=captionHold.value
         if(active && fromDevice!=toDevice)rest+(1f-rest)*fraction.value.part(0f,.56f).ease() else rest
     }
@@ -86,10 +95,6 @@ internal class WorkspaceMotion {
         val to=if(toDevice)1f else 0f
         return start+(to-start)*FastOutSlowInEasing.transform(fraction.value.part(0f,.64f))
     }
-    var frameRequest by mutableStateOf<CompletableDeferred<ImageBitmap?>?>(null)
-        private set
-    var outgoing:ImageBitmap?=null
-        private set
     private val saved=mutableMapOf<String,WorkspaceReturn>()
     fun resume(id:String)=saved.remove(id)
 
@@ -97,109 +102,73 @@ internal class WorkspaceMotion {
                        load:suspend ()->OpenProject,title:(String)->String,valid:()->Boolean,
                        replace:(OpenProject)->Unit)=coroutineScope {
         if(locked)return@coroutineScope
-        preparing=true
+        // Start moving on the first frame. Preparation can finish in parallel;
+        // a slow checkout holds the live old page, never an empty destination.
+        fromTab=request.fromTab
+        toTab=request.toTab
+        fromDevice=device
+        toDevice=request.device
+        oldTitle=request.title
+        nextTitle=if(request.device)"" else request.id?.let(title).orEmpty()
+        arrived=false
+        clock.snapTo(0f)
+        active=true
         try {
-            val frame=CompletableDeferred<ImageBitmap?>()
-            frameRequest=frame
-            val first=async {withTimeoutOrNull(145){frame.await()}}
-            val opened=load()
+            val opening=async {load()}
+            clock.animateTo(.30f,tween(112,easing=LinearEasing))
+            val opened=opening.await()
             if(!valid() || opened.workspace.projectId==request.origin)return@coroutineScope
-            fromTab=request.fromTab
-            toTab=request.toTab
-            fromOutput=request.showOutput
-            fromDevice=device
             toDevice=opened.workspace.isDeviceProject
-            toOutput=true // Workflows are available in every workspace.
-            oldTitle=request.title
             nextTitle=title(opened.workspace.projectId)
-            outgoing=first.await()
-            if(!valid())return@coroutineScope
-            frameRequest=null
-            clock.snapTo(0f)
-            arrived=false
-            active=true
-            preparing=false
-            clock.animateTo(.30f,tween(145,easing=LinearEasing))
-            if(!valid())return@coroutineScope
             saved[request.origin]=request.resume
             arrived=true
+            // A welcome page has no lazy history to measure. Splitting it
+            // would request another frame while the first is still in traversal.
+            mounting=fromDevice!=toDevice && (toTab==1 ||
+                (toTab==0 && !opened.timeline.prefs.getString("chat",null).isNullOrEmpty()))
             replace(opened)
-            // Start the entrance clock on the new composition's first frame.
-            clock.animateTo(1f,tween(355,easing=LinearEasing))
+            // Use the existing frame boundary: lay out the controls and the
+            // input field first, then mount the editor or the message list.
+            withFrameNanos { }
+            mounting=false
+            clock.animateTo(1f,tween(248,easing=LinearEasing))
             if(fromDevice!=toDevice)captionHold.snapTo(1f)
         }finally{
-            frameRequest=null
-            preparing=false
+            mounting=false
             active=false
             grabbed=null
-            outgoing=null
             oldTitle=""
             nextTitle=""
         }
     }
 }
 
-// A single, in-memory image of the outgoing Compose body bridges disposal of
-// nested layers. Excludes the system bars, dialogs, keyboard, header and dock.
-private fun Modifier.leaving(motion:WorkspaceMotion,rtl:Float)=graphicsLayer {
-    val end=if(motion.outgoing==null).44f else .74f
-    val t=motion.fraction.value.part(0f,end).ease()
-    alpha=1f-t
-    translationX=-rtl*motion.direction*size.width*.31f*t
-    translationY=14.dp.toPx()*t
-    scaleX=1f-.09f*t
-    scaleY=scaleX
-    rotationZ=-rtl*motion.direction*.85f*t
-    transformOrigin=TransformOrigin(.5f,.25f)
-    clip=true
-    shape=RoundedCornerShape((24f*t).dp)
-}
-
+// No bitmap readback or persistent screenshot. The two live compositions
+// share a clock and are never mounted at the same time.
 @Composable internal fun WorkspaceBody(modifier:Modifier,content:@Composable ()->Unit){
     val motion=LocalWorkspaceMotion.current
     val rtl=if(androidx.compose.ui.platform.LocalLayoutDirection.current==androidx.compose.ui.unit.LayoutDirection.Rtl)-1f else 1f
-    val request=motion?.frameRequest
-    val layer=if(request!=null)rememberGraphicsLayer() else null
-    val drawn=remember(request){if(request!=null)CompletableDeferred<Unit>() else null}
-    if(request!=null && layer!=null && drawn!=null)LaunchedEffect(request){
-        drawn.await()
-        val image=try {layer.toImageBitmap()}
-        catch(cancel:CancellationException){throw cancel}
-        catch(_:Exception){null}
-        request.complete(image)
-    }
-    // Keep content at the same composition slot when capture starts/stops.
     Box(modifier){
-        val transform=when{
-            layer!=null && drawn!=null->Modifier.drawWithContent {
-                layer.record {this@drawWithContent.drawContent()}
-                drawLayer(layer)
-                drawn.complete(Unit)
-            }
-            motion==null || !motion.active->Modifier
-            !motion.arrived->Modifier.leaving(motion,rtl)
-            else->Modifier.graphicsLayer {
-                val t=motion.fraction.value.part(.30f,.97f)
-                val left=(1f-t)*(1f-t)*(1f-t)
-                // If capture was unavailable, overlap the handoff in
-                // time instead of rendering an empty intermediate page.
-                val floor=if(motion.outgoing==null).34f else 0f
-                alpha=floor+(1f-floor)*t.part(0f,.60f).ease()
-                translationX=rtl*motion.direction*size.width*.22f*left
-                translationY=22.dp.toPx()*left
-                scaleX=1f-.06f*left+.006f*sin(t*3.141593f)
-                scaleY=scaleX
-                transformOrigin=TransformOrigin(.5f,.18f)
-                shape=RoundedCornerShape((24*left).dp)
-                clip=left>0f
-            }
+        // Isolate motion to the render layer. The idle page has no backing
+        // texture. During a switch the GPU reuses the settled content across
+        // transforms, including the expensive frosted composer and Markdown.
+        val transform=if(motion==null)Modifier else Modifier.graphicsLayer {
+            val offset=motion.bodyOffset.value
+            if(offset==0f)return@graphicsLayer
+            val entering=offset>0f
+            val distance=kotlin.math.abs(offset)
+            compositingStrategy=CompositingStrategy.Offscreen
+            val staging=motion.fromDevice!=motion.toDevice &&
+                (if(entering)motion.toTab else motion.fromTab)==1
+            alpha=1f-(if(staging).92f else .62f)*distance
+            translationX=rtl*motion.direction*size.width*(if(entering).125f else -.096f)*distance
+            translationY=12.dp.toPx()*distance
+            scaleX=1f-.038f*distance
+            scaleY=scaleX
+            transformOrigin=TransformOrigin(.5f,.2f)
         }
-        Box(Modifier.fillMaxSize().then(transform)){content()}
-        if(motion!=null && motion.active && motion.arrived){
-            motion.outgoing?.let {image->
-                Image(image,null,Modifier.matchParentSize().leaving(motion,rtl),contentScale=ContentScale.FillBounds)
-            }
-        }
+        if(motion?.mounting==true && motion.toTab==1)Spacer(Modifier.fillMaxSize())
+        else Box(Modifier.fillMaxSize().then(transform)){content()}
     }
 }
 

@@ -13,7 +13,7 @@ private fun PreviewResources.customBase(name:String,depth:Int=0):CustomBase? {
     if(depth>4 || !name.matches(Regex("""[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)+""")))return null
     val path=name.replace('.','/')
     val file=listOf("java/$path.kt","kotlin/$path.kt","java/$path.java").map {sourceSet+it}
-        .firstOrNull {it.length<512 && ws.file(it).let {f->f.isFile && f.length()<=262144}} ?: return null
+        .firstOrNull {files.resource(it)?.let {f->f.isFile && f.length()<=262144}==true} ?: return null
     val source=read(file)
     val short=name.substringAfterLast('.')
     val parent=Regex("""\bclass\s+$short\b(?:[^{]{0,2048}?)(?:extends\s+|\)\s*:\s*|\s+:\s*)([\w.]+)""")
@@ -40,7 +40,7 @@ internal fun readLayoutPreview(ws:Workspace,path:String,source:String,night:Bool
             drawings[ref]=resolve(resources.xml(name))
             return
         }
-        val file=ws.file(name)
+        val file=resources.files.resource(name) ?: return
         if(images.size>=10 || file.length()>8*1024*1024)return
         val options=BitmapFactory.Options().apply {inJustDecodeBounds=true;inSampleSize=1}
         BitmapFactory.decodeFile(file.path,options)

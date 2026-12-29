@@ -146,23 +146,22 @@ class AgentInteractionUiTest {
         }
     }
 
-    @Test fun generatorOpensConversationOnceWithoutSavingOrRunning(){
+    @Test fun chatFilePreviewClosesInPlaceWithoutSelectingAnotherFile(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val id=java.util.UUID.randomUUID().toString()
         val ws=Workspace(context,id)
-        var requested by mutableStateOf(true)
-        var opened=0
+        var open by mutableStateOf(true)
         try {
+            ws.write("index.html","<p>Do not fall back to me</p>")
+            ws.write("layout.xml","<TextView text=\"Demo\"/>")
             show {
-                ToolchainPage(ws,false,"android",{},{error("must not execute")},null,{},design={base->
-                    check(base==null)
-                    opened++
-                },generatorRequested=requested,consumeGenerator={requested=false}){picker->picker()}
+                if(open)ChatFilePreview(ws,"layout.xml"){open=false}
             }.use {
-                ui.runOnIdle {assertFalse(requested);assertEquals(1,opened)}
-                ui.onNodeWithText("生成草案").assertDoesNotExist()
-                assertFalse(ws.preferences.contains("scheme.selection"))
-                assertFalse(ws.preferences.contains("scheme.catalog"))
+                ui.onNodeWithText("静态预览").assertExists()
+                ui.onNodeWithText("layout.xml").assertExists()
+                ui.onNodeWithText("index.html").assertDoesNotExist()
+                ui.onNodeWithText("关闭").performClick()
+                ui.onNodeWithText("静态预览").assertDoesNotExist()
             }
         } finally {
             ws.root.deleteRecursively()

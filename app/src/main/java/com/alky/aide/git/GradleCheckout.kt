@@ -1,6 +1,10 @@
 package com.alky.aide
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.MergeCommand
 import org.eclipse.jgit.lib.Repository
@@ -132,8 +136,45 @@ internal fun githubCredentials(token:String)=object:UsernamePasswordCredentialsP
         uri.scheme=="https" && uri.host.equals("github.com",true) && uri.port in listOf(-1,443) && super.get(uri,*items)
 }
 
-internal fun Workspace.gradleRoots() = names().filter { it.substringAfterLast('/') in setOf("settings.gradle","settings.gradle.kts") }
-    .map { it.substringBeforeLast('/',"") }.distinct().sortedWith(compareBy({it.length},{it}))
+private val gradleScripts=listOf("settings.gradle.kts","settings.gradle")
+private const val discoveredRootKey="gradle.discoveredRoot"
+
+private fun Workspace.verifiedScript(path:String):String? = runCatching {
+    val script=file(path)
+    path.takeIf {script==File(root.canonicalFile,path) && script.isFile}
+}.getOrNull()
+
+// For large repositories, materialize relative paths only for settings files.
+private fun Workspace.gradleScriptsInTree(checkActive:()->Unit={})=entries().mapNotNull {entry->
+    checkActive()
+    if(entry.name in gradleScripts)verifiedScript(entry.relativeTo(root).invariantSeparatorsPath) else null
+}
+
+internal fun Workspace.gradleRoots() = gradleScriptsInTree().map {it.substringBeforeLast('/',"")}
+    .distinct().sortedWith(compareBy({it.length},{it})).toList()
+
+// The discovery hint is not a build selection. Always recheck it after a checkout
+// or an external edit, and never cache a miss or replace the user's last file.
+internal fun Workspace.gradleEntryFile(search:Boolean=true,checkActive:()->Unit={}):String? {
+    val hint=preferences.getString(discoveredRootKey,null)
+    for(dir in listOfNotNull(preferences.getString("gradleRoot",null),"",hint).distinct()){
+        checkActive()
+        for(name in gradleScripts){
+            val path=if(dir.isEmpty())name else "$dir/$name"
+            verifiedScript(path)?.let {return it}
+        }
+    }
+    if(!search)return null
+    val script=gradleScriptsInTree(checkActive).firstOrNull() ?: return null
+    checkActive()
+    preferences.edit().putString(discoveredRootKey,script.substringBeforeLast('/',"")).apply()
+    return script
+}
+
+internal suspend fun Workspace.hasAnyGradleRoot():Boolean=withContext(Dispatchers.IO){
+    val context=currentCoroutineContext()
+    gradleEntryFile {context.ensureActive()}!=null
+}
 
 internal fun Workspace.hasOrigin() = isRepository && ProjectGit(this).useRepo {
     !it.repository.config.getString("remote","origin","url").isNullOrBlank()

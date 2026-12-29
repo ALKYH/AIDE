@@ -131,6 +131,7 @@ internal class FlowBackground(
                 if(!route && policy.evaluate(planTool,JSONObject()).effect==ReviewEffect.Allow)timeline.savePlan(turn,steps)
             }
             try {
+                val reads=agent?.let {ReadReceipts(it is CodexAgent)}
                 var repairing=false
                 var frame:String?=null
                 while(true){
@@ -230,6 +231,7 @@ internal class FlowBackground(
                                 if(name=="read_file")output else "")
                             input.put(msg("tool",output).put("tool_call_id",call.getString("id")).also {
                                 if(agent !is Agent)it.put("aideToolSucceeded",true)
+                                reads?.record(name,values,it)
                             })
                         }catch(e:Exception){
                             val stopped=e is CancellationException

@@ -28,7 +28,52 @@ internal fun toolArguments(arguments:JSONObject):String{
     }
 }
 
-internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread:String?=null){
+private val searchHit=Regex("""^[^\n]+:\d+:\d+  """)
+
+// Derive once from the actual receipt, before the persisted detail is capped.
+// Never count a partial listing as the total number of files on the device.
+internal fun readReceiptSummary(name:String,arguments:String,output:String):String? {
+    val prefix=when(name){
+        "list_files"->""
+        "list_root","read_lines"->"path · "
+        "search_source"->"query · "
+        else->return null
+    }
+    if(!arguments.startsWith(prefix))return null
+    val target=if(prefix.isEmpty())"" else " · "+arguments.substringBefore('\n').removePrefix(prefix)
+    if(name=="search_source" && !searchHit.containsMatchIn(output))return null
+    if(name=="read_lines" && output.isNotEmpty() && !output.first().isDigit())return null
+    if(name=="list_root" && (output.length>=16000 || output.endsWith("…（仅显示前 48 KiB）")))return "部分目录条目$target"
+    if(name=="read_lines" && output.length>=32000)return "部分行内容$target"
+    if(name=="list_files" && (output.length>=32000 || output.endsWith("\n…")))return "已列出部分文件"
+    var count=0
+    var start=0
+    while(start<output.length){
+        val end=output.indexOf('\n',start)
+        if(end!=start)count++
+        if(end<0)break
+        start=end+1
+    }
+    return when(name){
+        "list_files"->"已列出 $count 个文件"
+        "list_root"->"$count 项$target"
+        "read_lines"->"$count 行$target"
+        else->"返回 $count 处匹配$target"
+    }
+}
+
+// A one-project handoff. Never reuse a live ChatTimeline: it also owns
+// approvals, pending tool arrivals, undo state and animation state.
+internal class TranscriptSnapshot(
+    private val owner:SharedPreferences,private val thread:String,private val text:String,
+    val rows:ConversationRows,val groups:TimelineGroups,val rail:RailSnapshot?,val footprints:ReplyFootprints
+) {
+    fun matches(store:SharedPreferences)=store===owner &&
+        thread==store.getString("chatThread","first") && text===store.getString("chat",null)
+}
+
+internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread:String?=null,
+    snapshot:TranscriptSnapshot?=null){
     val changeRevision=androidx.compose.runtime.mutableIntStateOf(0)
     fun savePlan(turn:String,steps:List<String>){
         val key="plan.$turn"
@@ -55,8 +100,22 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
         val id=prefs.getString("turn.$thread.$offset",null) ?: return null
         return TurnUsage.decode(prefs.getString("tokens.$id",null))
     }
-    val rows=ConversationRows()
-    val groups=TimelineGroups()
+    val rows:ConversationRows
+    val groups:TimelineGroups
+    val footprints:ReplyFootprints
+    var rail:RailSnapshot?=null
+    init {
+        val cached=snapshot?.takeIf {fixedThread==null && it.matches(prefs)}
+        rows=cached?.rows ?: ConversationRows()
+        groups=cached?.groups ?: TimelineGroups()
+        rail=cached?.rail
+        footprints=cached?.footprints ?: ReplyFootprints()
+    }
+    fun snapshot():TranscriptSnapshot?{
+        val text=prefs.getString("chat",null) ?: return null
+        val parsed=rows.snapshot(text) ?: return null
+        return TranscriptSnapshot(prefs,thread,text,parsed,groups.snapshot(),rail,footprints.snapshot())
+    }
     val sendMotion=SendMotion()
     val thinking=androidx.compose.runtime.mutableStateOf<TurnSummary?>(null)
     fun finishSummary(summary:TurnSummary){
@@ -88,7 +147,16 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
     private val kinds=mutableMapOf<String,ToolKind>()
     fun toolKind(id:String):ToolKind=kinds.getOrPut(id){tool(id).kind()}
     private fun JSONObject.kind()=ToolKind(optString("turn"),toolFamily(optString("name")),optString("batch"),
-        optLong("start"),optBoolean("familyBatch"),has("prelude"))
+        optLong("start"),optBoolean("familyBatch"),has("prelude"),optString("state"))
+    // A background worker or a different timeline can finish the call while
+    // this deck is off screen. Terminal records never transition back to running.
+    fun refreshToolState(id:String):String {
+        val cached=toolKind(id)
+        if(cached.state!="running")return cached.state
+        val state=tool(id).optString("state")
+        if(state!=cached.state)kinds[id]=cached.copy(state=state)
+        return state
+    }
     fun prelude(id:String):List<SummaryPart> = if(toolKind(id).hasPrelude)
         decodeParts(tool(id).optString("prelude")) else emptyList()
     fun preludeTime(id:String):Long=arrivals[id]?.created ?: 0L
@@ -128,16 +196,21 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
         if(record.optString("state")!="running")return
         if(schemeId!=null && state=="ok")record.put("schemeId",schemeId)
         val output=if(record.optString("name")==phoneTool)record.phoneOutput(detail) else detail
-        val summary=if(record.optString("name")=="list_files" && state=="ok")"已列出 "+output.lineSequence().count {it.isNotBlank()}+" 个文件"
-            else output.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
+        val brief=if(state=="ok")readReceiptSummary(record.optString("name"),record.optString("arguments"),output) else null
+        val summary=brief ?: output.lineSequence().firstOrNull {it.isNotBlank()}.orEmpty().take(180)
         if(tail.isNotEmpty())record.put("tail",tail.takeLast(8000))
         record.put("state",state).put("detail",output.take(6000)).put("summary",summary).put("end",System.currentTimeMillis())
+        kinds[id]?.let {kinds[id]=it.copy(state=state)}
         prefs.edit {putString("call.$id",record.toString())}
     }
     fun interruptOrphans(){
         val saved=prefs.all
         val delegated=saved.filterKeys {it.startsWith("gradleCard.")}.values.toSet()+PhoneOverlayCall.activeCard
-        saved.keys.filter {it.startsWith("call.") && it.removePrefix("call.") !in delegated}.forEach {key->finishCall(key.removePrefix("call."),"stopped","上一次执行已中断")}
+        for((key,value) in saved){
+            if(!key.startsWith("call.") || value !is String || "running" !in value)continue
+            val id=key.removePrefix("call.")
+            if(id !in delegated)finishCall(id,"stopped","上一次执行已中断")
+        }
     }
     // Direct device calls used to append a second, identical assistant message.
     // Never suppress a parent's own follow-up or infer duplication from the title.

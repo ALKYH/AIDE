@@ -50,13 +50,13 @@ internal fun localPreviewStep(prompt:String,file:String?,results:Map<String,Stri
     val written = results["write_file"]
     val built = results["build_apk"]
     if (built != null && wantsInstall) return call("install_apk")
-    if (built != null) return reply(built + "。可到「工作流 → 构建」导出安装包。")
+    if (built != null) return reply(built + "。可在对话中继续请求安装。")
     val kotlinCounter = prompt.contains("Kotlin",true) && ("计数器" in prompt || prompt.contains("counter",true))
     val nativeCounter = "原生" in prompt && "计数器" in prompt
     val path=file ?: when {kotlinCounter->kotlinEntry; nativeCounter->"Preview.java";else->"index.html"}
     val wantsBuild = buildPattern.containsMatchIn(prompt) && !Regex("不要(构建|打包)|无需(构建|打包)").containsMatchIn(prompt)
     if (available!=null && (wantsBuild && builder !in available || wantsInstall && "install_apk" !in available))
-        return reply("当前工作区没有对应的构建或安装工具。可在「工作流 → 构建」选择工具链，或使用 /scheme 设计方案。")
+        return reply("当前工作区没有对应的构建或安装工具。请检查助手权限，或使用 /scheme 设计方案。")
     if (written != null) return if (wantsBuild || wantsInstall) call(builder) else reply(written + "。")
     val title = titlePattern.find(prompt)?.groupValues?.get(1)?.trim()
     val create=Regex("创建|生成|新建|制作|做一个|create",RegexOption.IGNORE_CASE).containsMatchIn(prompt)

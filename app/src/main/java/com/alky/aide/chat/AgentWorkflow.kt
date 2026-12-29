@@ -101,8 +101,7 @@ internal fun Workspace.inspectTool(name: String, args: JSONObject): String = whe
             ProjectGit(this).diff(path,null).take(24000)
         } else ProjectGit(this).view(0).let {it.branch+"\n"+it.changes.map { row->row.path }.take(150).joinToString("\n").ifBlank {"工作区干净"}}
     }
-    "list_artifacts" -> (if(preferences.getString("projectType","")=="apk")listOf(rebuiltApk)
-        else if(isRepository)repoApks() else listOf(artifact,gradleRelease)).filter {it.isFile}
+    "list_artifacts" -> chatArtifacts()
         .joinToString("\n") {file->
             val hint=when{
                 file!=artifact->""

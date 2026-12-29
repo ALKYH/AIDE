@@ -2,6 +2,7 @@ package com.alky.aide
 
 import android.content.*
 import android.content.pm.PackageManager
+import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -10,8 +11,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import rikka.shizuku.Shizuku
 import java.io.File
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 internal enum class DeviceMode(val title:String) {
     STANDARD("标准"), SHIZUKU("Shizuku"), ROOT("Root");
@@ -44,64 +43,126 @@ internal object DeviceAccess {
     }.getOrDefault("连接已断开")
 
     internal fun rootBroker()=runCatching {brokerReady() && Shizuku.getUid()==0}.getOrDefault(false)
-    internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
-        check(brokerReady()){brokerStatus()}
-        val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))
-            .processNameSuffix("project_device").daemon(false).version(8)
-        var connection:ServiceConnection?=null
-        try {
-            val binder=withContext(Dispatchers.Main.immediate) {
-                withTimeoutOrNull(15000) {suspendCancellableCoroutine<IBinder>{wait->
-                    val conn=object:ServiceConnection {
-                        override fun onServiceConnected(name:ComponentName?,binder:IBinder?){
-                            if(wait.isActive){
-                                if(binder?.pingBinder()==true)wait.resume(binder)
-                                else wait.resumeWithException(IllegalStateException("设备服务未就绪"))
-                            }
-                        }
-                        override fun onServiceDisconnected(name:ComponentName?){
-                            if(wait.isActive)wait.resumeWithException(IllegalStateException("设备服务已断开"))
-                        }
-                    }
-                    connection=conn
-                    Shizuku.bindUserService(args,conn)
-                }} ?: error("连接设备服务超时")
+    // Use a distinct Shizuku connection cache key for short reads. A phone-use
+    // session can last minutes and owns mutable input state until skyCancel().
+    private val readers=DeviceReadChannel<Link>(CoroutineScope(SupervisorJob()+Dispatchers.IO),
+        alive={it.alive()},disconnect={it.close()})
+
+    private class Link(context:Context,reader:Boolean):ServiceConnection{
+        private val server=Shizuku.getBinder()
+        private val args=Shizuku.UserServiceArgs(ComponentName(context,ProjectDeviceService::class.java))
+            .processNameSuffix(if(reader)"project_reader" else "project_device").daemon(false).version(8)
+            .also {if(reader)it.tag("aide_project_reader")}
+        private val ready=CompletableDeferred<IBinder>()
+        @Volatile private var lost=false
+        lateinit var service:IProjectDevice
+            private set
+
+        override fun onServiceConnected(name:ComponentName?,binder:IBinder?){
+            if(binder!=null)ready.complete(binder) else onServiceDisconnected(name)
+        }
+        override fun onServiceDisconnected(name:ComponentName?){
+            lost=true
+            ready.completeExceptionally(DeviceDisconnected())
+        }
+        override fun onBindingDied(name:ComponentName?)=onServiceDisconnected(name)
+        override fun onNullBinding(name:ComponentName?)=onServiceDisconnected(name)
+
+        fun alive()=!lost && Shizuku.getBinder()===server && server?.isBinderAlive==true &&
+            service.asBinder().isBinderAlive
+
+        suspend fun open():Link {
+            try {
+                withContext(Dispatchers.Main){Shizuku.bindUserService(args,this@Link)}
+                val binder=withTimeoutOrNull(15_000){ready.await()} ?: error("连接设备服务超时")
+                service=IProjectDevice.Stub.asInterface(binder)
+                if(!alive())throw DeviceDisconnected()
+                return this
+            }catch(e:Throwable){
+                close()
+                throw e
             }
-            withContext(Dispatchers.IO){
-                val service=IProjectDevice.Stub.asInterface(binder)
+        }
+
+        suspend fun close()=withContext(NonCancellable+Dispatchers.Main){
+            // Shizuku 13.1.5 remove=true alone leaves the old callback in its
+            // cache until the asynchronous death notification. Detach it first.
+            runCatching {Shizuku.unbindUserService(args,this@Link,false)}
+            if(Shizuku.getBinder()===server)runCatching {Shizuku.unbindUserService(args,this@Link,true)}
+            Unit
+        }
+    }
+
+    internal suspend fun <T> broker(context:Context,rootRequired:Boolean=false,action:suspend (IProjectDevice)->T):T=serviceLock.withLock {
+        withContext(Dispatchers.IO){
+            check(brokerReady()){brokerStatus()}
+            val link=Link(context,false).open()
+            try {
+                val service=link.service
                 check(!rootRequired || service.identity()==0){"服务身份已改变，请重新检测 Root"}
                 action(service)
+            }finally{link.close()}
+        }
+    }
+
+    // The Shizuku client wraps DeadObjectException in RuntimeException.
+    private inline fun <T> readTransport(block:()->T):T=try {
+        block()
+    }catch(e:Exception){
+        if(e is CancellationException || e is SecurityException)throw e
+        if(e is DeadObjectException || e.cause is DeadObjectException)throw DeviceDisconnected(e)
+        throw e
+    }
+
+    private suspend fun <T> readService(context:Context,mode:DeviceMode,authorize:()->Unit,read:(IProjectDevice)->T):T{
+        return readers.read(authorize={
+            authorize()
+            readTransport {
+                if(!brokerReady()){
+                    if(Shizuku.getBinder()?.isBinderAlive!=true)throw DeviceDisconnected()
+                    error(brokerStatus())
+                }
+                mode.checkDirectoryUid(Shizuku.getUid())
             }
-        } finally {
-            withContext(NonCancellable+Dispatchers.Main.immediate){connection?.let {runCatching {Shizuku.unbindUserService(args,it,true)}}}
+        },connect={readTransport {Link(context,true).open()}}){link->
+            readTransport {
+                if(!link.alive())throw DeviceDisconnected()
+                mode.checkDirectoryUid(link.service.identity())
+                read(link.service).also {if(!link.alive())throw DeviceDisconnected()}
+            }
         }
     }
 
     /** The workspace browser has no effect on the agent's execution policy. */
     suspend fun listDirectory(context:Context,path:String,mode:DeviceMode)=withContext(Dispatchers.IO){
         val settings=context.getSharedPreferences("studio",0)
-        check(mode!=DeviceMode.STANDARD && settings.getString(directoryModeKey,null)==mode.name){
-            "目录访问方式已改变，请重新打开"
-        }
-        if(mode==DeviceMode.SHIZUKU){
-            check(brokerReady()){"请在设置 → 工作区目录中授权 Shizuku。若服务刚重启，请重新打开 AIDE。"}
-            broker(context){service->
-                mode.checkDirectoryUid(service.identity())
-                service.listRoot(path)
+        listing(context,path,mode){
+            check(mode!=DeviceMode.STANDARD && settings.getString(directoryModeKey,null)==mode.name){
+                "目录访问方式已改变，请重新打开"
             }
-        }else rootListing(context,path)
+        }
     }
     suspend fun listRoot(context:Context,path:String,session:ToolReviewGate)=withContext(Dispatchers.IO){
-        check(session.access==ExecutionAccess.Full && session.rootVerified){"当前会话未授权 Root 目录访问"}
-        rootListing(context,path)
+        val revision=session.revision
+        listing(context,path,DeviceMode.ROOT){
+            check(session.access==ExecutionAccess.Full && session.rootVerified && session.revision==revision){
+                "当前会话未授权 Root 目录访问"
+            }
+        }
     }
-    private suspend fun rootListing(context:Context,path:String):String{
-        if(rootBroker())return broker(context,true){it.listRoot(path)}
-        check(ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
-        return ProjectCommands.listRoot(path,true)
+    private suspend fun listing(context:Context,path:String,mode:DeviceMode,authorize:()->Unit):String{
+        authorize()
+        ProjectCommands.directoryArgs(path)
+        if(mode==DeviceMode.SHIZUKU || rootBroker()){
+            return readService(context,mode,authorize){it.listRoot(path)}
+        }
+        check(mode==DeviceMode.ROOT && ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
+        currentCoroutineContext().ensureActive()
+        authorize()
+        return ProjectCommands.listRoot(path,true).also {authorize()}
     }
     suspend fun verifyRoot(context:Context)=withContext(Dispatchers.IO){
-        if(rootBroker())return@withContext broker(context,true){"已授权 · UID "+it.identity()+" · Shizuku/Sui"}
+        if(rootBroker())return@withContext readService(context,DeviceMode.ROOT,{}){"已授权 · UID 0 · Shizuku/Sui"}
         check(ProjectCommands.rootUid()=="0") {"Root 管理器未授予 UID 0"}
         "已授权 · UID 0 · su"
     }

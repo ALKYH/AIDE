@@ -4,7 +4,6 @@ import android.app.PendingIntent
 import android.content.*
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import androidx.core.content.edit
 import java.util.UUID
 
@@ -70,7 +69,6 @@ class GradleResult : BroadcastReceiver() {
             return
         }
         val pending = goAsync()
-        val removeProgress=prefs.getString("chatBuildCard",null)==null
         Thread {
             try {
                 check(ok) { log.takeLast(1200).ifBlank { "Termux 未返回成功回执" } }
@@ -79,9 +77,7 @@ class GradleResult : BroadcastReceiver() {
                 val ws = Workspace(context,project)
                 val raw = ws.unsignedChatRelease(id)
                 val debug=prefs.getBoolean("jobDebug",false)
-                val label = try {
-                    ws.importGradleApk(Uri.fromFile(raw),requireNotNull(prefs.getString("chatBuildPackage",null)),hash,ws.chatRelease(id),debug)
-                } finally { raw.delete() }
+                val label=ws.importGradleApk(Uri.fromFile(raw),requireNotNull(prefs.getString("chatBuildPackage",null)),hash,ws.chatRelease(id),debug)
                 prefs.edit(commit=true) {
                     putString(if(debug)"lastDebugJob" else "lastSignedJob",id)
                     putString(if(debug)"lastDebugLabel" else "lastSignedLabel",label)
@@ -91,88 +87,75 @@ class GradleResult : BroadcastReceiver() {
             } catch(e:Exception) {
                 prefs.edit(commit=true) { putString("chatBuildMessage","构建或签名失败："+e.localizedMessage); putString("chatBuildState","failed") }
             } finally {
-                TaskAlerts.built(context,prefs.getString("chatBuildState","")=="ready","APK 构建",prefs.getBoolean("chatBuildInstall",true))
-                val timeline=ChatTimeline(prefs)
-                val progress=context.externalMediaDirs.firstOrNull()?.let {java.io.File(it,"build-results/$id.log")}
-                val tail=progress?.let {runCatching {readLogTail(it,8000)}.getOrDefault("")}.orEmpty()
-                timeline.finishJob(id,prefs.getString("chatBuildState","")=="ready",prefs.getString("chatBuildMessage","").orEmpty(),tail)
-                if(removeProgress)runCatching {
-                    context.externalMediaDirs.firstOrNull()?.let {java.io.File(it,"build-results/"+UUID.fromString(id)+".log").delete()}
+                // Failed builds and malformed receipts may also leave staged transfers.
+                // These per-job files are separate from the verified, private APK.
+                val staging=runCatching {
+                    val uuid=UUID.fromString(id)
+                    context.externalMediaDirs.firstOrNull {it!=null}?.let {java.io.File(it,"build-results/$uuid")}
+                }.getOrNull()
+                try {
+                    val okBuild=prefs.getString("chatBuildState","")=="ready"
+                    val tail=staging?.let {runCatching {readLogTail(java.io.File("$it.log"),8000)}.getOrDefault("")}.orEmpty()
+                    ChatTimeline(prefs).finishJob(id,okBuild,prefs.getString("chatBuildMessage","").orEmpty(),tail)
+                    TaskAlerts.built(context,okBuild,"APK 构建",prefs.getBoolean("chatBuildInstall",true))
+                } finally {
+                    if(staging!=null)for(ext in listOf("apk","zip","log"))runCatching {
+                        java.io.File("$staging.$ext").delete()
+                    }
+                    pending.finish()
                 }
-                pending.finish()
             }
         }.start()
     }
 }
 
-fun Workspace.launchPhoneGradle(profile: GradleProfile, release: Boolean, chatRun: Boolean = false, installWhenReady:Boolean=true,toolCard:String?=null) {
+// Gradle jobs are owned by chat or a workflow. Hand off only the per-job archive
+// and signed result inputs; never leave another project copy in shared Downloads.
+fun Workspace.launchPhoneGradle(profile:GradleProfile,release:Boolean,installWhenReady:Boolean=true,toolCard:String?=null) {
     val state=preferences.getString("chatBuildState","")
-    check(!chatRun || state!="building") {"本项目已有构建正在运行"}
-    check(!chatRun || state!="ready" || !preferences.getBoolean("chatBuildInstall",true)) {"请返回对话完成上一次构建的安装"}
-    val id = UUID.randomUUID().toString()
-    val name = "AIDE-$id.zip"
-    val values = ContentValues().apply {
-        put(MediaStore.Downloads.DISPLAY_NAME,name)
-        put(MediaStore.Downloads.MIME_TYPE,"application/zip")
-        put(MediaStore.Downloads.RELATIVE_PATH,"Download/AIDE")
-        put(MediaStore.Downloads.IS_PENDING,1)
-    }
-    val resolver = context.contentResolver
-    val transfer=if(chatRun)java.io.File(unsignedChatRelease(id).parentFile,"$id.zip") else null
-    val uri=if(transfer==null)requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)) else null
+    check(state!="building") {"本项目已有构建正在运行"}
+    check(state!="ready" || !preferences.getBoolean("chatBuildInstall",true)) {"请返回对话完成上一次构建的安装"}
+    require(release || !installWhenReady)
+    val id=UUID.randomUUID().toString()
+    val raw=unsignedChatRelease(id)
+    val folder=requireNotNull(raw.parentFile)
+    check(folder.isDirectory || folder.mkdirs()) {"无法创建 APK 接收目录"}
+    val archive=java.io.File(folder,"$id.zip")
+    val progress=java.io.File(folder,"$id.log")
     try {
-        val archiveDigest = java.security.MessageDigest.getInstance("SHA-256")
-        val stream=if(transfer!=null){
-            check(transfer.parentFile!!.isDirectory || transfer.parentFile!!.mkdirs())
-            transfer.outputStream()
-        } else requireNotNull(resolver.openOutputStream(requireNotNull(uri)))
-        stream.use { exportGradle(profile,java.security.DigestOutputStream(it,archiveDigest)) }
-        val archiveHash = archiveDigest.digest().joinToString("") { "%02x".format(it) }
-        if(uri!=null)resolver.update(uri,ContentValues().apply {put(MediaStore.Downloads.IS_PENDING,0)},null,null)
-        val variant=if(release) "release" else "debug"
-        val fileName=if(release) "app-release-unsigned.apk" else "app-debug.apk"
-        val progress=if(chatRun || toolCard!=null){
-            val file=java.io.File(unsignedChatRelease(id).parentFile,"$id.log")
-            file.parentFile!!.mkdirs()
-            if(toolCard!=null)ChatTimeline(preferences).attachLog(toolCard,file)
-            " '${file.path.replace("'","'\"'\"'")}'"
-        } else ""
-        val handoff = if (chatRun) {
-            require(release || !installWhenReady)
-            val raw = unsignedChatRelease(id)
-            check(raw.parentFile!!.isDirectory || raw.parentFile!!.mkdirs()) { "无法创建 APK 接收目录" }
-            """
-                apk=app/build/outputs/apk/$variant/$fileName
-                cp "${'$'}apk" "${raw.absolutePath}"
-                hash=$(sha256sum "${'$'}apk")
-                echo "POCKET_RELEASE $id ${'$'}{hash%% *}"
-            """.trimIndent()
-        } else ""
-        val script = """
+        val archiveDigest=java.security.MessageDigest.getInstance("SHA-256")
+        archive.outputStream().use {exportGradle(profile,java.security.DigestOutputStream(it,archiveDigest))}
+        val archiveHash=archiveDigest.digest().joinToString("") {"%02x".format(it)}
+        val variant=if(release)"release" else "debug"
+        val fileName=if(release)"app-release-unsigned.apk" else "app-debug.apk"
+        if(toolCard!=null)ChatTimeline(preferences).attachLog(toolCard,progress)
+        val script="""
             set -eu
-            archive="${transfer?.absolutePath ?: "/sdcard/Download/AIDE/$name"}"
+            archive=${schemeQuote(archive.absolutePath)}
             if [ ! -r "${'$'}archive" ]; then echo '在 Termux 中运行 termux-setup-storage 后重试' >&2; exit 2; fi
             mkdir -p "${'$'}HOME/AIDE/jobs"
             dir=$(mktemp -d "${'$'}HOME/AIDE/jobs/$id.XXXXXXXX")
-            trap 'rm -rf -- "${'$'}dir"; ${if(chatRun)"rm -f -- \"${'$'}archive\"" else ":"}' EXIT
+            trap 'rm -rf -- "${'$'}dir"; rm -f -- "${'$'}archive"' EXIT
             cd "${'$'}dir"
             cp "${'$'}archive" project.zip
             echo "$archiveHash  project.zip" | sha256sum -c -
-            ${if(chatRun)"rm -f -- \"${'$'}archive\"" else ""}
+            rm -f -- "${'$'}archive"
             unzip -q project.zip
             rm project.zip
             set -o pipefail
             echo "设备构建：$(uname -m) · uid=$(id -u) · $variant"
-            bash build-phone.sh $variant 2>&1 | tee "${if(chatRun)"/dev/null" else "/sdcard/Download/AIDE/$id-build.log"}"$progress ${if (chatRun) "| tail -c 4000" else ""}
-            ${if(chatRun)"" else "cp app/build/outputs/apk/$variant/$fileName /sdcard/Download/AIDE/$id-$variant.apk && echo Download/AIDE/$id-$variant.apk"}
-            $handoff
+            bash build-phone.sh $variant 2>&1 | tee ${schemeQuote(progress.absolutePath)} | tail -c 4000
+            apk=app/build/outputs/apk/$variant/$fileName
+            cp "${'$'}apk" ${schemeQuote(raw.absolutePath)}
+            hash=$(sha256sum "${'$'}apk")
+            echo "POCKET_RELEASE $id ${'$'}{hash%% *}"
         """.trimIndent()
-        dispatchTermux(id,script,false,"构建",if(chatRun) profile.applicationId else null,installWhenReady,debug=!release,toolCard=toolCard)
-    } catch(e:Exception) {transfer?.delete();if(uri!=null)resolver.delete(uri,null,null);throw e}
+        dispatchTermux(id,script,false,"构建",profile.applicationId,installWhenReady,debug=!release,toolCard=toolCard)
+    } catch(e:Exception) {
+        archive.delete()
+        throw e
+    }
 }
-
-
-
 
 internal fun Workspace.setupToolchainScript(sdk:String,id:String):String {
     require(sdk in listOf("36","37.2"))

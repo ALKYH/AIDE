@@ -183,7 +183,7 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
     val guide=c.schemeGuide!=null
     val compact=c.compact?.takeIf {sessionActions && !guide}
     val compress=rememberCompactAction(compact){consume();close()}
-    val shortcutIds=if(c.sample)setOf("/overview","/hello") else setOf("/overview","/test")
+    val shortcutIds=if(c.sample)setOf("/overview","/hello") else setOf("/overview","/preview","/build","/test")
     PanelSwap(page,Modifier.fillMaxWidth(),direction={_,next->if(next==ContextPage.Home)-1 else 1}){shown->
         if(shown==ContextPage.Files || shown==ContextPage.Commits){
             ContextResults(c,shown,sheet,{go(ContextPage.Home)}){id->
@@ -238,6 +238,14 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                     if(c.viewScheme!=null || shortcuts.isNotEmpty())ContextGroup(sheet,"常用操作"){
                         if(c.viewScheme!=null)ActionMatch(matches("生成工具链方案","/scheme"),"tiles","生成工具链方案",more=true){
                             consume();close();c.command("/scheme")
+                        }
+                        if(!sheet && c.viewScheme!=null){
+                            if(c.repository)ActionMatch(matches("Gradle 任务","/gradle"),"settings","Gradle 任务",command="/gradle"){
+                                consume();close();c.command("/gradle")
+                            }
+                            ActionMatch(matches("查看构建产物","/artifacts"),"file","查看构建产物",command="/artifacts"){
+                                consume();close();c.command("/artifacts")
+                            }
                         }
                         shortcuts.forEach {item->
                             ActionMatch(matches(item.actionTitle(),item.command,item.name,item.prompt),item.actionIcon(),

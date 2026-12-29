@@ -46,7 +46,6 @@ import kotlin.math.sin
         when{
             !drag.isNaN()->drag
             active->motion.thumb()
-            motion.preparing && motion.grabbed!=null->motion.grabbed!!
             else->fallback.value.coerceIn(0f,1f)
         }
     }}
@@ -113,7 +112,6 @@ import kotlin.math.sin
         val fontScale=LocalDensity.current.fontScale
         val label=MaterialTheme.typography.labelMedium.copy(fontWeight=FontWeight.SemiBold,
             fontSize=(12.5f*fontScale.coerceAtMost(1.23f)/fontScale).sp,letterSpacing=.1.sp)
-        val showLabels by remember(reveal){derivedStateOf {reveal.value>0f}}
         val halfLabel=12.5.dp*fontScale.coerceAtMost(1.23f)
         val direction=if(rtl)-1f else 1f
         repeat(2){index->
@@ -141,7 +139,7 @@ import kotlin.math.sin
                 }){
                     drawWorkspaceMark(index.toFloat(),lerp(ink,colors.onSurfaceVariant,abs(progress.value-index)),badge=false)
                 }
-                if(showLabels)BasicText(title,Modifier.clearAndSetSemantics {}.graphicsLayer {
+                BasicText(title,Modifier.clearAndSetSemantics {}.graphicsLayer {
                     val p=reveal.value
                     alpha=p.part(if(together).22f else .44f,1f).ease()
                     translationX=direction*(side*(4.5f-3f*p)+(if(together)11f else 0f)).dp.toPx()

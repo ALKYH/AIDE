@@ -202,7 +202,8 @@ class DeviceProjectUiTest {
                 waitFor(hasText("流程编排")).assertIsDisplayed()
                 ui.onNodeWithContentDescription("切换工作流、构建与预览").assertDoesNotExist()
                 chooseMode(false)
-                waitFor(hasContentDescription("切换工作流、构建与预览")).assertIsDisplayed()
+                waitFor(hasText("流程编排")).assertIsDisplayed()
+                ui.onNodeWithContentDescription("切换工作流、构建与预览").assertDoesNotExist()
                 assertEquals("default",library.getString("active",null))
                 assertEquals(original,folder.readSource("tasks.md"))
             }catch(failure:Throwable){

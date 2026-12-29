@@ -75,6 +75,16 @@ private fun localRequest(history:JSONArray,editorPath:String?,available:Set<Stri
         val code=prompt.drop(pythonPrefix.length).trim().removePrefix("```python\n").removeSuffix("\n```")
         return results[pythonTool]?.let(::reply) ?: call(pythonTool,JSONObject().put("code",code))
     }
+    if(prompt=="预览当前文件" || prompt=="/preview" || prompt.startsWith("/preview ") || prompt.startsWith("预览 ")){
+        if(available!=null && previewFileTool !in available)return reply("当前对话不支持文件预览，请检查项目和读取权限。")
+        return results[previewFileTool]?.let(::reply) ?: call(previewFileTool,
+            JSONObject().put("path",previewTarget(prompt,editorPath.orEmpty())))
+    }
+    if(prompt=="构建当前项目" || prompt=="/build"){
+        val builder=if(available!=null && "build_apk" !in available)"gradle_build" else "build_apk"
+        if(available!=null && builder !in available)return reply("当前项目没有可用的构建工具。")
+        return results[builder]?.let(::reply) ?: call(builder)
+    }
     if(prompt==helloPrompt)return reportStep(results,reads)
     if(prompt==overviewPrompt)return results["list_files"]?.let {reply(localOverview(it))} ?: call("list_files")
     if(prompt in setOf("查看助手能力","你能做什么","你能做什么？","/help")){

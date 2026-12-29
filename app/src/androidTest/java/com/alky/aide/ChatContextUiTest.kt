@@ -38,6 +38,7 @@ class ChatContextUiTest {
     private var code by mutableStateOf(emptyList<ChatAttachment>())
     private var folder by mutableStateOf<DeviceChatFolder?>(null)
     private var draft by mutableStateOf("")
+    private val commands=mutableListOf<String>()
 
     @After fun clean(){context.deleteSharedPreferences(id)}
 
@@ -46,12 +47,12 @@ class ChatContextUiTest {
         selection=if(global)null else ({code=listOf(selection)}),
         currentPath=if(global)"" else selection.path,files={listOf(selection.path,"README.md")},
         codex=true,resumable=false,reviewable=!global,phase="",plan=emptyList(),usage=null,
-        steer=null,stop=null,command={},commits={emptyList()},levels=emptyList(),effort=null,
+        steer=null,stop=null,command={commands.add(it)},commits={emptyList()},levels=emptyList(),effort=null,
         chooseEffort={},openQuestion=null,deviceFiles=files,removeDevice={files=files-it},
         pickDevice={files=listOf(brief,notes)},preparingFiles=false,
         skills=if(global)emptyList() else studioSkills.filter {it.command in listOf("/overview","/test","/kotlin-run")},
         global=global,folder=folder,pickFolder={folder=reference},removeFolder={folder=null},
-        selectWorkspace={}
+        selectWorkspace={},viewScheme=if(global)null else ({_:String->})
     )
 
     private fun show(global:Boolean,dark:Boolean,narrow:Boolean=false,transcript:String="")=
@@ -68,10 +69,10 @@ class ChatContextUiTest {
                 CompositionLocalProvider(LocalDensity provides density,LocalTimeline provides actions,
                     LocalWorkspaceMotion provides remember {WorkspaceMotion()},LocalChatControls provides controls(global)){
                     AideTheme(timeline.prefs,dark){
-                        GlassNavigationLayout(0,{},showOutput=!global){
+                        GlassNavigationLayout(0,{}){
                             Column(Modifier.fillMaxSize()){
-                                ProjectBar("相册",0,false,false,true,if(global)"全局" else "项目",{},{},
-                                    leading={_,_->AideWordmark()},trailing={ActionIcon("history","对话历史"){}})
+                                ProjectBar("相册",0,false,true,if(global)"全局" else "项目",{},{},
+                                    leading={_->AideWordmark()},trailing={ActionIcon("history","对话历史"){}})
                                 Column(Modifier.fillMaxSize().padding(horizontal=chatGutter())
                                     .padding(bottom=WorkbenchGap+LocalDockInset.current)){
                                     ChatPage(transcript,draft,{draft=it},{},false,false,"本地",listOf("本地"),{},{},true,null,
@@ -105,6 +106,17 @@ class ChatContextUiTest {
     private fun openMenu(){
         node(hasContentDescription("添加上下文与操作")).performClick()
         node(hasText("添加附件")).assertIsDisplayed()
+    }
+
+    @Test fun toolchainGuidanceIsOpenedOnceByTheChatMenu(){
+        show(global=false,dark=false).use {
+            openMenu()
+            node(hasText("生成工具链方案")).performScrollTo().performClick()
+            ui.runOnIdle {
+                assertEquals(listOf("/scheme"),commands)
+                assertTrue(draft.isEmpty())
+            }
+        }
     }
 
     @Test fun projectToolsReturnWithoutConsumingDraftAndSelectionCanBeRemoved(){

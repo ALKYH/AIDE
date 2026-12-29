@@ -195,7 +195,7 @@ private const val speechPage="语音识别"
         SettingsCard {
             SettingsChoice("项目工具链",listOf(unboundTitle)+schemes.map {it.name},selected?.name ?: unboundTitle,
                 summary=when {
-                    job.isNotEmpty() -> "运行结束后可在「工作流 → 构建」切换"
+                    job.isNotEmpty() -> "运行结束后可在对话中切换"
                     selected==null -> null
                     else -> selected.engine.title
                 },enabled=job.isEmpty()) { label ->

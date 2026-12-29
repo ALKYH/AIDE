@@ -57,7 +57,7 @@ internal data class SchemeButton(val title:String,val action:SchemeAction,val st
 internal val ToolchainScheme.optionsKey get()="scheme.options."+id
 internal fun schemeValues(raw:String)=runCatching {JSONObject(raw)}.getOrElse {JSONObject()}
 
-/** A shortcut runs its explicit steps, or follows the switches exactly like workspace Run.
+/** A shortcut runs its explicit steps, or follows the selected controls of the current scheme.
  * An explicit subset only collects outputs requested by that shortcut. */
 internal fun ToolchainScheme.resolveRun(values:JSONObject,button:SchemeButton?=null):ToolchainScheme {
     require(button==null || button.action==SchemeAction.Run)

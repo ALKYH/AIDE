@@ -22,7 +22,7 @@ internal fun schemeProposal(args:JSONObject,base:ToolchainScheme?):ToolchainSche
     require(spec is String || spec is JSONObject){"spec 需要完整的方案 JSON"}
     val raw=spec.toString()
     val proposal=if(base==null)ToolchainScheme.parse(raw) else {
-        require(base.engine!=SchemeEngine.Android){"内置 Android 面板不能替换"}
+        require(base.engine!=SchemeEngine.Android){"内置 Android 工具链不能替换"}
         val response=schemeDocument(raw)
         response.fields(setOf("ui"))
         val source=JSONObject(base.editableCopy().json())
@@ -64,7 +64,7 @@ internal fun preparePublication(raw:String,scheme:ToolchainScheme,original:Strin
     val previous=schemes.drop(builtinSchemes.size).firstOrNull {it.id==original}
     require(original.isEmpty() || (previous!=null && original==scheme.id)){"原方案不存在或 ID 已改变"}
     if(base!=null)require((base in builtinSchemes || previous==base) && scheme.copy(ui=base.ui)==base.editableCopy()){
-        "原方案已变化，请从「工作流 → 构建」重新设计面板"
+        "原方案已变化，请在对话中重新设计方案"
     }
     require(schemes.none {it.id!=original && (it.id==scheme.id || it.name==scheme.name)}){"方案 ID 或名称已存在"}
     val custom=schemes.drop(builtinSchemes.size).filter {it.id!=original}+scheme

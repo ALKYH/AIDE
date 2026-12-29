@@ -36,6 +36,7 @@ internal val reviewTools=listOf(
     ReviewTool("list_root","浏览 Root 目录","项目读取"),
     ReviewTool("list_files","列出文件","项目读取"),
     ReviewTool("read_file","读取文件","项目读取"),
+    ReviewTool(previewFileTool,"预览项目文件","项目读取"),
     ReviewTool("read_lines","按行读取","项目读取"),
     ReviewTool("search_source","搜索源码","项目读取","仅检索非敏感且未被禁止的文件，并将匹配行返回给助手。",true),
     ReviewTool("git_status","检查 Git 状态","项目读取"),
@@ -95,7 +96,7 @@ private val credentialNames=setOf(
 )
 private val credentialDirectories=setOf(".ssh",".aws",".gnupg",".kube",".azure",".docker","gcloud")
 private val credentialExtensions=setOf("jks","keystore","pem","key","p12","pfx","kdbx")
-private val fileOps=setOf("read_file","read_lines","git_diff","write_file","replace_at")
+private val fileOps=setOf(previewFileTool,"read_file","read_lines","git_diff","write_file","replace_at")
 
 internal fun protectedPath(path:String)=path.lowercase().split('/').any {part->
     part in credentialNames || part==".env" || part.startsWith(".env.") ||
@@ -157,7 +158,7 @@ internal data class ToolReviewPolicy(
         val id=tool.id
         val linked=when(id){
             inspectApkTool -> setOf("read_file","list_artifacts")
-            "inspect_asset","search_source","read_lines","git_diff" -> setOf("read_file")
+            previewFileTool,"inspect_asset","search_source","read_lines","git_diff" -> setOf("read_file")
             "create_document" -> setOf("write_file")
             "transform_media" -> setOf("read_file","write_file")
             in pythonActions -> setOf(pythonTool)

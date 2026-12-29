@@ -12,47 +12,54 @@ import java.security.cert.X509Certificate
 import java.util.zip.*
 import kotlin.concurrent.write
 
-internal data class OpenProject(val workspace:Workspace,val path:String,val source:String,val draft:DeviceDraft?=null)
+internal data class OpenProject(val workspace:Workspace,val path:String,val source:String,val draft:DeviceDraft?=null,
+    val timeline:ChatTimeline=ChatTimeline(workspace.preferences))
 
-// Called on the IO dispatcher. Prefer the stored file and root Gradle scripts before searching a nested checkout.
-internal fun openProject(context:Context,id:String):OpenProject {
+// Called on IO. Prefer the stored file, then the selected or previously discovered Gradle root.
+internal fun openProject(context:Context,id:String,snapshot:TranscriptSnapshot?=null):OpenProject {
     val ws=Workspace(context,id)
-    if(FlowRuns.runningProject!=id)ChatTimeline(ws.preferences).interruptOrphans()
+    fun ready(path:String,source:String,draft:DeviceDraft?=null):OpenProject {
+        val timeline=ChatTimeline(ws.preferences,snapshot=snapshot)
+        val opened=OpenProject(ws,path,source,draft,timeline)
+        if(FlowRuns.runningProject!=id)timeline.interruptOrphans()
+        val text=ws.preferences.getString("chat","").orEmpty()
+        if(text.isNotBlank())timeline.groups.read(timeline.rows.read(text,false),timeline::toolKind)
+        return opened
+    }
     if(ws.isDeviceProject){
         val journal=DeviceJournal(DeviceFiles(ws))
         journal.recover()
         val draft=DeviceDraftStore(ws).load()
-        if(draft!=null)return OpenProject(ws,draft.path,draft.text,draft)
+        if(draft!=null)return ready(draft.path,draft.text,draft)
         val path=ws.preferences.getString("lastFile","").orEmpty().takeUnless {it.startsWith("home/")}.orEmpty()
         val text=if(path.isEmpty())null else runCatching {journal.text(path)}.getOrNull()
-        return OpenProject(ws,if(text==null)"" else path,text.orEmpty())
+        return ready(if(text==null)"" else path,text.orEmpty())
     }
     val saved=ws.preferences.getString("lastFile",null)?.takeIf {
         it.isEmpty() || runCatching {ws.file(it).isFile}.getOrDefault(false)
     }
     val path=saved ?: if(ws.isRepository){
-        val scripts=listOf("settings.gradle.kts","settings.gradle")
-        scripts.firstOrNull {ws.file(it).isFile} ?: ws.entries()
-            .firstOrNull {it.name in scripts && it.isFile}?.relativeTo(ws.root)?.invariantSeparatorsPath ?: "README.md"
+        // Imports without Gradle are probed asynchronously by the host.
+        ws.gradleEntryFile(search=!ws.preferences.getBoolean("importedWithoutGradle",false)) ?: "README.md"
     }else when {
         ws.file("README.md").isFile && ws.isGeneral->"README.md"
         ws.file("index.html").isFile->"index.html"
         ws.file("README.md").isFile->"README.md"
         else->""
     }
-    return OpenProject(ws,path,if(path.isEmpty())"" else runCatching {ws.readSource(path)}.getOrDefault(""))
+    return ready(path,if(path.isEmpty())"" else runCatching {ws.readSource(path)}.getOrDefault(""))
 }
 
 class Workspace(val context: Context, val projectId:String = "default") {
     internal val projectDir = privateProjectDir(context,projectId).apply { mkdirs() }
     val preferences = context.getSharedPreferences(projectPrefs(projectId), Context.MODE_PRIVATE)
     internal val checkoutLock=java.util.concurrent.locks.ReentrantReadWriteLock()
-    private val buildCache = File(context.cacheDir,"builds/$projectId").apply { mkdirs() }
+    private val buildCache by lazy { File(context.cacheDir,"builds/$projectId").apply { mkdirs() } }
     private val unopened = !WorkspaceStorage.prefs(context).getBoolean("opened.$projectId",false)
     val root = WorkspaceStorage.open(context,projectId)
     internal val isHello get() = preferences.getString("projectType","")=="hello"
     internal val isGeneral get() = isHello || preferences.getString("projectType","")=="general"
-    val artifact = File(File(context.filesDir,if(projectId=="default") "releases" else "releases/$projectId").apply { mkdirs() }, "作品.apk")
+    val artifact by lazy { File(File(context.filesDir,if(projectId=="default") "releases" else "releases/$projectId").apply { mkdirs() }, "作品.apk") }
     private val currentBuild = File(projectDir,"current-build")
     val readyToInstall get() = artifact.isFile && currentBuild.isFile
 
@@ -106,7 +113,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
         val s=f.startWrite()
         try { s.write(data.toByteArray()); f.finishWrite(s) } catch(e:Exception){ f.failWrite(s); throw e }
     }
-    // The build picker only needs a yes/no answer, not a sorted workspace index.
+    // Chat routing only needs a yes/no answer, not a sorted workspace index.
     fun requiresGradle() = entries().any { file->
         (file.name.endsWith(".kt") || file.name.endsWith(".java")) &&
             file.isFile && needsGradle(file.relativeTo(root).invariantSeparatorsPath)
@@ -130,12 +137,12 @@ class Workspace(val context: Context, val projectId:String = "default") {
         check(WorkspaceStorage.prefs(context).getString("root.$projectId",null)==root.path){"工作区位置已改变，请重新打开"}
         invalidateBuild()
         val files=names()
-        check(!requiresGradle(files)) { "工程含 Kotlin 或多文件 Java 源码，请在「工作流 → 构建」选择 Gradle 构建。" }
-        val native=if("Preview.java" in files)nativeDex(file("Preview.java"),buildCache) else null
+        check(!requiresGradle(files)) { "工程含 Kotlin 或多文件 Java 源码，请在对话中发起 Gradle 构建。" }
         val raw=File(buildCache,"unsigned.apk")
         val output=File(projectDir,"pending.apk")
         val marker=File(projectDir,"pending-receipt")
         try {
+            val native=if("Preview.java" in files)nativeDex(file("Preview.java"),buildCache) else null
             val assets=packPreview(raw,native,files)
             // Rewriting ZIP entries drops their original alignment padding. Android
             // 11+ rejects an unaligned resources.arsc even with a valid signature.
@@ -149,6 +156,8 @@ class Workspace(val context: Context, val projectId:String = "default") {
             marker.delete()
             output.delete()
             raw.delete()
+            File(buildCache,"input.jar").delete()
+            File(buildCache,"compiled.dex").delete()
         }
     }
 
@@ -182,7 +191,6 @@ class Workspace(val context: Context, val projectId:String = "default") {
         return assets
     }
 
-    val gradleRelease get() = File(artifact.parentFile,"release.apk")
     fun chatRelease(id:String) = File(artifact.parentFile,"chat-${java.util.UUID.fromString(id)}.apk")
 
     fun unsignedChatRelease(id:String): File {
@@ -191,7 +199,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
     }
 
     @Synchronized
-    fun importGradleApk(uri:android.net.Uri,expectedId:String,digest:String?=null,destination:File=gradleRelease,debug:Boolean=false):String {
+    fun importGradleApk(uri:android.net.Uri,expectedId:String,digest:String?,destination:File,debug:Boolean=false):String {
         val input = File.createTempFile("gradle-", ".apk", buildCache)
         val output = File.createTempFile("signed-", ".apk", buildCache)
         try {
@@ -203,7 +211,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
             }
             val pkg = context.packageManager.getPackageArchiveInfo(input.path,0)
                 ?: error("无法读取 APK 清单")
-            require(pkg.packageName==expectedId) { "安装包 ID 为 "+pkg.packageName+"，与「工作流 → 构建」的 "+expectedId+" 不同" }
+            require(pkg.packageName==expectedId) { "安装包 ID 为 "+pkg.packageName+"，与当前项目配置的 "+expectedId+" 不同" }
             val app = requireNotNull(pkg.applicationInfo)
             require((app.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)==debug) { "APK 与所选构建类型不符" }
             require(app.minSdkVersion >= 24) { "该签名流程需要最低 API 24" }

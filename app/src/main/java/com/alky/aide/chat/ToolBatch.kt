@@ -1,5 +1,6 @@
 package com.alky.aide
 
+import android.content.SharedPreferences
 import androidx.compose.animation.core.*
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clipToBounds
@@ -15,25 +16,35 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class ToolKind(val turn:String,val family:String,val batch:String="",val start:Long=0,
-    val familyBatch:Boolean=false,val hasPrelude:Boolean=false)
-internal fun toolFamily(name:String):String=when(name){
-    "",publishSchemeTool,askUserTool,planTool,codexPlanTool->""
-    readSkillTool,manageSkillTool->"技能"
-    "list_root"->"文件读取"
-    "terminal_command",termuxPackagesTool->"终端操作"
-    "git_review"->"Git 检查"
+    val familyBatch:Boolean=false,val hasPrelude:Boolean=false,val state:String="")
+
+private const val readFamily="文件读取"
+// For grouping and compact receipts only. Never use this to grant permission.
+internal fun isReadTool(name:String)=name in inspectTools || when(name){
+    "list_root","git_review",previewFileTool,readSkillTool,listPythonTools,
+    "sandbox_inspect","sandbox_frame","skydive_observe"->true
+    else->false
+}
+internal fun toolFamily(name:String):String=when{
+    name.isEmpty() || name==publishSchemeTool || name==askUserTool || name==planTool || name==codexPlanTool->""
+    isReadTool(name)->readFamily
+    name==manageSkillTool->"技能"
+    name=="terminal_command" || name==termuxPackagesTool->"终端操作"
     else->toolGroups.entries.firstOrNull {name in it.value}?.key ?: name
 }
 internal data class GroupedTranscript(val rows:List<ConversationRow>,val batches:Map<Int,List<String>>)
@@ -43,6 +54,11 @@ internal data class GroupedTranscript(val rows:List<ConversationRow>,val batches
 internal class TimelineGroups {
     private var previous:List<ConversationRow>?=null
     private var result=GroupedTranscript(emptyList(),emptyMap())
+
+    fun snapshot()=TimelineGroups().also {
+        it.previous=previous
+        it.result=result
+    }
 
     fun read(newestFirst:List<ConversationRow>,kindOf:(String)->ToolKind):GroupedTranscript {
         val old=previous
@@ -70,10 +86,22 @@ internal class TimelineGroups {
 internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):GroupedTranscript {
     val cells=ArrayList<ConversationRow>(rows.size)
     val groups=mutableMapOf<Int,MutableList<String>>()
+    // Old transcripts use an exclusive batch id even for a list/read/Git mix.
+    // Normalize only wholly read-only batches. A mixed action must stay intact.
+    val mixed by lazy(LazyThreadSafetyMode.NONE){
+        buildSet {
+            for(row in rows)if(row.role=="工具" && row.body.startsWith('@')){
+                val kind=kindOf(row.body.drop(1))
+                if(kind.batch.isNotEmpty() && kind.family!=readFamily)add(kind.batch)
+            }
+        }
+    }
     var previous:ToolKind?=null
     for(row in rows){
         val id=if(row.role=="工具" && row.body.startsWith('@'))row.body.drop(1) else null
-        val kind=id?.let(kindOf)?.takeIf {it.turn.isNotBlank() && it.family.isNotBlank()}
+        val raw=id?.let(kindOf)?.takeIf {it.turn.isNotBlank() && it.family.isNotBlank()}
+        val kind=if(raw!=null && raw.family==readFamily && raw.batch.isNotEmpty() && raw.batch !in mixed)
+            raw.copy(batch="",familyBatch=true) else raw
         val prior=previous
         val join=kind!=null && !kind.hasPrelude && prior!=null && prior.turn==kind.turn && kind.batch==prior.batch &&
             (kind.batch.isNotEmpty() || prior.family==kind.family)
@@ -90,26 +118,83 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
     return GroupedTranscript(cells,groups)
 }
 
+private const val deckLimit=5
+internal fun toolDeckOpen(size:Int,choice:Boolean?,approval:Boolean)=approval || (choice ?: (size<=deckLimit))
+
+// Keep the latest receipt pinned. Page through at most four others without
+// mounting any off-page log readers. Zero follows new calls as they arrive.
+internal fun toolPage(size:Int,before:Int,focus:Int=-1):IntRange {
+    val latest=size-1
+    val count=deckLimit-1
+    var end=if(before in 1..latest)before else latest
+    if(focus in 0 until latest && focus !in (end-count) until end)end=minOf(latest,focus+count)
+    return maxOf(0,end-count) until end
+}
+
+private class ToolStats(ids:List<String>,timeline:ChatTimeline){
+    var reads=true
+    var done=0
+    var failed=0
+    var stopped=0
+    val active=mutableSetOf<String>()
+    init {
+        for(id in ids){
+            val kind=timeline.toolKind(id)
+            if(kind.family!=readFamily)reads=false
+            when(kind.state){
+                "ok"->done++
+                "failed"->failed++
+                "stopped"->stopped++
+                "running"->active+=id
+            }
+        }
+    }
+}
+
+@Composable private fun toolStats(timeline:ChatTimeline,ids:List<String>):ToolStats {
+    var revision by remember(timeline){mutableIntStateOf(0)}
+    val stats=remember(timeline,ids,revision){ToolStats(ids,timeline)}
+    // At most one listener per live deck, including hidden calls. Snapshots
+    // cache membership only, never a count of completed or failed operations.
+    val active=stats.active
+    if(active.isNotEmpty())DisposableEffect(timeline,active){
+        val listener=SharedPreferences.OnSharedPreferenceChangeListener {_,key->
+            if(key!=null && key.startsWith("call.")){
+                val id=key.removePrefix("call.")
+                if(id in active && timeline.refreshToolState(id)!="running")revision++
+            }
+        }
+        timeline.prefs.registerOnSharedPreferenceChangeListener(listener)
+        if(active.count {timeline.refreshToolState(it)!="running"}>0)revision++
+        onDispose {timeline.prefs.unregisterOnSharedPreferenceChangeListener(listener)}
+    }
+    return stats
+}
+
 @Composable internal fun ToolBatch(ids:List<String>,timeline:ChatTimeline,pending:String?,selected:String?,
     viewport:Dp,bottomInset:Dp,toggle:(String)->Unit){
     val theme=MiuixTheme.colorScheme
     val touch=LocalTouch.current
-    var open by rememberSaveable(ids.first()){mutableStateOf(true)}
-    var all by rememberSaveable(ids.first()){mutableStateOf(false)}
+    var choice by rememberSaveable(ids.first()){mutableStateOf<Boolean?>(null)}
+    var before by rememberSaveable(ids.first()){mutableIntStateOf(0)}
+    val approval=pending!=null && pending in ids
+    val open=toolDeckOpen(ids.size,choice,approval)
     val newest=ids.last()
     val palette=androidx.compose.material3.MaterialTheme.colorScheme
     val transition=updateTransition(open,label="工具堆叠")
     val spread=transition.animateFloat(transitionSpec={tween(if(targetState)440 else 370,easing=FastOutSlowInEasing)},
         label="卡片间距"){if(it)1f else 0f}
     val rotation=transition.animateFloat(transitionSpec={panelSpring()},label="工具组箭头"){if(it)180f else 0f}
-    val recent=ids.takeLast(6)
-    LaunchedEffect(pending,ids,selected){
-        if(selected in ids && selected !in recent)all=true
-        if(pending in ids){
-            if(pending !in recent)all=true
-            open=true
-        }
-    }
+    val focus=if(approval)pending else selected
+    val page=toolPage(ids.size,before,if(focus==null || focus==newest)-1 else ids.indexOf(focus))
+    val stats=toolStats(timeline,ids)
+    val count=if(stats.reads)"${ids.size} 次读取" else "${ids.size} 次调用"
+    val progress=buildList {
+        if(stats.done>0)add("${stats.done} 完成")
+        if(stats.active.isNotEmpty())add(if(approval)"待审批" else "${stats.active.size} 执行中")
+        if(stats.stopped>0)add("${stats.stopped} 停止")
+    }.joinToString(" · ")
+    val failure=if(stats.failed==0)"" else "${stats.failed} 失败"
     // A collapsed group still receives live calls. Retain the former cover only
     // long enough to tuck it underneath the incoming one.
     var front by remember {mutableStateOf(newest)}
@@ -118,20 +203,25 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
     val retiring=remember(newest){Animatable(if(replacing)1f else 0f)}
     LaunchedEffect(newest,open){
         if(replacing){
-            if(selected==front)toggle(front)
             retiring.animateTo(0f,tween(310))
         }
         front=newest
     }
+    LaunchedEffect(open,selected,newest){
+        if(!open && selected!=null && selected!=newest && selected in ids)toggle(selected)
+    }
+    // On the sixth call fold the five cards already on screen into the
+    // new cover, without first evicting the oldest or inserting a pager.
+    var previousCards by remember(ids.first()){mutableStateOf<List<String>>(emptyList())}
+    var paging by remember(ids.first()){mutableStateOf(false)}
     val shown=when{
-        spreadOut -> recent
+        open -> page.map {ids[it]}+newest
+        spreadOut -> previousCards.filter {it!=newest && it in ids}+newest
         replacing -> listOf(front,newest)
         else -> listOf(newest)
     }
-    val label=remember(ids){
-        ids.map {timeline.toolKind(it).family}.distinct().singleOrNull()
-            ?.takeIf {it in toolGroups || it=="终端操作"} ?: "工具组"
-    }
+    val handoff=!open && spreadOut && shown.size>1 && previousCards.lastOrNull()!=newest
+    if(open)SideEffect {previousCards=shown;paging=ids.size>deckLimit}
     var introduced by rememberSaveable(ids.first()){mutableStateOf(false)}
     val joining=remember(ids.first()){
         val head=timeline.toolKind(ids.first())
@@ -177,29 +267,39 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
         }
     },colors=CardDefaults.defaultColors(color=if(joining)androidx.compose.ui.graphics.Color.Transparent else palette.surfaceContainerLow)){
         IconButton(onClick={
+            if(approval)return@IconButton
             if(open && selected!=null && selected in ids && selected!=newest)toggle(selected)
-            open=!open
-            touch?.play(if(open)TouchCue.Open else TouchCue.Close)
+            before=0
+            choice=!open
+            touch?.play(if(open)TouchCue.Close else TouchCue.Open)
         },modifier=header.fillMaxWidth().semantics {
             contentDescription=if(open)"收起工具组" else "展开工具组"
-            stateDescription="$label，${ids.size} 项"
-        },minHeight=40.dp){
-            Box(Modifier.fillMaxWidth().padding(horizontal=17.dp),contentAlignment=Alignment.CenterEnd){
+            stateDescription=listOf(count,progress,failure).filter {it.isNotEmpty()}.joinToString("，")
+        },enabled=!approval,minHeight=40.dp){
+            Row(Modifier.fillMaxWidth().padding(horizontal=17.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                val labelStyle=chatLabel().copy(fontSize=11.sp)
+                Text(count,style=chatLabel(),color=theme.onSurface,maxLines=1)
+                Text(progress,Modifier.weight(1f),style=labelStyle,
+                    color=theme.onSurfaceVariantSummary,maxLines=1,overflow=TextOverflow.Ellipsis)
+                if(failure.isNotEmpty())Text(failure,style=labelStyle,color=palette.error,maxLines=1)
                 Box(Modifier.graphicsLayer {rotationZ=rotation.value}){Glyph("down",16,tint=theme.onSurfaceVariantSummary)}
             }
         }
-        ToolDeck(spread,retiring,ids.size,replacing,if(joining)reveal.asState() else null){
-            if(spreadOut && ids.size>recent.size){
-                val earlier=ids.dropLast(recent.size)
-                Column(if(open)Modifier else Modifier.blockExitingPanel()){
-                    PanelExpansion(!all){SettingsAction("查看前 ${earlier.size} 项"){all=true}}
-                    PanelExpansion(all){
-                        Column {
-                            earlier.forEach {id->key(id){
-                                ToolActivityCard(id,timeline,toolRecord(timeline,id),pending==id,selected==id,viewport,
-                                    nested=true,bottomInset=bottomInset){toggle(id)}
-                            }}
-                        }
+        ToolDeck(spread,retiring,ids.size,replacing,handoff,if(joining)reveal.asState() else null){
+            if(spreadOut && (if(open)ids.size>deckLimit else paging)){
+                val hit=if(open)Modifier else Modifier.blockExitingPanel()
+                Row(hit.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                    fun jump(end:Int){
+                        if(selected!=null && selected in ids && selected!=newest)toggle(selected)
+                        before=if(end>=ids.lastIndex)0 else end
+                        touch?.play(TouchCue.Detent)
+                    }
+                    ActionIcon("back","更早的工具调用",page.first>0 && !approval){jump(page.first)}
+                    Text("历史 ${page.first+1}–${page.last+1} / ${ids.lastIndex}",style=chatLabel(),
+                        color=theme.onSurfaceVariantSummary,maxLines=1)
+                    ActionIcon("right","更新的工具调用",page.last<ids.lastIndex-1 && !approval){
+                        jump(page.last+deckLimit)
                     }
                 }
             }
@@ -208,7 +308,7 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
                     val start=timeline.toolKind(id).start
                     var first=i
                     while(first>0 && i-first<5 && start-timeline.toolKind(shown[first-1]).start in 0..160)first--
-                    if(replacing)0 else (i-first)*68
+                    if(!open)0 else (i-first)*68
                 }
                 val touchable=if(open || id==newest)Modifier else Modifier.blockExitingPanel()
                 val veil=Modifier.drawWithCache {
@@ -247,7 +347,7 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
 /** The newest child never leaves the layout. Fold the others behind it, then
  * release their log readers and paint just the two exposed edges at rest. */
 @Composable private fun ToolDeck(spread:State<Float>,retiring:Animatable<Float,AnimationVector1D>,
-    count:Int,replacing:Boolean,joining:State<Float>?,content:@Composable ()->Unit){
+    count:Int,replacing:Boolean,handoff:Boolean,joining:State<Float>?,content:@Composable ()->Unit){
     val colors=androidx.compose.material3.MaterialTheme.colorScheme
     val depth=(count-1).coerceIn(0,2)
     val gap=8.dp
@@ -285,9 +385,13 @@ internal fun groupTools(rows:List<ConversationRow>,kindOf:(String)->ToolKind):Gr
         val front=cards.last()
         val travel=cards.sumOf {it.height}-front.height
         val t=spread.value.coerceIn(0f,1f)
-        val y=travel*t
+        // A newly arriving cover takes over the previous cover's slot during
+        // auto-fold. Never allocate a sixth row for a single frame.
+        val shared=if(handoff)cards[cards.lastIndex-1].height else 0
+        val y=(travel-shared)*t
         val edge=gap.toPx()*(1f-t)
-        val height=limits.constrainHeight((y+front.height+edge*depth).roundToInt())
+        val incoming=if(handoff)front.height*(1f-t) else front.height.toFloat()
+        val height=limits.constrainHeight((travel*t+incoming+edge*depth).roundToInt())
         layout(limits.maxWidth,height){
             var expandedY=0
             cards.forEachIndexed {index,card->

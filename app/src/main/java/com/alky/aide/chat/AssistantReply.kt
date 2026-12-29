@@ -548,6 +548,8 @@ internal class ReplyDocuments {
     // Zero-height placeholders cause LazyColumn to clamp its saved offset while
     // Markdown is parsed off-thread. Keep only the last measured footprint per
     // message, never the TextView, links, drawables or a second copy of the text.
+    val density=LocalDensity.current
+    val footprints=if(compact || streaming || documents==null)null else LocalTimeline.current?.data?.footprints
     val footprint=rememberSaveable {IntArray(2)}
     // A seek replaces the viewport before asynchronous Markdown is ready.
     // Use the same TextView for plain text, avoiding raw markup or image data.
@@ -570,8 +572,17 @@ internal class ReplyDocuments {
                         androidx.compose.ui.geometry.Size(size.width*(if(i==n-1).58f else .92f),line*.4f),ends)
                 }
             }
-        }else if(footprint[1]>0)with(LocalDensity.current){
+        }else if(footprint[1]>0)with(density){
             Spacer(Modifier.size(footprint[0].toDp(),footprint[1].toDp()))
+        }else if(footprints!=null){
+            // Reserve the actual previous footprint during async parsing. A
+            // zero-height reply would mount many more LazyColumn rows first.
+            Spacer(Modifier.fillMaxWidth().layout {measurable,constraints->
+                val h=footprints.height(offset,body,constraints.maxWidth,density.density,density.fontScale)
+                    .coerceIn(constraints.minHeight,constraints.maxHeight)
+                val child=measurable.measure(constraints.copy(minHeight=h,maxHeight=h))
+                layout(child.width,h){child.place(0,0)}
+            })
         }
         return
     }
@@ -626,7 +637,6 @@ internal class ReplyDocuments {
         layout(child.width,shown){child.place(0,0)}
     }
     val style=chatBody()
-    val density=LocalDensity.current
     val px=with(density){style.fontSize.toPx()}
     val palette=markdownPalette()
     val ink=palette.text
@@ -643,6 +653,7 @@ internal class ReplyDocuments {
         if(size.height>0){
             footprint[0]=size.width
             footprint[1]=size.height
+            footprints?.remember(offset,body,size.width,density.density,density.fontScale,size.height)
         }
     }.then(frame),onReset=ChatTextView::resetDocument,onRelease=ChatTextView::resetDocument,update={view->
         view.reveal=motion

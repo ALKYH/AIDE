@@ -43,6 +43,7 @@ private fun toolGlyph(name:String)=when(name){
     publishSchemeTool -> "tiles"
     "list_files","list_root" -> "files"
     "read_file","read_lines" -> "file"
+    previewFileTool -> "files"
     "search_source" -> "search"
     "write_file","replace_at" -> "code"
     "git_status","git_diff" -> "graph"

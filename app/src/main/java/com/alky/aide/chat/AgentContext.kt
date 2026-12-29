@@ -52,11 +52,12 @@ internal data class AgentContext(
         if(apk)return grants.intersect(setOf("inspect_release","list_artifacts",inspectApkTool))
         if(deviceProject)return grants.intersect(setOf("list_files","read_file","read_lines","search_source","write_file",
             "replace_at","git_status","git_diff",phoneTool,pythonTool,"list_root")+pythonActions+WorkspaceAssets.tools)
-        val preview=(!repository && (android || skill?.command in setOf("/counter","/todo")))
+        val preview=(!repository && (android || skill?.command in setOf("/counter","/todo","/build")))
         val gradle=gradleRepository && android
         return grants.filterTo(linkedSetOf()){name->when(name){
+            previewFileTool->"read_file" in grants
             in previewTools->preview
-            "gradle_build"->android && (!repository || gradleRepository)
+            "gradle_build"->(android || skill?.command=="/build") && (!repository || gradleRepository)
             in gradleTools->gradle
             "sandbox_open"->gradleRepository
             "sandbox_frame","sandbox_inspect","sandbox_close","sandbox_tap","sandbox_type","sandbox_swipe","sandbox_back"->sandboxConnected
@@ -66,12 +67,13 @@ internal data class AgentContext(
     }
 
     fun supports(skill:StudioSkill,grants:Set<String>):Boolean=when(skill.localAction){
+        buildShortcut->!deviceProject && !apk && available(grants,skill).any {it in skill.tools}
         "create_run_kotlin"->!deviceProject && !apk && (!repository || gradleRepository) && grants.containsAll(kotlinRunTools)
         else->available(grants,skill).containsAll(skill.tools)
     }
 
     fun skill(request:String,offline:Boolean=false):StudioSkill?=studioSkills.firstOrNull {
-        it.command.equals(request,true) || it.command=="/hello" && request==helloPrompt ||
+        it.command.equals(request,true) || it.command=="/preview" && request.startsWith("/preview ") || it.command=="/hello" && request==helloPrompt ||
             offline && it.localAction!=null && request==it.prompt
     }
 

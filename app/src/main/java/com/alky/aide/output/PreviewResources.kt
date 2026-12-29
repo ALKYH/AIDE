@@ -53,14 +53,15 @@ internal fun previewColor(value:String?):Int? {
 }
 
 // Resolve the source set without loading project bytecode or installing an APK.
-internal class PreviewResources(val ws:Workspace,path:String,val night:Boolean){
+internal class PreviewResources(private val ws:Workspace,path:String,val night:Boolean){
+    val files=PreviewFiles(ws)
     val res=path.substringBeforeLast('/',"").substringBeforeLast('/',"").takeIf {it.substringAfterLast('/')=="res"}
     val sourceSet=res?.removeSuffix("res").orEmpty()
     private val styles=mutableMapOf<String,XmlElement>()
     private val values=mutableMapOf<String,String>()
     private var remaining=6*1024*1024
     private val config=ws.context.resources.configuration
-    private val dirs=res?.let {ws.file(it).listFiles().orEmpty().filter {f->f.isDirectory && f.isWorkspaceEntry()}}.orEmpty()
+    private val dirs=res?.let {files.resource(it)?.listFiles().orEmpty().filter {f->f.isDirectory && f.isWorkspaceEntry()}}.orEmpty()
     val theme:Map<String,String>
     private val cache=mutableMapOf<String,XmlElement>()
 
@@ -89,14 +90,14 @@ internal class PreviewResources(val ws:Workspace,path:String,val night:Boolean){
         for(folder in folders[kind].orEmpty().asReversed()){
             for(ext in extensions){
                 val path="$res/"+folder.name+"/"+ref.substringAfter('/')+"."+ext
-                val file=ws.file(path)
+                val file=files.resource(path) ?: continue
                 if(file.isFile && file.isWorkspaceEntry())return path
             }
         }
         return null
     }
     fun read(path:String):String {
-        val size=ws.file(path).length()
+        val size=(files.resource(path) ?: error("关联资源不可访问")).length()
         require(size in 0..remaining.toLong()){"引用的资源过大"}
         remaining-=size.toInt()
         return ws.readSource(path)

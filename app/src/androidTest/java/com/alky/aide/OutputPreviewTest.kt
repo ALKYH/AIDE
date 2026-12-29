@@ -42,11 +42,17 @@ class OutputPreviewTest {
     }
 
     @Test fun localResourcesUseAnIsolatedOrigin()=project {ws->
+        ws.write("main.js","throw new Error('must never run')")
+        ws.write(".ssh/source.css","body{color:blue}")
+        ws.write("other.html","<p>Another document</p>")
         val html=HtmlPreview(ws,"目录/我的 页面.html","<p>OK</p>")
         val root="https://"+html.entry.host
-        assertEquals("<p>OK</p>",html.asset(html.entry).data.bufferedReader().use {it.readText()})
+        val entry=html.asset(html.entry)
+        assertEquals("<p>OK</p>",entry.data.bufferedReader().use {it.readText()})
+        assertTrue(entry.responseHeaders?.get("Content-Security-Policy").orEmpty().contains("script-src 'none'"))
         assertEquals(200,html.asset(Uri.parse("$root/style.css?v=2")).also {it.data.close()}.statusCode)
         for(url in listOf("file:///index.html","content://local/style.css","https://example.org/style.css",
+            "$root/main.js","$root/other.html","$root/.ssh/source.css",
             "$root/%2e%2e/style.css","$root/.git/index.html","$root/config.properties","$root/not-found.css")){
             assertEquals(url,403,html.asset(Uri.parse(url)).statusCode)
         }

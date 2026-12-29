@@ -179,7 +179,11 @@ internal class LayoutRenderer(private val context:Context,private val images:Map
             "Space"->Space(context)
             "TextView","AppCompatTextView","MaterialTextView"->TextView(context)
             "Button","AppCompatButton","MaterialButton"->Button(context)
-            "EditText","TextInputEditText"->EditText(context)
+            "EditText","TextInputEditText"->EditText(context).apply {
+                isFocusable=false
+                isFocusableInTouchMode=false
+                showSoftInputOnFocus=false
+            }
             "CheckBox"->CheckBox(context)
             "Switch","SwitchCompat","SwitchMaterial"->Switch(context)
             "RadioButton"->RadioButton(context)
