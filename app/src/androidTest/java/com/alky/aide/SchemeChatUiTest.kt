@@ -95,7 +95,11 @@ class SchemeChatUiTest {
                     .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
                     try {
                         ui.waitForIdle()
-                        ui.onAllNodes(hasContentDescription("产出") or hasText("产出")).onFirst().performTouchInput {click()}
+                        ui.onAllNodes(hasContentDescription("工作流") or hasText("工作流")).onFirst().performTouchInput {click()}
+                        waitForText("流程编排")
+                        ui.onNodeWithContentDescription("切换工作流、构建与预览").performClick()
+                        waitForText("构建")
+                        ui.onNodeWithText("构建").performClick()
                         waitForText("工具链")
                         ui.onNodeWithText("工具链").performClick()
                         waitForText("AI 生成方案…")

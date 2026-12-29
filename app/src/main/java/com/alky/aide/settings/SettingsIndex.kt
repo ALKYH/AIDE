@@ -6,7 +6,8 @@ private data class SettingsEntry(val icon:String,val title:String,val summary:St
 private data class PreferenceGroup(val title:String,val entries:List<SettingsEntry>)
 
 private val mainGroups=listOf(
-    PreferenceGroup("界面与交互",listOf(SettingsEntry("sun","个性化","主题、配色与触感"),SettingsEntry("code","编辑器"))),
+    PreferenceGroup("界面与交互",listOf(SettingsEntry("sun","个性化","主题、配色与触感"),SettingsEntry("code","编辑器"),
+        SettingsEntry("flowClock",backgroundPage,"任务通知、悬浮窗与电池限制"))),
     PreferenceGroup("项目与构建",listOf(SettingsEntry("files","工作区目录","项目存储、Shizuku 与 Root 目录访问"),SettingsEntry("tiles","开发环境","工具链、仓库连接与设备调试"))),
     PreferenceGroup("对话与助手",listOf(SettingsEntry("model","模型服务"),SettingsEntry("chat","对话偏好"),
         SettingsEntry("book",contextPage,"系统提示词、工具、技能与记忆"),

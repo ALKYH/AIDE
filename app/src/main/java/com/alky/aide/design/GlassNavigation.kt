@@ -54,7 +54,7 @@ internal val LocalDockInset = compositionLocalOf { 0.dp }
 private val dockGap = 8.dp
 internal val dockLensInset = 5.dp
 private data class Destination(val tab: Int, val label: String, val icon: String)
-private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"产出","release"),
+private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"工作流","workflow"),
     Destination(0,"对话","chat"), Destination(3,"设置","settings"))
 
 // Use the larger row as the coordinate system until the transition finishes.

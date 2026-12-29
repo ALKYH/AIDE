@@ -45,7 +45,7 @@ internal fun codexToolDefinitions(allowed: Set<String>, session: CodexSession): 
             "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
     }
     if(session.skydive)SkyTool.entries.filter {it.wire in allowed}.forEach {dynamic.put(it.definition())}
-    if(session.persistent && session.operation==CodexOperation.Chat){
+    if(session.interactions && session.persistent && session.operation==CodexOperation.Chat){
         for(name in listOf(askUserTool,codexPlanTool)){
             val f=interactionDefinition(name)
             dynamic.put(obj("type" to "function","name" to name,
@@ -78,6 +78,7 @@ internal class CodexAgent(
     internal var phoneWorker=false
     private val closed = AtomicBoolean()
     private var bound = false
+    @Volatile private var peer:IBinder?=null
     private val rpc = CodexRpc(reader, writer, codexWorkDir(app).absolutePath, model)
     val threadId get() = rpc.threadId
     val turnId get() = rpc.turnId
@@ -103,6 +104,21 @@ internal class CodexAgent(
         runCatching { Os.shutdown(socket[0].fileDescriptor, OsConstants.SHUT_RDWR) }
     }
 
+    // One native server accepts one socket. Let its old process exit before
+    // binding the next turn. Never retry a possibly delivered model request.
+    internal suspend fun finishTurn(){
+        val old=peer
+        val stopped=CompletableDeferred<Unit>()
+        val listener=IBinder.DeathRecipient {stopped.complete(Unit)}
+        val attached=old!=null && runCatching { old.linkToDeath(listener,0) }.isSuccess
+        try {
+            close()
+            if(attached)kotlinx.coroutines.withTimeoutOrNull(1200){stopped.await()}
+        }finally{
+            if(attached)runCatching {old.unlinkToDeath(listener,0)}
+        }
+    }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         transport?.close()
@@ -124,6 +140,7 @@ internal class CodexAgent(
         bound = app.bindService(Intent(app,service), connection, Context.BIND_AUTO_CREATE)
         check(bound) { "无法启动 Codex 引擎" }
         val remote = withTimeout(15000) { binder.await() }
+        peer=remote
         val provider=providerUrl()
         val relay=if(provider.startsWith("https://"))recorder?.let {
             CodexRequestTransport(provider,key,it)
@@ -141,13 +158,15 @@ internal class CodexAgent(
 
     override suspend fun next(history: JSONArray, allowed: Set<String>, onText: ((String) -> Unit)?): JSONObject {
         if (!bound) connect()
-        return withTimeout(130000) {
+        // A long answer with real output is still alive. Idle sockets and
+        // heartbeats must time out without replaying turn/start.
+        return withModelProgress { progress ->
             coroutineScope {
                 val scope = this
                 suspendCancellableCoroutine { wait ->
                     wait.invokeOnCancellation { shutdownSocket() }
                     scope.launch(Dispatchers.IO) {
-                        wait.resumeWith(runCatching { rpc.step(history, allowed, onText ?: {}) })
+                        wait.resumeWith(runCatching { rpc.step(history, allowed, onText ?: {},progress) })
                     }
                 }
             }
@@ -324,7 +343,10 @@ internal class CodexRpc(
         session.onPlan(taskSteps(plan,strict=false))
     }
 
-    fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit): JSONObject {
+    fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit) =
+        step(history,allowed,onText,{})
+
+    fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit, progress:()->Unit): JSONObject {
         if (thread.isEmpty()) start(history, allowed) else resolveTool(history)
         if (session.operation == CodexOperation.Fork) return msg("assistant", "")
         val text = StringBuilder()
@@ -361,11 +383,14 @@ internal class CodexRpc(
             val ours = p.optString("threadId") == thread && p.optString("turnId", turn) == turn &&
                 (!session.skydive || !m.has("id") || (p.optString("turnId")==turn &&
                     p.optString("callId").isNotBlank() && p.optJSONObject("arguments")!=null))
+            if(ours && p.optString("delta").isNotBlank())when(m.optString("method")){
+                "item/agentMessage/delta","item/reasoning/summaryTextDelta","item/reasoning/textDelta" -> progress()
+            }
             when {
                 m.has("id") -> {
                     val name = p.optString("tool")
                     val interaction = name in setOf(askUserTool,codexPlanTool) &&
-                        session.persistent && session.operation == CodexOperation.Chat
+                        session.interactions && session.persistent && session.operation == CodexOperation.Chat
                     if (ours && m.optString("method") == "item/tool/call" && (name in allowed || interaction)) {
                         val call = p.getString("callId")
                         publish(true)
@@ -455,4 +480,13 @@ internal class CodexRpc(
         }
     }
 
+}
+
+/** Transport cleanup must never mask a delivered answer or replay a tool. */
+internal suspend fun TurnEngine?.finishExchange() {
+    if(this==null)return
+    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO) {
+        try {if(this@finishExchange is CodexAgent)finishTurn() else close()}
+        catch(e:Exception){android.util.Log.w("AideModel","Closing transport: "+e.javaClass.simpleName)}
+    }
 }

@@ -29,32 +29,35 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 
 internal class OutputState(show:Boolean=false,file:String="",collapsed:Boolean=false,immersive:Boolean=false){
+    var workflows by mutableStateOf(!show)
     var dark by mutableStateOf<Boolean?>(null)
     var preview by mutableStateOf(show)
     var selected by mutableStateOf(file)
     var folded by mutableStateOf(collapsed)
     var full by mutableStateOf(immersive)
-    fun show(name:String=selected){selected=name;preview=true}
-    fun build(){full=false;folded=false;preview=false}
+    fun show(name:String=selected){selected=name;preview=true;workflows=false}
+    fun build(){full=false;folded=false;preview=false;workflows=false}
+    fun workflows(){build();workflows=true}
 }
 
 @Composable internal fun rememberOutputState(project:String)=rememberSaveable(project,saver=listSaver<OutputState,Any>(
-    save={listOf(it.preview,it.selected,it.folded,it.full,it.dark?.toString().orEmpty())},
-    restore={OutputState(it[0] as Boolean,it[1] as String,it[2] as Boolean,it[3] as Boolean).apply {dark=(it.getOrNull(4) as? String)?.toBooleanStrictOrNull()}}
+    save={listOf(it.preview,it.selected,it.folded,it.full,it.dark?.toString().orEmpty(),it.workflows)},
+    restore={OutputState(it[0] as Boolean,it[1] as String,it[2] as Boolean,it[3] as Boolean).apply {dark=(it.getOrNull(4) as? String)?.toBooleanStrictOrNull();workflows=it.getOrNull(5) as? Boolean ?: !preview}}
 )){OutputState()}
 
 @Composable internal fun OutputModeButton(state:OutputState,open:()->Unit){
     var menu by remember{mutableStateOf(false)}
     Box {
-        val mode=if(state.preview)"预览" else "构建"
+        val mode=if(state.workflows)"工作流" else if(state.preview)"预览" else "构建"
         WorkbenchButton({open();menu=true},Modifier.semantics {
-            contentDescription="切换产出页面";stateDescription=mode
+            contentDescription="切换工作流、构建与预览";stateDescription=mode
         }){
             Text(mode,Modifier.weight(1f,fill=false),maxLines=1)
             Glyph(if(menu)"up" else "down",15)
         }
         WorkbenchMenu(menu,{menu=false},listOf(
-            WorkbenchChoice("构建",selected=!state.preview){state.build()},
+            WorkbenchChoice("工作流",selected=state.workflows){state.workflows()},
+            WorkbenchChoice("构建",selected=!state.preview && !state.workflows){state.build()},
             WorkbenchChoice("预览",selected=state.preview){state.show()}
         ))
     }

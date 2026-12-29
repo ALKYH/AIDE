@@ -21,11 +21,13 @@ import java.util.UUID
     }
     fun select(id:String,text:String){
         if(id==current){dismiss();return}
-        val edit=prefs.edit().putString("thread.$current",transcript).putString("thread.$id",text)
-            .putString("chatThread",id).putString("chat",text)
+        // A timed reply can arrive while the picker is already open.
+        val latest=prefs.getString("thread.$id",text) ?: text
+        val edit=prefs.edit().putString("thread.$current",transcript).putString("thread.$id",latest)
+            .putString("chatThread",id).putString("chat",latest)
         if(!prefs.contains("seen.$current"))edit.putLong("seen.$current",System.currentTimeMillis()-1)
         edit.putLong("seen.$id",System.currentTimeMillis()).apply()
-        change(text);dismiss()
+        change(latest);dismiss()
     }
     var choosingTurn by remember(current){mutableStateOf(false)}
     val history=rememberLazyListState()
@@ -41,14 +43,15 @@ import java.util.UUID
             item {WorkspacePanelHeader("最近对话",null){ActionIcon("plus","新对话"){select(UUID.randomUUID().toString(),"")}}}
 
             items(recent,key={it.key}){(id,body)->
-                val title=body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50) ?: "新对话"
+                val flowName=prefs.getString("workflow.name.$id",null)
+                val title=flowName ?: body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50) ?: "新对话"
                 val last=body.lineSequence().filter {it.startsWith("你 · ") || it.startsWith("助手 · ")}.lastOrNull()
                     ?.substringAfter(" · ")?.trim()?.take(70)?.takeUnless {it==title}
-                val summary=listOfNotNull("当前对话".takeIf {id==current},last).joinToString(" · ").ifEmpty {null}
+                val summary=listOfNotNull("当前对话".takeIf {id==current},"工作流".takeIf {flowName!=null},last).joinToString(" · ").ifEmpty {null}
                 Column(Modifier.fillMaxWidth().animateItem()){
                     ChatSwap(title to summary){(heading,preview)->
                         top.yukonga.miuix.kmp.basic.BasicComponent(title=heading,summary=preview,onClick={select(id,body)},
-                            startAction={Box(Modifier.padding(end=10.dp)){Glyph("chat",18)}},
+                            startAction={Box(Modifier.padding(end=10.dp)){Glyph(if(flowName==null)"chat" else "workflow",18)}},
                             endActions={androidx.compose.animation.AnimatedVisibility(id==current){Glyph("check",18)}})
                     }
                     PanelExpansion(id==current && forkTurns.isNotEmpty()){
