@@ -14,6 +14,23 @@ public final class DebugGuest extends Service implements Application.ActivityLif
     private Activity resumed;
     private boolean guardedDispatch;
     private boolean floatOnStart;
+    private java.lang.ref.WeakReference<EditText> tappedEditor;
+
+    // Picture-in-picture may not grant window focus. Only retain a direct tap
+    // on a visible, editable field in the current debug window.
+    private static View hit(View view, int x, int y) {
+        android.graphics.Rect rect=new android.graphics.Rect();
+        if(!view.isShown() || view.getAlpha()==0 || !view.getGlobalVisibleRect(rect) || !rect.contains(x,y))return null;
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=group.getChildCount()-1;i>=0;i--){
+                View found=hit(group.getChildAt(i),x,y);
+                if(found!=null)return found;
+            }
+        }
+        return view instanceof EditText || view.isClickable() ? view : null;
+    }
+
     private Messenger host;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final HandlerThread guardThread = new HandlerThread("aide-sandbox-watchdog");
@@ -63,19 +80,35 @@ public final class DebugGuest extends Service implements Application.ActivityLif
             } else if (message.what == 3) {
                 float x=args.getFloat("x"), y=args.getFloat("y");
                 if (!(x>=0 && x<=1 && y>=0 && y<=1)) throw new IllegalArgumentException("坐标超出页面");
+                tappedEditor=null;
+                View touched=external ? null : hit(root,Math.round(x*(root.getWidth()-1)),Math.round(y*(root.getHeight()-1)));
                 long now=SystemClock.uptimeMillis();
                 for(int action : new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
                     MotionEvent ev=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,x*(root.getWidth()-1),y*(root.getHeight()-1),0);
                     try {root.dispatchTouchEvent(ev);} finally {ev.recycle();}
                 }
+                if(touched instanceof EditText && touched.isEnabled() && touched.isAttachedToWindow()
+                        && touched.getRootView()==root && touched.onCheckIsTextEditor()){
+                    touched.requestFocusFromTouch();
+                    tappedEditor=new java.lang.ref.WeakReference<>((EditText)touched);
+                }
                 reply(message.arg1,"已点击",false);
             } else if (message.what == 4) {
                 View focused=active.getCurrentFocus();
+                if(!external && tappedEditor!=null){
+                    EditText field=tappedEditor.get();
+                    if(field==null || field.getRootView()!=root || !field.isAttachedToWindow() || !field.isEnabled()
+                            || !field.isShown() || !field.getGlobalVisibleRect(new android.graphics.Rect())
+                            || !field.onCheckIsTextEditor() || (focused!=null && focused!=field && focused.onCheckIsTextEditor()))
+                        throw new IllegalStateException("输入框已变化，请重新选择");
+                    focused=field;
+                }
                 String text=args.getString("text","");
                 if(text.length()>512)throw new IllegalArgumentException("单次输入最多 512 字符");
                 android.view.inputmethod.InputConnection input=focused==null ? null :
                     focused.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
-                if(input==null || !input.commitText(text,1))throw new IllegalStateException("请先选择文本输入框");
+                if(input==null)throw new IllegalStateException("请先选择文本输入框");
+                if(!input.commitText(text,1))throw new IllegalStateException("输入框未接受文字");
                 reply(message.arg1,"已输入",false);
             } else if (message.what == 6) {
                 reply(message.arg1,"响应正常",false);
@@ -92,6 +125,7 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                     }catch(Exception e){reply(id,e.getMessage(),true);}finally{image.recycle();}
                 },handler);
             } else if(message.what==8){
+                tappedEditor=null;
                 final int id=message.arg1;
                 float x=args.getFloat("x"),y=args.getFloat("y"),endX=args.getFloat("endX"),endY=args.getFloat("endY");
                 if(!(x>=0 && x<=1 && y>=0 && y<=1 && endX>=0 && endX<=1 && endY>=0 && endY<=1))
@@ -111,6 +145,7 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                     },down+i*32L);
                 }
             } else if(message.what==9){
+                tappedEditor=null;
                 active.onBackPressed();reply(message.arg1,"已返回",false);
             }
         } catch(Exception e){reply(message.arg1,String.valueOf(e.getMessage()),true);}
@@ -206,10 +241,13 @@ public final class DebugGuest extends Service implements Application.ActivityLif
         android.graphics.Rect visible=new android.graphics.Rect();
         if(!view.getGlobalVisibleRect(visible))return;
         if(view.isClickable() || !label.isEmpty()){
-            int[] xy=new int[2], origin=new int[2];view.getLocationOnScreen(xy);root.getLocationOnScreen(origin);
-            int x=xy[0]-origin[0],y=xy[1]-origin[1];
-            out.append(view.getClass().getSimpleName()).append(" [").append(x*480/root.getWidth()).append(',').append(y*800/root.getHeight())
-                .append(',').append((x+view.getWidth())*480/root.getWidth()).append(',').append((y+view.getHeight())*800/root.getHeight()).append("] ")
+            int w=root.getWidth(),h=root.getHeight();
+            if(!visible.intersect(0,0,w,h))return;
+            // Inclusive bounds in the same 480x800 domain as tap and swipe.
+            int left=visible.left*480/w,top=visible.top*800/h;
+            int right=(visible.right*480-1)/w,bottom=(visible.bottom*800-1)/h;
+            out.append(view.getClass().getSimpleName()).append(" [").append(left).append(',').append(top)
+                .append(',').append(right).append(',').append(bottom).append("] ")
                 .append(label.substring(0,Math.min(label.length(),140))).append('\n');
         }
         if(view instanceof ViewGroup){
@@ -224,6 +262,7 @@ public final class DebugGuest extends Service implements Application.ActivityLif
         try{host.send(m);}catch(RemoteException ignored){stopSession();}
     }
     private void stopSession(){
+        tappedEditor=null;
         host=null;
         clearFrame();
         if(active!=null && !external)active.finishAndRemoveTask();
@@ -256,7 +295,23 @@ public final class DebugGuest extends Service implements Application.ActivityLif
     }
     public boolean onUnbind(Intent intent){stopSession();return false;}
     public void onDestroy(){stopSession();guardThread.quitSafely();getApplication().unregisterActivityLifecycleCallbacks(this);super.onDestroy();}
+    private void awaitPipLayout(Activity a, Messenger owner, int initialWidth, int initialHeight) {
+        View root=a.getWindow().getDecorView();
+        handler.postDelayed(new Runnable(){
+            int lastW, lastH, stable, attempts;
+            @Override public void run() {
+                if(host!=owner || active!=a || a.isDestroyed())return;
+                int w=root.getWidth(),h=root.getHeight();
+                stable=(w==lastW && h==lastH && !root.isLayoutRequested()) ? stable+1 : 0;
+                lastW=w;lastH=h;
+                if((a.isInPictureInPictureMode() && (w!=initialWidth || h!=initialHeight) && stable>=2) || ++attempts>=24){
+                    reply(0,"已连接",false);
+                }else handler.postDelayed(this,50);
+            }
+        },50);
+    }
     public void onActivityResumed(Activity a){
+        tappedEditor=null;
         resumed=a;
         if(host!=null){
             active=a;
@@ -264,14 +319,23 @@ public final class DebugGuest extends Service implements Application.ActivityLif
                 if(active!=a)return;
                 if(floatOnStart && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)){
                     floatOnStart=false;
-                    try{a.enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(3,5)).build());}catch(IllegalStateException ignored){}
+                    try {
+                        View root=a.getWindow().getDecorView();
+                        int width=root.getWidth(),height=root.getHeight();
+                        boolean entered=a.enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                            .setAspectRatio(new android.util.Rational(3,5)).build());
+                        if(entered && !external){
+                            awaitPipLayout(a,host,width,height);
+                            return;
+                        }
+                    }catch(IllegalStateException ignored){}
                 }
                 reply(0,"已连接",false);
             },450);
         }
     }
     public void onActivityDestroyed(Activity a){
-        if(active==a){active=null;clearFrame();}
+        if(active==a){tappedEditor=null;active=null;clearFrame();}
         if(resumed==a)resumed=null;
     }
     public void onActivityPaused(Activity a){}

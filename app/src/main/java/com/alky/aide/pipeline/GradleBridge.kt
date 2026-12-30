@@ -211,12 +211,16 @@ internal fun Workspace.dispatchTermux(id:String, script:String, interactive:Bool
         }
         try {
             if(toolCard!=null)ChatTimeline(prefs).trackJob(id,toolCard)
-            checkNotNull(context.startService(run)) { "请安装并启动 Termux" }
+            // RunCommandService promotes itself immediately. A regular start
+            // fails if Android has already stopped the Termux process.
+            checkNotNull(context.startForegroundService(run)) { "请安装并启动 Termux" }
         } catch (e:Exception) {
             pending.cancel()
             ChatTimeline(prefs).finishJob(id,false,e.localizedMessage ?: "启动失败")
-            if(track)prefs.edit {putString("jobLog","启动失败："+e.localizedMessage)}
-            if(chatPackage!=null) prefs.edit { putString("chatBuildState","idle") }
+            if(track && prefs.getString("jobId",null)==id)prefs.edit(commit=true) {
+                putString("jobLog","启动失败："+e.localizedMessage)
+                if(chatPackage!=null && prefs.getString("chatBuildId",null)==id)putString("chatBuildState","idle")
+            }
             throw e
         }
 }

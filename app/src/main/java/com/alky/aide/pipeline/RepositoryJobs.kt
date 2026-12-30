@@ -108,7 +108,7 @@ internal fun Workspace.prepareRepoJob(test:Boolean=false,sandbox:Boolean=false):
         return id
     }catch(e:Exception){
         dir.deleteRecursively()
-        if(preferences.getString("repoJob","")==id)preferences.edit {
+        if(preferences.getString("repoJob","")==id)preferences.edit(commit=true) {
             putString("repoState","failed");putString("repoJobSummary","提交失败："+e.localizedMessage)
             if(test)putString("repoTestResult","测试未启动："+e.localizedMessage)
         }
