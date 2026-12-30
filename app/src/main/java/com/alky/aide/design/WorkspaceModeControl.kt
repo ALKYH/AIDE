@@ -116,7 +116,7 @@ import kotlin.math.sin
         val direction=if(rtl)-1f else 1f
         repeat(2){index->
             val global=index==1
-            val title=if(global)"全局" else "项目"
+            val title=uiString(if(global)R.string.aide_global else R.string.aide_project)
             Box(Modifier.weight(1f).fillMaxHeight()
                 .selectable(device==global,interactionSource=null,indication=null,enabled=allowed,role=Role.Tab){
                     if(device!=global){
@@ -124,7 +124,7 @@ import kotlin.math.sin
                         haptic?.play(TouchCue.Detent)
                         latest(global)
                     }
-                }.semantics {contentDescription="切换到"+title+"模式"},contentAlignment=Alignment.Center){
+                }.semantics {contentDescription=uiString(if(global)R.string.aide_global_toggle else R.string.aide_project_toggle)},contentAlignment=Alignment.Center){
                 val side=if(global)-1f else 1f
                 Canvas(Modifier.size(20.dp).graphicsLayer {
                     val p=reveal.value

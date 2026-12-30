@@ -86,7 +86,7 @@ private class ActivityReader(private val prefs:SharedPreferences){
         val record=runCatching {JSONObject(raw)}.getOrNull() ?: return null
         if(record.optString("turn")!=turn)return null
         val name=record.optString("name")
-        val title=reviewTool(name)?.title ?: "工具调用"
+        val title=reviewTool(name)?.title?.let {chatLabel(it)} ?: workLabel("工具调用")
         // The path, if present, is always the first field in toolArguments. Never show
         // queries, terminal output, phone progress or free-form prompts here.
         val file=when(name){
@@ -131,13 +131,13 @@ private class ActivityReader(private val prefs:SharedPreferences){
         val colors=MiuixTheme.colorScheme
         val angle=animateFloatAsState(if(open)180f else 0f,panelSpring(),label="工具活动")
         val summary=listOfNotNull(
-            activity.running.takeIf {it>0}?.let {"$it 执行中"},
-            activity.failed.takeIf {it>0}?.let {"$it 失败"},
-            activity.stopped.takeIf {it>0}?.let {"$it 已停止"}
-        ).joinToString(" · ").ifEmpty {"已完成"}
+            activity.running.takeIf {it>0}?.let {uiString(R.string.work_running, it)},
+            activity.failed.takeIf {it>0}?.let {uiString(R.string.work_failed, it)},
+            activity.stopped.takeIf {it>0}?.let {uiString(R.string.work_stopped, it)}
+        ).joinToString(" · ").ifEmpty {uiString(R.string.work_completed)}
         Column(Modifier.fillMaxWidth()){
             BasicComponent(
-                modifier=Modifier.semantics {stateDescription=if(open)"已展开" else "已收起"},
+                modifier=Modifier.semantics {stateDescription=if(open)uiString(R.string.work_expanded) else uiString(R.string.work_collapsed_state)},
                 insideMargin=PaddingValues(start=12.dp,end=16.dp,top=9.dp,bottom=9.dp),
                 startAction={WorkspaceIcon("tools",Modifier.padding(end=10.dp),compact=true)},
                 endActions={Box(Modifier.padding(start=8.dp).graphicsLayer {rotationZ=angle.value}){
@@ -146,7 +146,7 @@ private class ActivityReader(private val prefs:SharedPreferences){
                 onClick={open=!open;touch?.play(if(open)TouchCue.Open else TouchCue.Close)}
             ){
                 Column(Modifier.fillMaxWidth()){
-                    Text("本轮工具 · "+activity.total+" 次",style=workspaceBody(),color=colors.onSurface,maxLines=1)
+                    Text(uiString(R.string.work_tool_call_count, activity.total),style=workspaceBody(),color=colors.onSurface,maxLines=1)
                     Text(summary,style=workspaceMeta(),color=when {
                         activity.failed>0->MaterialTheme.colorScheme.error
                         activity.running>0->colors.primary
@@ -157,17 +157,17 @@ private class ActivityReader(private val prefs:SharedPreferences){
             PanelExpansion(open){
                 Column(Modifier.padding(start=50.dp,end=16.dp,bottom=8.dp)){
                     if(activity.total>activity.recent.size)
-                        Text("最近 4 次调用",style=workspaceMeta(),color=colors.onSurfaceVariantSummary)
+                        Text(uiString(R.string.work_last_4_calls),style=workspaceMeta(),color=colors.onSurfaceVariantSummary)
                     activity.recent.forEach {call->
                         Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Text(call.label,Modifier.weight(1f),style=workspaceMeta(),color=colors.onSurface,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
                             val status=when(call.state){
-                                "running"->"执行中"
-                                "ok"->"已完成"
-                                "failed"->"失败"
-                                else->"已停止"
+                                "running"->uiString(R.string.work_running_state)
+                                "ok"->uiString(R.string.work_completed)
+                                "failed"->uiString(R.string.work_failed_state)
+                                else->uiString(R.string.work_stopped_state)
                             }
                             WorkspaceBadge(status,tint=when(call.state){
                                 "running"->colors.primary

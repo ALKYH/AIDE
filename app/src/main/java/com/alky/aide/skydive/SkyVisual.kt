@@ -103,7 +103,10 @@ internal class SkyVisual(
             val y=interval(rect.top,rect.bottom,h,800)
             masks+=Rect(x.first,y.first,x.last+1,y.last+1)
         }
-        if(!overlay.isEmpty)redact(overlay)
+        // takeScreenshotOfWindow contains only the target's own surface.
+        // Covering it with the bubble's rectangle would erase valid content.
+        // Still disallow gestures through a floating control.
+        if(point!=null && !overlay.isEmpty)redact(overlay)
         var count=0
         fun visit(node:Node,depth:Int){
             if(virtual!=null)check(node.windowId==win.id){skyStaleFrame}
@@ -134,9 +137,18 @@ internal class SkyVisual(
         return Layout(win.id,bounds,masks)
     }
 
-    suspend fun jpeg(pkg:String,uid:Int,key:String,controls:String,appTop:Int,keyboardTop:Int):String? {
+    suspend fun jpeg(pkg:String,uid:Int,key:String,controls:String,appTop:Int,keyboardTop:Int,broker:Boolean=false):String? {
         if(Build.VERSION.SDK_INT<34 || !enabled() || blocked(controls))return null
-        return capture(Scope(pkg,uid,key,appTop,keyboardTop),null)
+        // A privileged bridge uses a WindowManager token, not an accessibility
+        // window id. Bind its foreground proof to a separately verified app
+        // window. The caller checks the broker token again after capture.
+        val scope=if(broker){
+            check(virtual==null)
+            val win=target.application(target.windows(service)) ?: return null
+            if(win.root?.packageName?.toString()!=pkg || service.skyTarget(pkg)?.uid!=uid)return null
+            Scope(pkg,uid,target.key(pkg,uid,win.id),appTop,keyboardTop)
+        }else Scope(pkg,uid,key,appTop,keyboardTop)
+        return capture(scope,null)
     }
 
     @RequiresApi(34)

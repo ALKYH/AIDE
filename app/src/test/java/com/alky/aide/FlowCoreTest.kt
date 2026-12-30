@@ -1,5 +1,10 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowKind
+import com.alky.aide.engine.FlowNode
+import com.alky.aide.engine.FlowSpec
+import com.alky.aide.engine.runFlow
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -11,6 +16,13 @@ class FlowCoreTest {
     private val valid = """{"version":1,"name":"巡检","steps":[{"kind":"prompt","prompt":"概览"}]}"""
     private fun prompt(text: String) = FlowNode(prompt = text)
     private fun loop(vararg nodes: FlowNode) = FlowNode(kind = FlowKind.Loop, yes = nodes.toList())
+
+    @Test fun watchedPathIsInsertedOnceAndMissingScopeCannotSend()=runBlocking {
+        val plan=FlowSpec("监控",listOf(prompt("读取 {{file}}")))
+        val result=runFlow(plan,{_,text->text},file="资料/{{round}}.csv"){_,_,_->}
+        assertEquals("读取 资料/{{round}}.csv",result)
+        assertTrue(runCatching {runFlow(plan,{_,_->fail("sent without file");""}){_,_,_->}}.exceptionOrNull() is IllegalArgumentException)
+    }
 
     @Test fun parseAndRoundTripFencedPlan() {
         val sample = FlowDsl.generation("检查我的方案").lineSequence().first { it.trimStart().startsWith("{") }.trim()

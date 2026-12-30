@@ -40,6 +40,193 @@ class Output(io.StringIO):
         return len(text)
 
 
+
+# v3 messages use the inherited private socket. Save the original primitives
+# before pyfakefs redirects Python file descriptors to the virtual namespace.
+def file_channel(fd):
+    from posix import read, write
+    from struct import pack, unpack
+
+    def send(data):
+        left = memoryview(data)
+        while left:
+            sent = write(fd, left)
+            if not sent:
+                raise EOFError("AIDE file service disconnected")
+            left = left[sent:]
+
+    def receive(count):
+        buf = io.BytesIO()
+        while count:
+            chunk = read(fd, min(count, 256 * 1024))
+            if not chunk:
+                raise EOFError("AIDE file service disconnected")
+            buf.write(chunk)
+            count -= len(chunk)
+        return buf.getvalue()
+
+    def request(op, path, data=b""):
+        name = path.encode("utf-8")
+        send(pack(">iii", -op, len(name), len(data)) + name)
+        send(data)
+        n, = unpack(">i", receive(4))
+        if n < 0 or n > 32 << 20:
+            raise ValueError("Invalid AIDE file frame")
+        return receive(n)
+
+    return request
+
+
+# The directory index resolves individual names on demand. Enumerating a
+# directory transfers metadata, never the contents of every file beneath it.
+# The host validates every operation independently, including the final writes.
+def mount_workspace(fs, options, request):
+    import os
+    import stat
+    from pyfakefs.fake_file import FakeFile, FakeDirectory
+    original = {}
+    created = set()
+
+    class MountedFile(FakeFile):
+        loaded = False
+        dirty = False
+
+        @property
+        def byte_contents(self):
+            if not self.loaded:
+                self._byte_contents = request(3, self.source)
+                self.loaded = True
+            return self._byte_contents
+
+        def set_contents(self, contents, encoding=None):
+            # Also acquire a version for truncate-only writes.
+            if not self.loaded:
+                _ = self.byte_contents
+            changed = super().set_contents(contents, encoding)
+            self.dirty |= changed
+            return changed
+
+        @FakeFile.size.setter
+        def size(self, value):
+            if not self.loaded:
+                _ = self.byte_contents
+            self.dirty |= self.st_size != value
+            FakeFile.size.fset(self, value)
+
+        def is_large_file(self):
+            return False
+
+    class Entries(dict):
+        def __init__(self, directory, prefix):
+            self.directory = directory
+            self.prefix = prefix
+            self.listed = False
+            self.checked = set()
+
+        def install(self, name, row):
+            self.checked.add(name)
+            if not row:
+                return
+            source = self.prefix + "/" + name
+            if row[0]:
+                obj = FakeDirectory(name, filesystem=fs)
+                obj._entries = Entries(obj, source)
+            else:
+                obj = MountedFile(name, filesystem=fs)
+                obj.source = source
+                obj.st_size = row[1]
+            obj.st_mtime = row[2] / 1000
+            self.directory.add_entry(obj)
+            original[source] = obj
+
+        def lookup(self, name):
+            if not self.listed and name not in self.checked:
+                self.install(name, json.loads(request(1, self.prefix + "/" + name)))
+
+        def __contains__(self, name):
+            self.lookup(name)
+            return super().__contains__(name)
+
+        def __getitem__(self, name):
+            self.lookup(name)
+            return super().__getitem__(name)
+
+        def load(self):
+            if self.listed:
+                return
+            rows = json.loads(request(2, self.prefix))
+            self.listed = True
+            for name, row in rows.items():
+                if name not in self.checked:
+                    self.install(name, row)
+
+        def keys(self):
+            self.load()
+            return super().keys()
+
+        def __iter__(self):
+            self.load()
+            return super().__iter__()
+
+    def ensure(path):
+        # An empty alias alone should not create directories on the device.
+        if not os.path.exists(path):
+            fs.create_dir(path)
+            created.add(path)
+
+    fs.create_dir("/input")
+    incoming = fs.resolve("/input")
+    incoming._entries = Entries(incoming, "/input")
+    if not options.get("project"):
+        return None
+    root = fs.resolve("/work")
+    root._entries = Entries(root, "/work")
+    if options.get("projectAlias"):
+        fs.create_dir("/projects")
+        fs.create_symlink("/projects/current", "/work")
+    else:
+        fs.create_symlink("/storage", "/work")
+    if options.get("outputAlias"):
+        ensure("/work/output")
+        fs.create_symlink("/output", "/work/output")
+    home = options.get("homeAlias")
+    if home:
+        if home != "/work":
+            ensure("/work/.aide")
+            ensure(home)
+        fs.create_symlink("/home", home)
+        os.environ["HOME"] = "/home"
+
+    def publish():
+        surviving = set()
+
+        def visit(directory, prefix):
+            # Bypass lazy enumeration. Export only materialized entries.
+            for name, obj in dict.items(directory.entries):
+                path = prefix + "/" + name
+                old = original.get(path)
+                surviving.add(path)
+                if stat.S_ISDIR(obj.st_mode):
+                    if old and old is not obj:
+                        raise ValueError("Renaming workspace directories is unsupported")
+                    if not old and path not in created:
+                        request(6, path)
+                    visit(obj, path)
+                elif stat.S_ISREG(obj.st_mode):
+                    if old is obj and not obj.dirty:
+                        continue
+                    request(4, path, obj.byte_contents)
+                else:
+                    raise ValueError("Only regular workspace files are supported")
+
+        visit(root, "/work")
+        for path, obj in sorted(original.items(), reverse=True):
+            if path.startswith("/work/") and path not in surviving:
+                request(7 if stat.S_ISDIR(obj.st_mode) else 5, path)
+
+    return publish
+
+
 def run(req):
     import os
     import tempfile
@@ -47,10 +234,12 @@ def run(req):
     if _wheels:
         import pyexpat
         import _elementtree
+    channel = file_channel(_channel) if _channel >= 0 else None
     from pyfakefs.fake_filesystem_unittest import Patcher
 
     # No device-specific environment or package search paths.
     os.environ = {"HOME": "/work", "TMPDIR": "/tmp", **req["env"]}
+    os.environ["AIDE_FILE_API"] = "3" if channel else "1"
     tempfile.tempdir = "/tmp"
     import zipimport
     from types import SimpleNamespace
@@ -73,7 +262,9 @@ def run(req):
             fs.create_dir(path)
     for name, source in req["modules"].items():
         fs.create_file("/packages/" + name, contents=source)
-    os.makedirs("/work/lib", exist_ok=True)
+    if not channel or not req["project"]:
+        os.makedirs("/work/lib", exist_ok=True)
+    publish = mount_workspace(fs, req, channel) if channel else None
     os.chdir("/work")
     import zipfile
     for archive in _wheels:
@@ -98,6 +289,9 @@ def run(req):
     sys.meta_path.append(VirtualModules)
     sys.path.extend(["/packages", "/work/lib", "/work"])
     exec(compile(req["code"], "<aide>", "exec"), {"__name__": "__main__"})
+    if publish:
+        publish()
+        return []
     if not req["persist"]:
         return []
     files = []

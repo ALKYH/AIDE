@@ -18,7 +18,7 @@ internal fun Workspace.guideCommand(install:Boolean,sdk:String){
     try{
         val script=if(install)setupToolchainScript(sdk,id) else
             "set -- '$sdk'\n"+context.assets.open("probe-termux.sh").bufferedReader().use {it.readLines().joinToString("\n")}
-        dispatchTermux(id,script,install,if(install)"配置构建环境" else "检测构建环境",callbackHost="setup-guide")
+        dispatchTermux(id,script,install,if(install)uiString(R.string.pref_set_up_build_tools) else uiString(R.string.pref_check_build_tools),callbackHost="setup-guide")
     }catch(e:Exception){
         synchronized(store){if(store.getString("envJob",null)==id)store.edit().remove("envJob")
             .putString("envState","blocked").putString("envInfo",e.localizedMessage).commit()}
@@ -55,6 +55,6 @@ internal suspend fun expireGuideRequest(store:android.content.SharedPreferences,
     kotlinx.coroutines.delay((store.getLong("envStart",0)+timeout-System.currentTimeMillis()).coerceIn(0,timeout))
     synchronized(store){
         if(store.getString("envJob",null)==id)store.edit().remove("envJob").putString("envState","blocked")
-            .putString("envInfo","等待 Termux 回应超时，可重新检测。").apply()
+            .putString("envInfo",uiString(R.string.pref_termux_timed_out_try_again)).apply()
     }
 }

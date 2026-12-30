@@ -24,6 +24,7 @@ internal class ChatControls(
     val commits: ()->List<GitNode>, val levels:List<String>, val effort:String?, val chooseEffort:(String)->Unit, val openQuestion:(()->Unit)?,
     val deviceFiles:List<DeviceChatFile>, val removeDevice:(DeviceChatFile)->Unit,val pickDevice:()->Unit,val preparingFiles:Boolean,
     val question:AgentQuestion?=null,val allowsQuestions:Boolean=codex,val signal:ChatSignal=ChatSignal.Idle,
+    val workflows:ChatFlowActions?=null,
     val schemeGuide:SchemeGuide?=null,val viewScheme:((String)->Unit)?=null,
     val sample:Boolean=false,val apk:Boolean=false,val skills:List<StudioSkill> = studioSkills,
     val global:Boolean=false,val folder:DeviceChatFolder?=null,val pickFolder:()->Unit={},val removeFolder:()->Unit={},
@@ -60,7 +61,7 @@ private enum class SubmitKey { Voice, Send, Stop }
     val fold=remember {shrinkHorizontally(tween(180),shrinkTowards=Alignment.End)+fadeOut(tween(115))+scaleOut(tween(170),targetScale=.86f)}
     Row(verticalAlignment=Alignment.CenterVertically){
         AnimatedVisibility(steering,enter=pop,exit=fold){
-            ActionIcon("steer","补充本轮要求",steering){dismissInput();steer?.invoke()}
+            ActionIcon("steer",uiString(R.string.chat_steer),steering){dismissInput();steer?.invoke()}
         }
         AnimatedVisibility(running && voice!=null,enter=pop,exit=fold){
             val action=rememberUpdatedState(voice)
@@ -70,14 +71,14 @@ private enum class SubmitKey { Voice, Send, Stop }
         }
         AnimatedVisibility(queuing,enter=pop,exit=fold){
             Box(Modifier.size(56.dp),contentAlignment=Alignment.Center){
-                QueueSendButton("排队发送",ready && queuing,true,submit)
+                QueueSendButton(uiString(R.string.chat_queue_send),ready && queuing,true,submit)
             }
         }
     }
     ContextRing(c?.usage,hint=running || (voice==null && (!ready || queue==null))){
         ChatSwap(when {running->SubmitKey.Stop;voice!=null->SubmitKey.Voice;else->SubmitKey.Send},align=Alignment.Center){key->
             when(key){
-                SubmitKey.Stop->WorkbenchIcon("stop","停止",running && stop!=null,click={stop?.invoke()})
+                SubmitKey.Stop->WorkbenchIcon("stop",uiString(R.string.chat_stop),running && stop!=null,click={stop?.invoke()})
                 SubmitKey.Voice->DictationKey {voice?.invoke()}
                 SubmitKey.Send->QueueSendButton(sendLabel,ready && !running && (!busy || queue!=null),busy,submit)
             }
@@ -92,12 +93,12 @@ private enum class SubmitKey { Voice, Send, Stop }
     PanelExpansion(!answering && c.phase.isNotBlank()){
         val phase=c.phase.ifBlank {lastPhase}
         androidx.compose.animation.Crossfade(phase,animationSpec=androidx.compose.animation.core.tween(155),label="执行阶段"){text->
-            Text(text,Modifier.fillMaxWidth().padding(horizontal=if(main)2.dp else 10.dp,vertical=4.dp),
+            Text(chatLabel(text),Modifier.fillMaxWidth().padding(horizontal=if(main)2.dp else 10.dp,vertical=4.dp),
                 maxLines=1,overflow=TextOverflow.Ellipsis,style=chatLabel(),color=MiuixTheme.colorScheme.primary)
         }
     }
     ChatSlot(c.openQuestion?.takeUnless {answering}){open->
-        WorkbenchButton(open,emphasis=WorkbenchEmphasis.Secondary){Text("回答问题")}
+        WorkbenchButton(open,emphasis=WorkbenchEmphasis.Secondary){Text(uiString(R.string.chat_answer))}
     }
     val live=!answering && c.plan.isNotEmpty() && LocalTimeline.current?.busy==true
     var lastPlan by remember {mutableStateOf(emptyList<String>())}
@@ -121,7 +122,7 @@ private enum class SubmitKey { Voice, Send, Stop }
 
 @Composable internal fun AgentQuestionSheet(open:Boolean,prompt:AgentQuestion,close:()->Unit) {
     var response by remember(prompt) { mutableStateOf("") }
-    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title="回答问题",onDismissRequest=close) {
+    top.yukonga.miuix.kmp.window.WindowBottomSheet(show=open,title=uiString(R.string.chat_answer),onDismissRequest=close) {
         Column(Modifier.fillMaxWidth().heightIn(max=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp*.65f)
             .imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(horizontal=WorkbenchGutter),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)) {
@@ -129,11 +130,11 @@ private enum class SubmitKey { Voice, Send, Stop }
             prompt.choices.forEach { choice ->
                 ChatActionRow(if(response==choice)"check" else "chat",choice){response=choice}
             }
-            SpeechInput(response,{response=it},Modifier.fillMaxWidth(),label="你的回答",limit=2000,active=open,owner=prompt)
+            SpeechInput(response,{response=it},Modifier.fillMaxWidth(),label=uiString(R.string.chat_answer_label),limit=2000,active=open,owner=prompt)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                WorkbenchButton({prompt.answer.complete(null)}) {Text("跳过")}
+                WorkbenchButton({prompt.answer.complete(null)}) {Text(uiString(R.string.chat_skip))}
                 WorkbenchButton({prompt.answer.complete(response.trim())},enabled=response.isNotBlank(),
-                    emphasis=WorkbenchEmphasis.Secondary) {Text("提交回答")}
+                    emphasis=WorkbenchEmphasis.Secondary) {Text(uiString(R.string.chat_submit_answer))}
             }
         }
     }

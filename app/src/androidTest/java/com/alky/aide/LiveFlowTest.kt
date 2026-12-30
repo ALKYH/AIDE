@@ -1,12 +1,14 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowKind
+
 import android.app.job.JobScheduler
 import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
@@ -79,7 +81,7 @@ class LiveFlowTest {
             check(!knowledge.snapshot().memoryEnabled)
         }
         step="prepare"
-        if(engine==ModelEngine.Codex)runBlocking{withTimeout(360000){CodexRuntime.prepare(ctx).await()}}
+        if(engine==ModelEngine.Codex)runBlocking{prepareLiveCodex(ctx)}
     }
 
     private fun press(match:SemanticsMatcher){

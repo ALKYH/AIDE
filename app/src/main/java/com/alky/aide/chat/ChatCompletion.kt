@@ -203,7 +203,7 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
         }
     }
     val interaction=if(suffix.isEmpty())Modifier else Modifier
-        .semantics {customActions=listOf(CustomAccessibilityAction("补全：$suffix"){accept();true})}
+        .semantics {customActions=listOf(CustomAccessibilityAction(uiString(R.string.chat_complete_code, suffix)){accept();true})}
         .onPreviewKeyEvent {event->
             if(event.type==KeyEventType.KeyDown && !event.isShiftPressed && !event.isCtrlPressed &&
                 !event.isAltPressed && !event.isMetaPressed && (event.key==Key.Tab || event.key==Key.DirectionRight)){
@@ -270,7 +270,7 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
 @Composable private fun FillDraftButton(active:Boolean,accept:()->Unit){
     Box(Modifier.size(36.dp,28.dp).clickable(enabled=active,role=Role.Button,onClick=accept),
         contentAlignment=Alignment.Center){
-        Glyph("fillDraft",18,"填入建议",MaterialTheme.colorScheme.primary)
+        Glyph("fillDraft",18,uiString(R.string.chat_fill_suggestion),MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -281,7 +281,7 @@ internal class CompletionPreview(private val suffix:String,private val color:Col
     val style=chatBody()
     val measure=rememberTextMeasurer(cacheSize=1)
     Layout(content={
-        Text(text,Modifier.clickable(enabled=active,interactionSource=null,indication=null,onClickLabel="清除建议并输入",onClick=type),
+        Text(text,Modifier.clickable(enabled=active,interactionSource=null,indication=null,onClickLabel=uiString(R.string.chat_clear_suggestion),onClick=type),
             style=style,color=grey,maxLines=maxLines,overflow=TextOverflow.Ellipsis)
         FillDraftButton(active,accept)
     }){items,limits->

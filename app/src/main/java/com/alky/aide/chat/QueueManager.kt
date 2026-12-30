@@ -53,17 +53,17 @@ import kotlin.math.roundToInt
         border=BorderStroke(1.dp,colors.primary.copy(alpha=.35f)),shadowElevation=3.dp){
         Column(Modifier.padding(horizontal=10.dp,vertical=9.dp)){
             BasicTextField(value,{value=it},Modifier.fillMaxWidth().focusRequester(focus)
-                .semantics {contentDescription="编辑排队请求"}.padding(horizontal=16.dp,vertical=12.dp),
+                .semantics {contentDescription=uiString(R.string.chat_queue_edit)}.padding(horizontal=16.dp,vertical=12.dp),
                 textStyle=chatBody().copy(color=colors.onSurface),maxLines=4,cursorBrush=SolidColor(colors.primary))
             Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-                if(canRestore)ActionIcon("undo","取回原请求",value.text==item.text){
+                if(canRestore)ActionIcon("undo",uiString(R.string.chat_queue_restore),value.text==item.text){
                     val index=actions.queue.waiting.indexOfFirst {it===item}
                     if(index>=0)actions.restore(index)
                     close()
                 }
                 Spacer(Modifier.weight(1f))
-                ActionIcon("close","取消编辑",onClick=cancel)
-                WorkbenchIcon("check","保存请求",valid,prominent=true){
+                ActionIcon("close",uiString(R.string.chat_edit_cancel),onClick=cancel)
+                WorkbenchIcon("check",uiString(R.string.chat_queue_save),valid,prominent=true){
                     if(actions.queue.edit(item,value.text)){
                         touch?.play(TouchCue.Success)
                         cancel()
@@ -255,11 +255,11 @@ private fun Modifier.queueGestures(m:QueueMotion,edit:(PendingPrompt)->Unit)=poi
     Box(Modifier.fillMaxWidth().height(queuePitch).zIndex(if(held)1f else 0f)
         .offset {IntOffset(0,y.value.roundToInt())}.onSizeChanged {width=it.width}.testTag("queued-$index")
         .semantics(mergeDescendants=true){
-            onClick("编辑请求"){edit(item);true}
+            onClick(uiString(R.string.chat_edit_request)){edit(item);true}
             customActions=buildList {
-                if(index>0)add(CustomAccessibilityAction("上移"){m.queue.move(index,index-1)})
-                if(index<m.queue.waiting.lastIndex)add(CustomAccessibilityAction("下移"){m.queue.move(index,index+1)})
-                add(CustomAccessibilityAction("删除请求"){m.remove(index);true})
+                if(index>0)add(CustomAccessibilityAction(uiString(R.string.chat_up)){m.queue.move(index,index-1)})
+                if(index<m.queue.waiting.lastIndex)add(CustomAccessibilityAction(uiString(R.string.chat_down)){m.queue.move(index,index+1)})
+                add(CustomAccessibilityAction(uiString(R.string.chat_delete_request)){m.remove(index);true})
             }
         }){
         Box(Modifier.fillMaxSize().padding(vertical=3.dp).clip(shape)){

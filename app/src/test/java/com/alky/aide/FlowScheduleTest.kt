@@ -24,6 +24,19 @@ class FlowScheduleTest {
         assertThrows(IllegalArgumentException::class.java){FlowSchedule().nextTime(0)}
     }
 
+    @Test fun eventTriggersOnlyWatchAProjectFileAndSharesNeverArmAnAlarm(){
+        val share=FlowSchedule("share")
+        assertEquals(share,decodeSchedule(share.encode()))
+        assertFalse(share.scheduled)
+        assertThrows(IllegalArgumentException::class.java){share.nextTime(0)}
+        val file=FlowSchedule("file",interval=15,watch="data/记录.txt")
+        assertEquals(file,decodeSchedule(file.encode()))
+        assertEquals(900000L,file.nextTime(0))
+        listOf("",".git/config","../a","/system/x","a//b","a/./b","x\\y").forEach {path->
+            assertThrows(IllegalArgumentException::class.java){file.copy(watch=path)}
+        }
+    }
+
     @Test fun wallTimeIsLocalAndStrictlyInTheFuture(){
         val daily=FlowSchedule("daily",9,5)
         assertEquals("每天 09:05",daily.label())

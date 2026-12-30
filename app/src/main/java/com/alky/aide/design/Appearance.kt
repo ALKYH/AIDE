@@ -168,56 +168,56 @@ internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme 
     var editor by rememberSaveable {mutableStateOf(false)}
     var draft by rememberSaveable {mutableStateOf("")}
     val scheme=MaterialTheme.colorScheme
-    SettingsSection("显示"){
-        SettingsChoice("明暗模式",listOf("跟随系统","浅色","深色"),theme){theme=it}
+    SettingsSection(uiString(R.string.pref_display_1092)){
+        SettingsChoice(uiString(R.string.pref_theme),listOf("跟随系统","浅色","深色"),theme,optionLabel=::prefLabel){theme=it}
         val selected=LocalDisplay.current.style
-        SettingsChoice("界面风格",VisualStyle.entries.map {it.title},selected.title){name->
+        SettingsChoice(uiString(R.string.pref_interface_style),VisualStyle.entries.map {it.title},selected.title,optionLabel=::prefLabel){name->
             style=VisualStyle.entries.first {it.title==name}.name
         }
         PanelExpansion(selected==VisualStyle.GLASS){
-            val levels=listOf("柔和","均衡","通透")
-            SettingSlider("玻璃质感",LocalDisplay.current.glassLevel,0..2,{levels[it]}){strength=it.toString()}
+            val levels=listOf(uiString(R.string.pref_soft),uiString(R.string.pref_balanced),uiString(R.string.pref_clear_1095))
+            SettingSlider(uiString(R.string.pref_glass_effect),LocalDisplay.current.glassLevel,0..2,{levels[it]}){strength=it.toString()}
         }
     }
-    SettingsSection("颜色"){
-        val automatic="系统动态取色"
-        val custom="自定义颜色"
+    SettingsSection(uiString(R.string.pref_colors)){
+        val automatic=uiString(R.string.pref_dynamic_system_colors)
+        val custom=uiString(R.string.pref_custom_color)
         val options=palettes.keys.toList()+listOfNotNull(automatic.takeIf {Build.VERSION.SDK_INT>=31},custom)
         val selected=when(palette){"系统"->automatic;"自定义"->custom;else->palette}
-        SettingsChoice("强调色",options,selected,startAction={
+        SettingsChoice(uiString(R.string.pref_accent_color),options,selected,startAction={
             Box(Modifier.padding(end=12.dp).size(22.dp).background(scheme.primary,CircleShape))
-        }){name->
+        },optionLabel=::prefLabel){name->
             when(name){
                 automatic->palette="系统"
                 custom->{draft="#"+hex;editor=true}
                 else->palette=name
             }
         }
-        PanelExpansion(palette=="自定义"){SettingsLink("sun","编辑颜色","#"+hex){draft="#"+hex;editor=true}}
-        SettingsChoice("取色风格",paletteStyles.keys.toList(),preset){preset=it}
+        PanelExpansion(palette=="自定义"){SettingsLink("sun",uiString(R.string.pref_edit_color),"#"+hex){draft="#"+hex;editor=true}}
+        SettingsChoice(uiString(R.string.pref_palette_style),paletteStyles.keys.toList(),preset,optionLabel=::prefLabel){preset=it}
     }
     TokenAppearance(store)
-    SettingsSection("触感反馈"){
-        SettingsSwitch("交互触感",touch=="开"){touch=if(it)"开" else "关"}
-        SettingsSwitch("选字与助手逐字触感",dense=="开",enabled=touch=="开"){dense=if(it)"开" else "关"}
+    SettingsSection(uiString(R.string.pref_haptics_1101)){
+        SettingsSwitch(uiString(R.string.pref_haptics),touch=="开"){touch=if(it)"开" else "关"}
+        SettingsSwitch(uiString(R.string.pref_text_selection_and_typing_haptics),dense=="开",enabled=touch=="开"){dense=if(it)"开" else "关"}
     }
-    SettingsSection("导航与交互"){
-        SettingsSwitch("显示底栏图标文字",labels=="开"){labels=if(it)"开" else "关"}
-        SettingsSwitch("长按工具图标显示说明",hints=="开"){hints=if(it)"开" else "关"}
-        SettingsSwitch("应用内预见性返回",back=="开",enabled=Build.VERSION.SDK_INT>=34,
-            summary=if(Build.VERSION.SDK_INT>=34)"从屏幕边缘滑动时预览上一页" else "需要 Android 14 或更高版本"){back=if(it)"开" else "关"}
+    SettingsSection(uiString(R.string.pref_navigation)){
+        SettingsSwitch(uiString(R.string.pref_navigation_labels),labels=="开"){labels=if(it)"开" else "关"}
+        SettingsSwitch(uiString(R.string.pref_show_hints_on_long_press),hints=="开"){hints=if(it)"开" else "关"}
+        SettingsSwitch(uiString(R.string.pref_predictive_back),back=="开",enabled=Build.VERSION.SDK_INT>=34,
+            summary=if(Build.VERSION.SDK_INT>=34)uiString(R.string.pref_swipe_in_from_the_edge_to) else uiString(R.string.pref_requires_android_14_or_later)){back=if(it)"开" else "关"}
     }
     DialogWhen(editor){
         val valid=accentHex(draft)
-        WorkspaceDialog(onDismissRequest={editor=false},title="自定义强调色",text={
+        WorkspaceDialog(onDismissRequest={editor=false},title=uiString(R.string.pref_custom_accent),text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Field(draft,{draft=it.take(16)},"十六进制颜色")
+                Field(draft,{draft=it.take(16)},uiString(R.string.pref_hex_color))
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Box(Modifier.size(22.dp).background(valid?.let(::color) ?: scheme.surfaceVariant,CircleShape))
-                    Text("输入六位 RGB 色值，如 #14674F",style=MaterialTheme.typography.bodySmall)
+                    Text(uiString(R.string.pref_enter_six_rgb_digits_e_g),style=MaterialTheme.typography.bodySmall)
                 }
             }
-        },confirmButton={WorkbenchButton({if(valid!=null){hex=valid;palette="自定义";editor=false}},enabled=valid!=null){Text("应用颜色")}},
-            dismissButton={WorkbenchButton({editor=false}){Text("取消")}})
+        },confirmButton={WorkbenchButton({if(valid!=null){hex=valid;palette="自定义";editor=false}},enabled=valid!=null){Text(uiString(R.string.pref_apply_color))}},
+            dismissButton={WorkbenchButton({editor=false}){Text(uiString(R.string.pref_cancel))}})
     }
 }

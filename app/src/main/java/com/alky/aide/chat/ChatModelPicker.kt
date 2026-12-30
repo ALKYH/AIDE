@@ -27,10 +27,11 @@ import top.yukonga.miuix.kmp.basic.IconButton
     var openingSettings by remember(active,busy){mutableStateOf(false)}
     val levels=controls?.levels.orEmpty()
     val effort=controls?.effort.orEmpty()
-    val label="模型，当前"+model
-    val state=if(levels.isEmpty())null else "推理强度，当前"+effortLabel(effort)
+    fun localizedEffort(level:String?)=if(level=="none")uiString(R.string.chat_off) else chatLabel(effortLabel(level))
+    val label=uiString(R.string.chat_model_current, model)
+    val state=if(levels.isEmpty())null else uiString(R.string.chat_effort_current, localizedEffort(effort))
     val colors=MaterialTheme.colorScheme
-    IconHint(if(state==null)label else label+"，"+state,!busy){
+    IconHint(if(state==null)label else uiString(R.string.chat_detail_state, label, state),!busy){
         IconButton(onClick={
             dismissInput()
             touch?.play(TouchCue.Open)
@@ -51,7 +52,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
             }
         }
     }
-    ChatPickerSheet(open,"模型与推理",{open=false},onDismissFinished={
+    ChatPickerSheet(open,uiString(R.string.chat_model_reasoning),{open=false},onDismissFinished={
         if(openingSettings){
             openingSettings=false
             if(active && !busy)manage()
@@ -61,10 +62,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
         val first=remember {model}
         val names=remember(models,first){(listOf(first)+models).filter {it.isNotBlank()}.distinct()}
         ChatSlot(controls?.takeIf {levels.isNotEmpty()}){current->
-            ChatPickerGroup("推理强度"){
+            ChatPickerGroup(uiString(R.string.chat_effort)){
                 key(model){
                     val values=remember(current.levels){(listOf("")+current.levels).distinct()}
-                    val options=remember(values){values.map {RailOption(effortLabel(it))}}
+                    val options=remember(values){values.map {RailOption(localizedEffort(it))}}
                     val narrow=LocalConfiguration.current.screenWidthDp-56 < values.size*43*LocalDensity.current.fontScale
                     fun apply(level:String){
                         if(!busy && open){
@@ -73,19 +74,19 @@ import top.yukonga.miuix.kmp.basic.IconButton
                         }
                     }
                     if(!narrow && options.all {it.label.length<=2}){
-                        OptionRail(options,effortLabel(effort),Modifier.padding(6.dp),enabled=!busy){name->
-                            values.firstOrNull {effortLabel(it)==name}?.let {apply(it)}
+                        OptionRail(options,localizedEffort(effort),Modifier.padding(6.dp),enabled=!busy){name->
+                            values.firstOrNull {localizedEffort(it)==name}?.let {apply(it)}
                         }
                     }else LazyColumn(Modifier.fillMaxWidth().heightIn(max=196.dp),
                         state=rememberLazyListState(values.indexOf(effort).coerceAtLeast(0))){
                         items(values,key={it}){level->
-                            ChatPickerRow(effortLabel(level),"effort",level==effort,!busy){apply(level)}
+                            ChatPickerRow(localizedEffort(level),"effort",level==effort,!busy){apply(level)}
                         }
                     }
                 }
             }
         }
-        ChatPickerGroup("模型"){
+        ChatPickerGroup(uiString(R.string.chat_model)){
             // A provider may advertise hundreds of models. Compose just the visible rows.
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=224.dp)){
                 items(names,key={it}){name->
@@ -97,7 +98,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
                 }
             }
         }
-        ChatActionRow("settings","管理模型",opensPage=true){
+        ChatActionRow("settings",uiString(R.string.chat_manage_model),opensPage=true){
             if(open && !busy){openingSettings=true;open=false}
         }
     }

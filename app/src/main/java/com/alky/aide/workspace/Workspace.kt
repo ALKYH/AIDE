@@ -53,7 +53,7 @@ internal fun openProject(context:Context,id:String,snapshot:TranscriptSnapshot?=
 class Workspace(val context: Context, val projectId:String = "default") {
     internal val projectDir = privateProjectDir(context,projectId).apply { mkdirs() }
     val preferences = context.getSharedPreferences(projectPrefs(projectId), Context.MODE_PRIVATE)
-    internal val checkoutLock=java.util.concurrent.locks.ReentrantReadWriteLock()
+    internal val checkoutLock=Workspaces.lock(projectId)
     private val buildCache by lazy { File(context.cacheDir,"builds/$projectId").apply { mkdirs() } }
     private val unopened = !WorkspaceStorage.prefs(context).getBoolean("opened.$projectId",false)
     val root = WorkspaceStorage.open(context,projectId)
@@ -90,6 +90,7 @@ class Workspace(val context: Context, val projectId:String = "default") {
         require(name.length in 1..512 && name.none { it.isISOControl() || it.code==92 } &&
             name.split('/').none { it.isBlank() || it=="." || it==".." || it.equals(".git",true) }) { "请输入项目内的有效文件路径" }
         val target = File(root,name).canonicalFile
+        require(target==File(root.canonicalFile,name) && !java.nio.file.Files.isSymbolicLink(target.toPath())){"不能通过链接访问项目文件"}
         require(target.path.startsWith(root.canonicalPath + File.separator))
         require(target.relativeTo(root.canonicalFile).invariantSeparatorsPath.split('/').none {it.equals(".git",true)}){"不能编辑 Git 内部文件"}
         return target
@@ -97,21 +98,10 @@ class Workspace(val context: Context, val projectId:String = "default") {
     internal fun entries()=root.walkTopDown().onEnter {it==root || it.isWorkspaceEntry()}
         .filter {it!=root && it.isWorkspaceEntry()}
     fun names()=entries().filter {it.isFile}.map {it.relativeTo(root).invariantSeparatorsPath}.sorted().toList()
-    fun readSource(path:String):String {
-        val f=file(path)
-        require(f.isFile && f.length()<=2*1024*1024){"请选择 2 MB 以内的文本文件"}
-        val bytes=f.readBytes()
-        require(bytes.none {it==0.toByte()}){"该文件是二进制文件，请使用对应的文件工具"}
-        return Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-    }
-    @Synchronized fun write(name:String, data:String) {
-        val dest=file(name)
-        if (dest.isFile && dest.readText()==data) return
-        invalidateBuild()
-        dest.parentFile!!.mkdirs()
-        val f=android.util.AtomicFile(dest)
-        val s=f.startWrite()
-        try { s.write(data.toByteArray()); f.finishWrite(s) } catch(e:Exception){ f.failWrite(s); throw e }
+    fun readSource(path:String):String=WorkspaceFiles(this).text(path)
+    fun write(name:String,data:String) {
+        val fs=WorkspaceFiles(this)
+        fs.commitText(name,fs.read(name)?.decodeToString(throwOnInvalidSequence=true),data)
     }
     // Chat routing only needs a yes/no answer, not a sorted workspace index.
     fun requiresGradle() = entries().any { file->

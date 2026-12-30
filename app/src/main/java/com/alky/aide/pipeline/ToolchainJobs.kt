@@ -89,7 +89,7 @@ internal fun Workspace.endSchemeJob(job:String,result:String){
     runCatching {handoff(job).deleteRecursively()}
 }
 
-internal suspend fun Workspace.startScheme(scheme:ToolchainScheme)=withContext(Dispatchers.IO){
+internal suspend fun Workspace.startScheme(scheme:ToolchainScheme,files:PythonWorkspace?)=withContext(Dispatchers.IO){
     require(scheme.engine!=SchemeEngine.Android && scheme.steps.isNotEmpty() && scheme.ui==null){"请先解析工具链的运行选项"}
     val job=UUID.randomUUID().toString()
     synchronized(preferences){
@@ -105,7 +105,10 @@ internal suspend fun Workspace.startScheme(scheme:ToolchainScheme)=withContext(D
             for((i,step) in scheme.steps.withIndex()){
                 currentCoroutineContext().ensureActive()
                 log.appendLine("[${i+1}/${scheme.steps.size}] "+step.title)
-                try{log.appendLine(engine.run(readSource(step.args.single())))}
+                try{
+                    val script=readSource(step.args.single())
+                    log.appendLine(withContext(Dispatchers.Main.immediate){checkNotNull(files).run(engine,script)})
+                }
                 catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;error(log.toString()+e.message)}
                 if(log.length>12000)log.delete(0,log.length-12000)
             }

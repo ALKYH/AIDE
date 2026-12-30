@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
             Glyph(icon,19,tint=palette.onSurfaceVariant)
         }
     }} else null
-    val clear:(@Composable ()->Unit)?=if(enabled && clearable && value.isNotEmpty()){{ActionIcon("close","清除输入"){change("")}}} else null
+    val clear:(@Composable ()->Unit)?=if(enabled && clearable && value.isNotEmpty()){{ActionIcon("close",uiString(R.string.pref_clear_input)){change("")}}} else null
     val fieldModifier=modifier.fillMaxWidth().then(if(label==null && hint!=null)Modifier.semantics {contentDescription=hint} else Modifier)
     val keyboard=KeyboardOptions(keyboardType=keyboardType)
     if(LocalSettingsUi.current){

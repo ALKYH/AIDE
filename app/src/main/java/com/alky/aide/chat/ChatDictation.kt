@@ -47,7 +47,7 @@ internal val LocalChatDictation=compositionLocalOf<(() -> Unit)?> {null}
     }
     val scale=androidx.compose.animation.core.animateFloatAsState(if(pressing).91f else 1f,panelSpring(),label="语音按压")
     Box(Modifier.semantics(mergeDescendants=true){
-        onLongClick("语音输入"){launch();true}
+        onLongClick(uiString(R.string.chat_speech)){launch();true}
     }.pointerInput(touch){
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
@@ -74,7 +74,7 @@ internal val LocalChatDictation=compositionLocalOf<(() -> Unit)?> {null}
         }
     },contentAlignment=Alignment.Center){
         Box(Modifier.graphicsLayer {scaleX=scale.value;scaleY=scale.value}){
-            WorkbenchIcon("mic","长按语音输入",true,prominent=true){tap++}
+            WorkbenchIcon("mic",uiString(R.string.chat_hold_voice),true,prominent=true){tap++}
         }
         val shown=remember {androidx.compose.animation.core.MutableTransitionState(false)}
         shown.targetState=hint
@@ -83,7 +83,7 @@ internal val LocalChatDictation=compositionLocalOf<(() -> Unit)?> {null}
             Popup(Alignment.TopEnd,IntOffset(0,dy),properties=PopupProperties(focusable=false,dismissOnClickOutside=false)){
                 AnimatedVisibility(shown,enter=fadeIn(tween(95))+slideInVertically(panelSpring()){it/4},
                     exit=fadeOut(tween(100))){
-                    ComposerGestureHint(if(pressing)"继续按住，开始语音输入" else "长按右侧按钮进行语音输入")
+                    ComposerGestureHint(if(pressing)uiString(R.string.chat_voice_hint_hold) else uiString(R.string.chat_voice_hint))
                 }
             }
         }

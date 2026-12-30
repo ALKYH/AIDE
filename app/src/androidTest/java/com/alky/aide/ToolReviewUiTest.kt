@@ -126,6 +126,34 @@ class ToolReviewUiTest {
         }
     }
 
+    @Test fun phoneApprovalChoosesOneScreenWithoutChangingDefault(){
+        settings.edit().putString(phoneDisplayKey,"虚拟屏").commit()
+        ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
+            .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
+            scenario.onActivity {activity->activity.setContent {AideTheme(settings,false){ToolReviewDialog(gate)}}}
+            runBlocking {
+                for(accept in listOf(true,false)){
+                    val choice=PhoneRoute()
+                    val request=async(Dispatchers.Main){gate.allow(phoneTool,phoneArgs("查看计数"),phoneRoute=choice)}
+                    pending()
+                    ui.waitUntil(8000){ui.onAllNodesWithText("虚拟屏").fetchSemanticsNodes().isNotEmpty()}
+                    ui.onNodeWithText("虚拟屏").assertIsSelected()
+                    ui.onNodeWithText("主屏").performClick()
+                    ui.onNodeWithText("主屏").assertIsSelected()
+                    ui.onNodeWithText(if(accept)"仅允许这次" else "拒绝").performClick()
+                    assertEquals(accept,withTimeout(5000){request.await()})
+                    assertEquals(if(accept)PhoneScreen.Main else PhoneScreen.Virtual,choice.screen)
+                    assertEquals("虚拟屏",settings.getString(phoneDisplayKey,null))
+                    ui.waitUntil(8000){ui.onAllNodesWithText("仅允许这次").fetchSemanticsNodes().isEmpty()}
+                }
+                gate.select(ExecutionAccess.Full,true)
+                val automatic=PhoneRoute()
+                assertTrue(gate.allow(phoneTool,phoneArgs("打开地图"),phoneRoute=automatic))
+                assertEquals(PhoneScreen.Virtual,automatic.screen)
+            }
+        }
+    }
+
     @Test fun approveOneOperationThenRejectTheSameRequest(){
         ActivityScenario.launch<Studio>(Intent(context,Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->

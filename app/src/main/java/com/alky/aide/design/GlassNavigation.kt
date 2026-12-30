@@ -53,9 +53,11 @@ import androidx.compose.ui.unit.sp
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 private val dockGap = 8.dp
 internal val dockLensInset = 5.dp
-private data class Destination(val tab: Int, val label: String, val icon: String)
-private val destinations = listOf(Destination(1,"工作区","code"), Destination(2,"工作流","workflow"),
-    Destination(0,"对话","chat"), Destination(3,"设置","settings"))
+private data class Destination(val tab: Int, val titleRes: Int, val icon: String){
+    val label:String get()=uiString(titleRes)
+}
+private val destinations = listOf(Destination(1,R.string.aide_workspace,"code"), Destination(2,R.string.aide_flows,"workflow"),
+    Destination(0,R.string.aide_chat,"chat"), Destination(3,R.string.aide_settings,"settings"))
 
 // Use the larger row as the coordinate system until the transition finishes.
 // There is no per-frame text remeasure or shader resize. Both project trees

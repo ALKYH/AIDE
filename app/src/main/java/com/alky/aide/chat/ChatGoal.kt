@@ -21,9 +21,9 @@ internal data class ChatGoal(
     val reason:String="",val estimated:Boolean=false
 ){
     val exhausted get()=budget!=null && used>=budget
-    val detail get()=listOfNotNull("Codex 原生目标".takeIf {nativeThread.isNotBlank()},
-        if(budget!=null || used>0)(if(estimated)"约 " else "")+used+(budget?.let {" / $it"} ?: "")+" tokens" else null,
-        reason.takeIf {it.isNotBlank()}).joinToString(" · ")
+    val detail get()=listOfNotNull(nativeThread.takeIf {it.isNotBlank()}?.let {offlineText(R.string.chat_native_goal,"Codex 原生目标")},
+        if(budget!=null || used>0)(if(estimated)offlineText(R.string.chat_estimated,"约 ") else "")+used+(budget?.let {" / $it"} ?: "")+" tokens" else null,
+        reason.takeIf {it.isNotBlank()}?.let(::offlineLabel)).joinToString(" · ")
     fun edit(text:String,limit:Long?):ChatGoal {
         val clean=text.trim()
         require(clean.isNotEmpty() && clean.codePointCount(0,clean.length)<=4000){"目标需要 1 到 4000 个字符"}

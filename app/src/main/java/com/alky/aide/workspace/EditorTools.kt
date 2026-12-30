@@ -64,16 +64,16 @@ internal fun selectedMatch(source:String,start:Int,hits:List<SourceIssue>):Int {
     var selected by rememberSaveable {mutableIntStateOf(selectedMatch(source,selectionStart,hits))}
     val index=selected.coerceIn(-1,(hits.size-1).coerceAtLeast(0))
     val hit=hits.getOrNull(index)
-    WorkspaceDialog(onDismissRequest=close,title=action,text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        AideInput(query,{query=it;selected=0},label=if(lineMode)"行号（1–$lineCount）" else "查找文本",
+    WorkspaceDialog(onDismissRequest=close,title=workLabel(action),text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        AideInput(query,{query=it;selected=0},label=if(lineMode)uiString(R.string.work_line_1, lineCount) else uiString(R.string.work_find),
             icon=if(lineMode)"code" else "search",clearable=true,
             keyboardType=if(lineMode)androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text)
         if(!lineMode){
-            AideInput(replacement,{replacement=it},label="替换为",icon="diff",clearable=true)
+            AideInput(replacement,{replacement=it},label=uiString(R.string.work_replace_with),icon="diff",clearable=true)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                Text(if(index<0)"选区不在结果中" else if(hit==null)"0 处匹配" else "${index+1} / ${hits.size} · 第 ${hit.line} 行",Modifier.weight(1f),style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
-                ActionIcon("back","上一处",index>0){selected=index-1}
-                ActionIcon("right","下一处",index+1<hits.size){selected=index+1}
+                Text(if(index<0)uiString(R.string.work_selection_outside_results) else if(hit==null)uiString(R.string.work_no_matches) else uiString(R.string.work_line, index+1, hits.size, hit.line),Modifier.weight(1f),style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                ActionIcon("back",uiString(R.string.work_previous_match),index>0){selected=index-1}
+                ActionIcon("right",uiString(R.string.work_next_match),index+1<hits.size){selected=index+1}
             }
             if(hit!=null)WorkspaceSurface {
                 Box(Modifier.padding(12.dp)){MatchPreview(hit.message,query)}
@@ -82,13 +82,13 @@ internal fun selectedMatch(source:String,start:Int,hits:List<SourceIssue>):Int {
     }},confirmButton={WorkbenchButton({
         val issue=if(lineMode)SourceIssue(path,requireNotNull(target),1,"") else requireNotNull(hit)
         close();jump(issue)
-    },enabled=if(lineMode)target!=null && target in 1..lineCount else hit!=null){Text("定位")}},
+    },enabled=if(lineMode)target!=null && target in 1..lineCount else hit!=null){Text(uiString(R.string.work_go_to))}},
     dismissButton={Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        WorkbenchButton(close){Text("取消")}
+        WorkbenchButton(close){Text(uiString(R.string.work_cancel))}
         if(!lineMode)WorkbenchButton({
             if(hit!=null){
                 change(replaceAt(source,hit.line,hit.column,query,replacement,ignoreCase=true));close();jump(hit)
             }
-        },enabled=hit!=null){Text("替换此处")}
+        },enabled=hit!=null){Text(uiString(R.string.work_replace))}
     }})
 }

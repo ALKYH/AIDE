@@ -2,6 +2,8 @@
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-permission android:name="android.permission.VIBRATE"/>
+ <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+ <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
@@ -31,12 +33,27 @@
      <package android:name="moe.shizuku.privileged.api"/>
      <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
  </queries>
- <application android:enableOnBackInvokedCallback="true" android:requestLegacyExternalStorage="true" android:label="AIDE" android:icon="@mipmap/ic_studio" android:roundIcon="@mipmap/ic_studio" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+ <application android:name=".AideApplication" android:localeConfig="@xml/app_locales" android:enableOnBackInvokedCallback="true" android:requestLegacyExternalStorage="true" android:label="AIDE" android:icon="@mipmap/ic_studio" android:roundIcon="@mipmap/ic_studio" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
  <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku" android:multiprocess="false" android:enabled="true" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
  <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.releases" android:exported="false" android:grantUriPermissions="true">
  <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/release_paths"/>
  </provider>
  <receiver android:name=".GradleResult" android:exported="false"/>
+ <receiver android:name=".WorkflowSignalReceiver" android:enabled="false" android:exported="true"/>
+ <receiver android:name=".WorkflowBluetoothReceiver" android:enabled="false" android:exported="true">
+   <intent-filter>
+     <action android:name="android.bluetooth.device.action.ACL_CONNECTED"/>
+     <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED"/>
+   </intent-filter>
+ </receiver>
+ <receiver android:name=".WorkflowWidget" android:label="@string/aide_workflow" android:exported="false">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+   <meta-data android:name="android.appwidget.provider" android:resource="@xml/aide_workflow_widget"/>
+ </receiver>
+ <service android:name=".WorkflowTile" android:icon="@drawable/ic_turn" android:label="@string/aide_workflow"
+     android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true">
+    <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+ </service>
  <receiver android:name=".FlowClockReceiver" android:exported="false">
   <intent-filter>
    <action android:name="android.intent.action.BOOT_COMPLETED"/>
@@ -47,10 +64,15 @@
  </receiver>
  <service android:name=".FlowJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
  <activity android:name=".Studio" android:theme="@style/AideLaunch" android:launchMode="singleTop" android:exported="true" android:windowSoftInputMode="adjustResize"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
- <intent-filter android:label="在 AIDE 浏览 GitHub"><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>
- <intent-filter android:label="在 AIDE 预览工具链方案"><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="aide" android:host="toolchain" android:path="/import"/></intent-filter>
+ <intent-filter android:label="@string/aide_share">
+  <action android:name="android.intent.action.SEND"/>
+  <action android:name="android.intent.action.SEND_MULTIPLE"/>
+  <category android:name="android.intent.category.DEFAULT"/>
+  <data android:mimeType="*/*"/>
+ </intent-filter>
+ <intent-filter android:label="@string/aide_scheme"><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="aide" android:host="toolchain" android:path="/import"/></intent-filter>
  </activity>
- <activity android:name=".ResearchBrowser" android:exported="false" android:label="资料浏览器"/>
+ <activity android:name=".ResearchBrowser" android:exported="false" android:label="@string/aide_browser"/>
  <activity android:name=".SkyActivity" android:label="phone-use" android:icon="@drawable/ic_skydive"
      android:exported="true" android:launchMode="singleTask" android:taskAffinity="com.alky.aide.skydive"
      android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize">

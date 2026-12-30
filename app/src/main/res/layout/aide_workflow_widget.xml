@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/workflow_root" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/aide_widget_surface" android:gravity="center_vertical"
+    android:paddingStart="16dp" android:paddingEnd="16dp">
+    <TextView android:id="@+id/workflow_title" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="16sp" android:maxLines="1"
+        android:textColor="#F5FFFB" android:textStyle="bold" android:ellipsize="end"
+        android:text="AIDE 工作流"/>
+    <TextView android:id="@+id/workflow_state" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="12sp" android:maxLines="1"
+        android:layout_marginTop="4dp" android:textColor="#C6F3DF" android:ellipsize="end"/>
+</LinearLayout>

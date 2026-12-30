@@ -26,7 +26,7 @@ internal class TaskStatus(
     var dismissed=false
     var receiver:BroadcastReceiver?=null
     var refresh:Runnable?=null
-    val body get()=prompt ?: phase
+    val body get()=prompt ?: chatLabel(phase)
     val stopAction get()=app.packageName+".STOP_SCHEDULED."+token
 }
 
@@ -52,8 +52,8 @@ internal object TaskAlerts {
 
     fun ensureChannels(ctx:Context){
         ctx.manager().createNotificationChannels(listOf(
-            NotificationChannel(progressChannel,"正在执行",NotificationManager.IMPORTANCE_LOW),
-            NotificationChannel(resultChannel,"任务与确认",NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(progressChannel,uiString(R.string.chat_task_executing),NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(resultChannel,uiString(R.string.chat_task_updates),NotificationManager.IMPORTANCE_DEFAULT)
         ))
     }
 
@@ -93,7 +93,7 @@ internal object TaskAlerts {
                 if(task.timed)setTimeoutAfter(15*60_000L)
                 else if(Build.VERSION.SDK_INT>=31)setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }
-            .addAction(Notification.Action.Builder(null,"停止",stop).build()).build()
+            .addAction(Notification.Action.Builder(null,uiString(R.string.chat_stop),stop).build()).build()
     }
 
     fun foregroundAllowed()=visible
@@ -103,7 +103,7 @@ internal object TaskAlerts {
         visible=shown
         if(shown)listOf(attention,result,build,flow,scheduled,scheduledAttention).forEach {ctx.manager().cancel(it)}
         else {
-            waiting?.let {post(ctx,attention,it,"返回 AIDE 后继续",target=TurnService.current?.target)}
+            waiting?.let {post(ctx,attention,it,uiString(R.string.chat_task_return),target=TurnService.current?.target)}
             timer?.let {refresh(it)}
         }
         overlay()
@@ -121,19 +121,19 @@ internal object TaskAlerts {
         val turn=TurnService.current
         val scheduledTurn=timer
         if(turn==null && scheduledTurn!=null && FlowRuns.live?.timed==true){
-            scheduledTurn.prompt=title
+            scheduledTurn.prompt=title?.let(::chatLabel)
             if(title==null)ctx.manager().cancel(scheduledAttention)
             refresh(scheduledTurn)
             return
         }
-        waiting=title
+        waiting=title?.let(::chatLabel)
         if(turn!=null){
-            turn.prompt=title
+            turn.prompt=title?.let(::chatLabel)
             TurnService.waiting(title!=null)
             refresh(turn)
         }
         if(title==null)ctx.manager().cancel(attention)
-        else post(ctx,attention,title,"返回 AIDE 后继续",target=turn?.target)
+        else post(ctx,attention,chatLabel(title),uiString(R.string.chat_task_return),target=turn?.target)
     }
 
     // A JobService already owns execution. Its stop action is a process-local broadcast
@@ -156,7 +156,7 @@ internal object TaskAlerts {
             return
         }
         val task=if(current==null){
-            val created=TaskStatus(app,UUID.randomUUID().toString(),job,project to id,"定时工作流",true)
+            val created=TaskStatus(app,UUID.randomUUID().toString(),job,project to id,uiString(R.string.chat_task_timer),true)
             val receiver=object:BroadcastReceiver(){
                 override fun onReceive(context:Context,intent:Intent){
                     if(timer===created && intent.action==created.stopAction)job.cancel()
@@ -204,7 +204,7 @@ internal object TaskAlerts {
             if(timer!==task)return
             if(!visible && ctx.enabled() && task.receiver!=null){
                 runCatching {ctx.manager().notify(scheduled,ongoing(task))}
-                if(task.prompt!=null)post(ctx,scheduledAttention,"定时工作流需要确认",task.body,target=task.target)
+                if(task.prompt!=null)post(ctx,scheduledAttention,uiString(R.string.chat_task_timer_pending),task.body,target=task.target)
             }
         }else if(TurnService.current===task && TurnService.started()){
             runCatching {ctx.manager().notify(running,ongoing(task))}
@@ -223,18 +223,18 @@ internal object TaskAlerts {
     }
 
     fun workflow(ctx:Context,project:String,id:String,failed:Boolean){
-        post(ctx,flow,if(failed)"定时工作流未完成" else "定时工作流已完成","点按查看工作流对话",target=project to id)
+        post(ctx,flow,if(failed)uiString(R.string.chat_task_timer_stopped) else uiString(R.string.chat_task_timer_done),uiString(R.string.chat_task_open_flow),target=project to id)
     }
 
     fun finished(ctx:Context,failed:Boolean){
-        post(ctx,result,if(failed)"本轮执行失败" else "助手已完成本轮任务","点按查看对话",target=TurnService.current?.target)
+        post(ctx,result,if(failed)uiString(R.string.chat_turn_failed) else uiString(R.string.chat_task_done),uiString(R.string.chat_task_open_chat),target=TurnService.current?.target)
     }
 
-    fun built(ctx:Context,ok:Boolean,title:String="构建",chat:Boolean=false){
-        post(ctx,build,title+if(ok)"完成" else "失败","返回对话查看结果",0)
+    fun built(ctx:Context,ok:Boolean,title:String=uiString(R.string.chat_tool_build_group),chat:Boolean=false){
+        post(ctx,build,uiString(if(ok)R.string.chat_operation_complete else R.string.chat_operation_failed, title),uiString(R.string.chat_task_open_results),0)
     }
 
-    fun timeout(ctx:Context)=post(ctx,result,"后台运行时间已用完","请返回对话查看已保存的进度",target=TurnService.current?.target)
+    fun timeout(ctx:Context)=post(ctx,result,uiString(R.string.chat_task_timeout),uiString(R.string.chat_task_progress),target=TurnService.current?.target)
 }
 
 class TurnService:Service(){
@@ -256,7 +256,7 @@ class TurnService:Service(){
                 // One uninterrupted foreground service for an already submitted queue.
                 // Rotate the stop token so a delayed tap cannot cancel the new message.
                 val prior=checkNotNull(current)
-                val next=TaskStatus(prior.app,id,job,prior.target,"继续执行队列")
+                val next=TaskStatus(prior.app,id,job,prior.target,uiString(R.string.chat_task_queue))
                 next.dismissed=prior.dismissed
                 current=next
                 TaskAlerts.clear(prior)
@@ -271,7 +271,7 @@ class TurnService:Service(){
             }
             val target=if(project!=null && thread!=null)project to thread else null
             val workflow=target!=null && FlowShelf(ctx,target.first).store.contains("item."+target.second)
-            val task=TaskStatus(ctx.applicationContext,id,job,target,if(workflow)"工作流执行中" else "助手执行中")
+            val task=TaskStatus(ctx.applicationContext,id,job,target,if(workflow)uiString(R.string.chat_task_flow) else uiString(R.string.chat_task_assistant))
             return runCatching {
                 ctx.startForegroundService(Intent(ctx,TurnService::class.java))
                 current=task

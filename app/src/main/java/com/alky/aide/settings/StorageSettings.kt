@@ -24,10 +24,10 @@ import kotlinx.coroutines.*
 @Composable private fun storageAccess(ready:()->Unit,notice:(String)->Unit):()->Unit {
     val ctx=LocalContext.current
     val settings=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
-        if(Build.VERSION.SDK_INT>=30 && Environment.isExternalStorageManager())ready() else notice("尚未授权。可继续使用私有或默认外部目录。")
+        if(Build.VERSION.SDK_INT>=30 && Environment.isExternalStorageManager())ready() else notice(uiString(R.string.pref_no_access_private_and_default_external))
     }
     val legacy=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
-        if(it)ready() else notice("尚未授权访问共享目录")
+        if(it)ready() else notice(uiString(R.string.pref_shared_folder_access_required))
     }
     return {
         try {
@@ -53,7 +53,7 @@ import kotlinx.coroutines.*
         runCatching {
             WorkspaceStorage.verifyBase(ctx,location)
             prefs.edit().putString("default",location).apply()
-        }.onSuccess {notice="新建和导入的项目将使用此位置"}.onFailure {notice=it.localizedMessage.orEmpty()}
+        }.onSuccess {notice=uiString(R.string.pref_new_and_imported_projects_use_this)}.onFailure {notice=it.localizedMessage.orEmpty()}
     }
     val grant=storageAccess({if(custom.isNotEmpty())choose(custom)},{notice=it})
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->
@@ -62,7 +62,7 @@ import kotlinx.coroutines.*
             ctx.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             custom=path.path
             if(runCatching { WorkspaceStorage.verifyBase(ctx,custom) }.isSuccess)choose(custom)
-            else notice="Git 需要直接读写此目录。请授权文件访问，或选择默认外部目录。"
+            else notice=uiString(R.string.pref_git_needs_direct_access_grant_file)
         }.onFailure {notice=it.localizedMessage.orEmpty()}
     }
     if (!newProjectsOnly) DirectoryAccessSettings(ctx.getSharedPreferences("studio",0))
@@ -70,11 +70,11 @@ import kotlinx.coroutines.*
         val outside=WorkspaceStorage.title(WorkspaceStorage.external)
         val inside=WorkspaceStorage.title(WorkspaceStorage.internal)
         val detail=when(mode){
-            WorkspaceStorage.external->"应用专属目录，无需授权"
-            WorkspaceStorage.internal->"仅 AIDE 可访问"
-            else->"本机或 SD 卡"
+            WorkspaceStorage.external->uiString(R.string.pref_app_specific_storage_no_permission_required)
+            WorkspaceStorage.internal->uiString(R.string.pref_aide_only)
+            else->uiString(R.string.pref_device_or_sd_card)
         }
-        SettingsChoice(if(newProjectsOnly)"新项目位置" else "默认位置",listOf(outside,inside,"自选目录"),WorkspaceStorage.title(mode),summary=detail){label->
+        SettingsChoice(if(newProjectsOnly)uiString(R.string.pref_new_projects) else uiString(R.string.pref_default_location),listOf(outside,inside,"自选目录"),WorkspaceStorage.title(mode),summary=detail,optionLabel=::prefLabel){label->
             when(label){
                 outside->{custom="";choose(WorkspaceStorage.external)}
                 inside->{custom="";choose(WorkspaceStorage.internal)}
@@ -82,36 +82,36 @@ import kotlinx.coroutines.*
             }
         }
         val path=runCatching {WorkspaceStorage.base(ctx,mode).path}.getOrDefault(mode)
-        if(mode.startsWith("/"))SettingsLink("files","选择其他目录",path){picker.launch(null)}
-        else if (!newProjectsOnly) SettingsInfo("存储路径",path)
-        if((newProjectsOnly || ws.isDeviceProject) && notice.isNotBlank())SettingsInfo("保存状态",notice)
-        if(custom.isNotEmpty() && custom!=mode)SettingsAction("授权并使用所选目录",custom){grant()}
+        if(mode.startsWith("/"))SettingsLink("files",uiString(R.string.pref_choose_another_folder),path){picker.launch(null)}
+        else if (!newProjectsOnly) SettingsInfo(uiString(R.string.pref_storage_path),path)
+        if((newProjectsOnly || ws.isDeviceProject) && notice.isNotBlank())SettingsInfo(uiString(R.string.pref_save_status),notice)
+        if(custom.isNotEmpty() && custom!=mode)SettingsAction(uiString(R.string.pref_grant_access_and_use_this_folder),custom){grant()}
     }
     if (newProjectsOnly) {
         SettingsCard(content=content)
         return
     }
-    SettingsSection("新项目",content)
-    if(!ws.isDeviceProject)SettingsSection("当前工作区"){
-        SettingsInfo("项目路径",ws.root.path)
+    SettingsSection(uiString(R.string.pref_new_project),content)
+    if(!ws.isDeviceProject)SettingsSection(uiString(R.string.pref_current_workspace)){
+        SettingsInfo(uiString(R.string.pref_project_path),ws.root.path)
         if(prefs.getString("mode."+ws.projectId,null)!=mode){
-            SettingsAction(if(copying)"复制中…" else "将当前项目迁至默认位置",if(canMove)null else "项目任务结束后可迁移",
+            SettingsAction(if(copying)uiString(R.string.pref_copying) else uiString(R.string.pref_move_this_project_to_the_default),if(canMove)null else uiString(R.string.pref_wait_for_project_tasks_to_finish),
                 enabled=canMove && !copying){confirm=true}
         }
-        if(notice.isNotBlank())SettingsInfo("迁移状态",notice)
+        if(notice.isNotBlank())SettingsInfo(uiString(R.string.pref_migration),notice)
     }
     DialogRequest(if(copying)true else if(confirm)false else null){inProgress->
-        WorkspaceDialog(onDismissRequest={if(!inProgress)confirm=false},title=if(inProgress)"正在复制工作区" else "切换当前项目目录？",
+        WorkspaceDialog(onDismissRequest={if(!inProgress)confirm=false},title=if(inProgress)uiString(R.string.pref_copying_workspace) else uiString(R.string.pref_switch_project_directory),
             text={PanelSwap(inProgress){working->
                 if(working)LinearProgressIndicator(Modifier.fillMaxWidth())
-                else Text("将复制源码和仓库到所选位置，完成后重新打开项目。原目录保留。")
+                else Text(uiString(R.string.pref_copy_source_and_repository_then_reopen))
             }},confirmButton={if(!inProgress)WorkbenchButton({
                 confirm=false;copying=true
                 scope.launch {
                     try{withContext(Dispatchers.IO){WorkspaceStorage.relocate(ws,mode)}}
                     catch(e:Exception){notice=e.localizedMessage.orEmpty()}finally{copying=false}
                 }
-            }){Text("复制并切换")}},dismissButton={if(!inProgress)WorkbenchButton({confirm=false}){Text("取消")}})
+            }){Text(uiString(R.string.pref_copy_and_switch))}},dismissButton={if(!inProgress)WorkbenchButton({confirm=false}){Text(uiString(R.string.pref_cancel))}})
     }
 }
 
@@ -119,10 +119,10 @@ import kotlinx.coroutines.*
     var notice by remember {mutableStateOf(message)}
     val grant=storageAccess(retry,{notice=it})
     Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp),verticalArrangement=Arrangement.Center){
-        Text("工作区暂不可用",style=MaterialTheme.typography.headlineSmall)
+        Text(uiString(R.string.pref_workspace_unavailable),style=MaterialTheme.typography.headlineSmall)
         Text(notice,Modifier.padding(vertical=12.dp))
-        WorkbenchButton(retry,emphasis=WorkbenchEmphasis.Primary){Text("重新打开")}
-        if(custom)WorkbenchButton(grant){Text("恢复目录访问权限")}
-        WorkbenchButton(projects){Text("选择其他项目")}
+        WorkbenchButton(retry,emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.pref_reopen))}
+        if(custom)WorkbenchButton(grant){Text(uiString(R.string.pref_restore_directory_access))}
+        WorkbenchButton(projects){Text(uiString(R.string.pref_choose_another_project))}
     }
 }

@@ -6,7 +6,7 @@ import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -148,7 +148,7 @@ class LiveContextTest {
             lib.memory.update(seed.memoryRevision){it.copy(enabled=true,automatic=false,
                 entries=listOf(MemoryNote("demo-units","长度使用厘米")))}
             log("stage=runtime")
-            if(engine==ModelEngine.Codex)withTimeout(360000){CodexRuntime.prepare(ctx).await()}
+            if(engine==ModelEngine.Codex)prepareLiveCodex(ctx)
         }
         log("stage=ready")
         ActivityScenario.launch<Studio>(Intent(ctx,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {

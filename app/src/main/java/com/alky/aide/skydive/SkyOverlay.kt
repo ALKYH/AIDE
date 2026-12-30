@@ -133,10 +133,10 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             return
         }
         caption.text=when(round.state){
-            "failed"->"本轮对话  ·  操作失败"
-            "stopped"->"本轮对话  ·  已停止"
-            "ok"->"本轮对话  ·  操作完成"
-            else->"本轮对话"
+            "failed"->uiString(R.string.chat_overlay_failed)
+            "stopped"->uiString(R.string.chat_overlay_stopped)
+            "ok"->uiString(R.string.chat_overlay_done)
+            else->uiString(R.string.chat_overlay_turn)
         }
         promptLine.text=round.question
         val changed=replyLine.text.toString()!=round.answer
@@ -176,7 +176,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         var y=0
         var dragging=false
         view.setOnLongClickListener {stop();true}
-        ViewCompat.replaceAccessibilityAction(view,AccessibilityActionCompat.ACTION_LONG_CLICK,"停止手机操作"){_,_->stop();true}
+        ViewCompat.replaceAccessibilityAction(view,AccessibilityActionCompat.ACTION_LONG_CLICK,uiString(R.string.chat_phone_stop)){_,_->stop();true}
         view.setOnTouchListener {target,event->
             when(event.actionMasked){
                 MotionEvent.ACTION_DOWN -> {
@@ -218,21 +218,21 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         if(interrupting || closed)return
         interrupting=true
         hide()
-        message.text="正在暂停…"
+        message.text=uiString(R.string.chat_overlay_pause)
         requests.trySend(entry)
     }
     private var listening=false
     fun listening(active:Boolean){
         listening=active
-        if(!closed && !interrupting)message.text=summary(if(active)"可说话打断" else "正在执行")
+        if(!closed && !interrupting)message.text=summary(if(active)uiString(R.string.chat_overlay_speak) else uiString(R.string.chat_task_executing))
     }
     fun spoken(text:String){draft=text.take(1200)}
     fun keepDraft(text:String,reason:String){
         spoken(text)
-        notice="$reason。已保留草稿。"
+        notice=uiString(R.string.chat_overlay_saved, reason)
     }
     fun interruptSpeech(){request(SkyEntry.Speech)}
-    private fun summary(value:String)=(if(listening)"麦克风 · " else "")+title+" · "+value
+    private fun summary(value:String)=(if(listening)uiString(R.string.chat_overlay_mic)+" · " else "")+title+" · "+value
     private val feedback=label(14,secondary).apply {
         maxLines=5
         setLineSpacing(dp(2).toFloat(),1f)
@@ -241,7 +241,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     }
     private var latestOutput=""
     private var voiceAction:(()->Unit)?=null
-    private val keyboard=icon("keyboard","输入文字任务").apply {
+    private val keyboard=icon("keyboard",uiString(R.string.chat_overlay_type)).apply {
         setOnClickListener {
             val wait=inputWait
             when {
@@ -251,7 +251,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             }
         }
     }
-    private val returnHome=icon("returnApp","返回 AIDE",accent,accentBg).apply {
+    private val returnHome=icon("returnApp",uiString(R.string.chat_overlay_return),accent,accentBg).apply {
         setOnClickListener {
             if(waitingForTask && !interrupting && inputWait==null){
                 returnToChat()
@@ -261,17 +261,17 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
                 context.startActivity(Intent(context,Studio::class.java).setAction(TaskAlerts.route).putExtra("page",0).addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }catch(_:RuntimeException){
-                Toast.makeText(context,"请从桌面打开 AIDE",Toast.LENGTH_SHORT).show()
+                Toast.makeText(context,uiString(R.string.chat_overlay_launcher),Toast.LENGTH_SHORT).show()
             }finally {stop()}
         }
     }
-    private val voice=icon("mic","语音输入").apply {
+    private val voice=icon("mic",uiString(R.string.chat_speech)).apply {
         setOnClickListener {
             val wait=inputWait
             when {
                 editing -> wait?.complete(null)
                 wait!=null -> voiceAction?.invoke() ?: wait.complete(null)
-                !voiceEnabled -> Toast.makeText(context,"请在设置 → phone-use 开启悬浮窗语音",Toast.LENGTH_SHORT).show()
+                !voiceEnabled -> Toast.makeText(context,uiString(R.string.chat_overlay_voice),Toast.LENGTH_SHORT).show()
                 else -> request(SkyEntry.Voice)
             }
         }
@@ -292,8 +292,8 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
             }
         }
     }.apply {
-        hint="输入新任务"
-        contentDescription="悬浮窗任务输入"
+        hint=uiString(R.string.chat_overlay_task)
+        contentDescription=uiString(R.string.chat_overlay_input)
         setTextColor(ink)
         setHintTextColor(secondary)
         background=round(muted,16)
@@ -317,7 +317,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private fun sendText(){
         if(!editing)return
         val value=editor.text.toString().trim()
-        if(value.isNotEmpty())inputWait?.complete(value) else message.text="请先输入任务"
+        if(value.isNotEmpty())inputWait?.complete(value) else message.text=uiString(R.string.chat_overlay_empty)
     }
     private var pendingScroll=false
     private fun feedback(value:String){
@@ -351,8 +351,8 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         notice=""
         hide()
         title="AIDE"
-        message.text=summary("正在执行")
-        latestOutput=if(latestRound==null)"你 · "+phoneExcerpt(value,180) else ""
+        message.text=summary(uiString(R.string.chat_task_executing))
+        latestOutput=if(latestRound==null)uiString(R.string.chat_overlay_user, phoneExcerpt(value,180)) else ""
         feedback(latestOutput)
         controls()
     }
@@ -365,13 +365,13 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         scaleType=ImageView.ScaleType.FIT_XY
         setPadding(0,0,0,0)
         setImageResource(R.drawable.studio_mark)
-        contentDescription="展开工具"
+        contentDescription=uiString(R.string.chat_overlay_expand)
         filterTouchesWhenObscured=true
         setOnClickListener {expandTools(true)}
         draggable(this)
     }
     private val resumeTask=label(15,accent).apply {
-        text="继续原任务"
+        text=uiString(R.string.chat_overlay_resume)
         gravity=Gravity.CENTER
         background=round(accentBg,16)
         visibility=View.GONE
@@ -380,7 +380,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     }
     suspend fun pauseTask(reason:String)=withContext(Dispatchers.Main.immediate){
         result(reason,true)
-        message.text="任务暂停 · 等待继续"
+        message.text=uiString(R.string.chat_overlay_paused)
         resumeTask.visibility=View.VISIBLE
         expandTools(true)
     }
@@ -393,7 +393,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     private val approval=LinearLayout(context).apply {
         visibility=View.GONE
         for(allow in listOf(false,true))addView(label(15,if(allow)accent else secondary).apply {
-            text=if(allow)"执行这一步" else "拒绝"
+            text=if(allow)uiString(R.string.chat_overlay_step) else uiString(R.string.chat_reject)
             gravity=Gravity.CENTER
             filterTouchesWhenObscured=true
             setOnClickListener {decision?.complete(allow)}
@@ -427,19 +427,19 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         voice.alpha=if(ended || decision!=null || !voiceEnabled && !editing).38f else 1f
         if(inputWait!=null)resumeTask.visibility=View.GONE
         if(editing){
-            keyboard.symbol("send","发送文字任务",accent)
-            voice.symbol("close","取消输入")
+            keyboard.symbol("send",uiString(R.string.chat_overlay_submit),accent)
+            voice.symbol("close",uiString(R.string.chat_overlay_cancel))
         }else{
-            keyboard.symbol("keyboard","输入文字任务")
-            if(inputWait!=null)voice.symbol("close","取消语音")
-            else voice.symbol("mic","语音输入")
+            keyboard.symbol("keyboard",uiString(R.string.chat_overlay_type))
+            if(inputWait!=null)voice.symbol("close",uiString(R.string.chat_overlay_cancel_voice))
+            else voice.symbol("mic",uiString(R.string.chat_speech))
         }
-        header.contentDescription=if(inputWait==null)"收起工具" else if(editing)"取消文字输入" else "取消语音"
-        returnHome.symbol("returnApp",if(!waitingForTask && !ended && observer!=null)"停止并返回 AIDE" else "返回 AIDE",accent)
+        header.contentDescription=if(inputWait==null)uiString(R.string.chat_overlay_tools) else if(editing)uiString(R.string.chat_overlay_cancel_type) else uiString(R.string.chat_overlay_cancel_voice)
+        returnHome.symbol("returnApp",if(!waitingForTask && !ended && observer!=null)uiString(R.string.chat_overlay_home) else uiString(R.string.chat_overlay_return),accent)
         keyboard.isEnabled=!ended && decision==null
         voice.isEnabled=!ended && decision==null
-        endAction.text=if(ended || waitingForTask)"关闭" else "停止"
-        endAction.contentDescription=if(ended || waitingForTask)"关闭悬浮窗" else "停止手机操作"
+        endAction.text=if(ended || waitingForTask)uiString(R.string.chat_close) else uiString(R.string.chat_stop)
+        endAction.contentDescription=if(ended || waitingForTask)uiString(R.string.chat_overlay_exit) else uiString(R.string.chat_phone_stop)
         updateRound(latestRound)
     }
     private fun collapse(){
@@ -516,7 +516,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         }
     }
     private fun params(w:Int,h:Int)=LayoutParams(w,h,LayoutParams.TYPE_APPLICATION_OVERLAY,
-        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_SECURE,
         PixelFormat.TRANSLUCENT).apply {
         gravity=Gravity.TOP or Gravity.LEFT
         if(Build.VERSION.SDK_INT>=30) setFitInsetsTypes(0)
@@ -562,11 +562,11 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     suspend fun copiedImage(browser:SkyTarget,since:Long):android.net.Uri?=withContext(Dispatchers.Main.immediate){
         val cm=context.getSystemService(android.content.ClipboardManager::class.java)
         val prompt=TextView(context).apply {
-            text="正在粘贴浏览器图片";setTextColor(ink);background=round(paper)
+            text=uiString(R.string.chat_overlay_paste);setTextColor(ink);background=round(paper)
             setPadding(dp(18),dp(12),dp(18),dp(12))
         }
         val p=params(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT).apply {
-            flags=LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            flags=LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_ALT_FOCUSABLE_IM or LayoutParams.FLAG_SECURE
             gravity=Gravity.CENTER
         }
         if(closed)return@withContext null
@@ -594,10 +594,10 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         runCatching {
             context.startActivity(Intent(context,Studio::class.java).setAction(TaskAlerts.route).putExtra("page",0)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }.onFailure {Toast.makeText(context,"请返回 AIDE 查看结果",Toast.LENGTH_SHORT).show()}
+        }.onFailure {Toast.makeText(context,uiString(R.string.chat_overlay_result),Toast.LENGTH_SHORT).show()}
     }
     fun show(open:Boolean=false){
-        message.text=summary("连接中")
+        message.text=summary(uiString(R.string.chat_overlay_connecting))
         // Size an empty desktop launch before attaching the window. Otherwise
         // WindowManager briefly stretches a bubble frame into the card bounds.
         if(open)expandTools(true)
@@ -621,7 +621,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
     suspend fun state(text:String,refresh:Boolean=false)=withContext(Dispatchers.Main.immediate){
         check(!closed && panel.isAttachedToWindow)
         hide()
-        message.text=summary(text)
+        message.text=summary(chatLabel(text))
         // Collapsed cards hide the text. Redraw the masked bubble as well so a
         // static window supplies a fresh projection buffer without a timer.
         if(refresh && bubble.visibility==View.VISIBLE)bubble.invalidate()
@@ -644,14 +644,14 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         val detail=prompt.detail.substringAfter('\n')
         val button=if(x!=null && y!=null)SkyDeviceRules.buttonAt(prompt.frame.controls,x,y) else null
         message.text=summary(when(action.op){
-            SkyTool.Tap -> if(button.isNullOrBlank())detail else "点击「$button」"
+            SkyTool.Tap -> if(button.isNullOrBlank())detail else uiString(R.string.chat_overlay_button, button)
             SkyTool.Swipe -> {
                 val dx=action.coordinates.getValue("endX")-action.coordinates.getValue("x")
                 val dy=action.coordinates.getValue("endY")-action.coordinates.getValue("y")
                 val direction=if(kotlin.math.abs(dx)>kotlin.math.abs(dy)){
-                    if(dx>0)"右" else "左"
-                }else if(dy>0)"下" else "上"
-                "向"+direction+"滑动 · "+detail.removePrefix("滑动 ")
+                    if(dx>0)uiString(R.string.chat_direction_right) else uiString(R.string.chat_direction_left)
+                }else if(dy>0)uiString(R.string.chat_direction_down) else uiString(R.string.chat_direction_up)
+                uiString(R.string.chat_overlay_swipe, direction, detail.removePrefix("滑动 "))
             }
             else -> detail
         })
@@ -689,7 +689,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         editing=true
         val flags=bar.flags
         try {
-            message.text="输入任务"
+            message.text=uiString(R.string.chat_overlay_input_task)
             controls()
             place()
             editor.setText(draft)
@@ -727,14 +727,14 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         val preferred=options.preferred
         lateinit var listen:(SpeechEngine)->Unit
         fun systemOption(){
-            voiceButton("mic","使用系统语音识别"){preferSystem=true;listen(SpeechEngine.System)}
+            voiceButton("mic",uiString(R.string.chat_overlay_system)){preferSystem=true;listen(SpeechEngine.System)}
         }
         listen={engine->
             observer?.cancel()
             session?.close()
             hide()
             feedback("")
-            message.text="正在准备麦克风…"
+            message.text=uiString(R.string.chat_speech_preparing)
             val current=SpeechSession {text->
                 if(!wait.isActive || text.length>1200)return@SpeechSession false
                 wait.complete(text)
@@ -745,8 +745,8 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
                     when(phase){
                         SpeechPhase.Starting -> {delay(if(engine==SpeechEngine.Vosk)12000 else 5000);current.timeout()}
                         SpeechPhase.Listening -> {
-                            message.text="请说话 · 点标题取消"
-                            voiceButton("check","结束听写"){current.finish()}
+                            message.text=uiString(R.string.chat_overlay_dictate)
+                            voiceButton("check",uiString(R.string.chat_overlay_end_speech)){current.finish()}
                             kotlinx.coroutines.withTimeoutOrNull(45000){
                                 current.previews.collect {
                                     if(current.phase==SpeechPhase.Listening)feedback(it)
@@ -755,20 +755,20 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
                             current.finish()
                         }
                         SpeechPhase.Finishing -> {
-                            message.text="正在识别…"
+                            message.text=uiString(R.string.chat_speech_processing)
                             hide()
                             delay(12000)
                             current.timeout()
                         }
                         SpeechPhase.Failed -> {
                             hide()
-                            message.text=current.error
+                            message.text=chatLabel(current.error)
                             if(system && engine!=SpeechEngine.System){
-                                feedback("可使用系统识别，语音服务可能联网处理音频。")
+                                feedback(uiString(R.string.chat_overlay_system_warning))
                                 systemOption()
                             }else {
                                 feedback("")
-                                voiceButton("refresh","重试"){listen(engine)}
+                                voiceButton("refresh",uiString(R.string.chat_retry)){listen(engine)}
                             }
                         }
                         SpeechPhase.Closed -> Unit
@@ -783,8 +783,8 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
                 preferSystem && system->listen(SpeechEngine.System)
                 preferred!=null && preferred!=SpeechEngine.System->listen(preferred)
                 system->{
-                    message.text="系统语音输入"
-                    feedback("系统语音服务可能联网处理音频。点麦克风开始，说完自动执行。")
+                    message.text=uiString(R.string.chat_overlay_speech)
+                    feedback(uiString(R.string.chat_overlay_speech_info))
                     systemOption()
                 }
                 else->{toKeyboard=true;wait.complete(null)}
@@ -812,7 +812,7 @@ internal class SkyOverlay(private val context:Context,private val voiceEnabled:B
         hide()
         resumeTask.visibility=View.GONE
         ended=!continuing
-        message.text=if(continuing)"AIDE · 等待指令" else "AIDE · 会话结束"
+        message.text=if(continuing)uiString(R.string.chat_overlay_ready) else uiString(R.string.chat_overlay_end)
         if(text.isNotBlank())latestOutput=when {
             observer==null -> text.removePrefix("助手 · ").takeLast(4800)
             continuing && latestRound!=null && !text.startsWith("尚未完成") -> ""

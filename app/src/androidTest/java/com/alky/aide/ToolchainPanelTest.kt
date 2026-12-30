@@ -150,7 +150,7 @@ class ToolchainPanelTest {
             }
         }
         ws.write("full.py","print('complete', 6 * 7)")
-        runBlocking {ws.startScheme(checkNotNull(selected))}
+        runBlocking {ws.startScheme(checkNotNull(selected),PythonWorkspace(ws){_,_,_->true})}
         val result=ws.preferences.getString("scheme.log."+sample.id,null).orEmpty()
         assertTrue(result,result.startsWith("运行成功") && "complete 42" in result)
     }

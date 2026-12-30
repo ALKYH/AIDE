@@ -274,30 +274,30 @@ private fun Long.shortCount():String {
     val amount=window?.used
     val cap=window?.capacity
     val windowTitle=when {
-        cap!=null || amount==null -> "上下文窗口"
-        turn==null -> "最近请求"
-        else -> "本轮末次请求"
+        cap!=null || amount==null -> uiString(R.string.chat_window)
+        turn==null -> uiString(R.string.chat_last_request)
+        else -> uiString(R.string.chat_turn_request)
     }
     val mix=if(turn==null)report?.takeIf {it.reported>0}?.total else data?.parts
     val estimated=if(turn==null)report?.estimated==true else data?.estimated==true
     val figures=remember(mix){mix?.values()}
-    val prefix=if(window?.estimated==true)"约 " else ""
+    val prefix=if(window?.estimated==true)uiString(R.string.chat_estimated) else ""
     val used=when {
-        amount==null -> "暂无用量"
+        amount==null -> uiString(R.string.chat_no_usage)
         cap==null -> prefix+if(compact)amount.shortCount() else amount.formatted()
         compact || amount>=100000L || cap>=1000000L -> prefix+amount.shortCount()+" / "+cap.shortCount()
         else -> prefix+amount.formatted()+" / "+cap.formatted()
     }
-    val total=if(mix==null)"—" else (if(estimated)"约 " else "")+
+    val total=if(mix==null)"—" else (if(estimated)uiString(R.string.chat_estimated) else "")+
         (if(compact || mix.total>=100000L)mix.total.shortCount() else mix.total.formatted())
-    val scope=if(turn==null)"对话累计" else "第 ${turn+1} 轮"
+    val scope=if(turn==null)uiString(R.string.chat_total) else uiString(R.string.chat_turn, turn+1)
     val detail=buildString {
         if(window!=null){
-            append(if(turn==null)"最近请求 " else "本轮最后请求 ")
+            append(if(turn==null)uiString(R.string.chat_request_prefix) else uiString(R.string.chat_last_prefix))
             append(window.label)
-            if(cap!=null)append("，剩余 ${(cap-window.used).coerceAtLeast(0)}")
+            if(cap!=null)append(uiString(R.string.chat_remaining, (cap-window.used).coerceAtLeast(0)))
         }
-        if(turn==null && report!=null)append("，已记录 ${report.reported} / ${report.turns.size} 轮")
+        if(turn==null && report!=null)append(uiString(R.string.chat_recorded_turns, report.reported, report.turns.size))
     }
     val focus=remember {Animatable(1f)}
     LaunchedEffect(turn){
@@ -320,16 +320,16 @@ private fun Long.shortCount():String {
                 Metric(windowTitle,used,Modifier.weight(if(compact)1.55f else 1.85f)
                     .semantics {heading();stateDescription=detail},compact)
                 val back=if(turn==null)Modifier else Modifier.clip(RoundedCornerShape(9.dp))
-                    .clickable(onClickLabel="返回对话总览",onClick=onOverview)
+                    .clickable(onClickLabel=uiString(R.string.chat_return_overview),onClick=onOverview)
                 Metric(scope,total,Modifier.weight(1.16f).fillMaxHeight().then(back)
-                    .semantics {stateDescription=mix?.let {it.total.formatted()+" tokens"} ?: "暂无记录"},
+                    .semantics {stateDescription=mix?.let {it.total.formatted()+" tokens"} ?: uiString(R.string.chat_no_record)},
                     compact,turn!=null)
-                Metric(if(partial)"命中率·部分" else "命中率",percent,Modifier.weight(1f).semantics {
-                    stateDescription=if(rate==null)"缓存未上报" else
-                        "已上报输入 ${coverage.input.formatted()}，命中 ${coverage.hits.formatted()}"
+                Metric(if(partial)uiString(R.string.chat_partial_rate) else uiString(R.string.chat_hit_rate),percent,Modifier.weight(1f).semantics {
+                    stateDescription=if(rate==null)uiString(R.string.chat_cache_missing) else
+                        uiString(R.string.chat_covered, coverage.input.formatted(), coverage.hits.formatted())
                 },compact)
                 Box(Modifier.size(34.dp),contentAlignment=Alignment.Center){
-                    ActionIcon("close","收起时间线",onClick=close)
+                    ActionIcon("close",uiString(R.string.chat_collapse_timeline),onClick=close)
                 }
             }
             val tint=colors.track.copy(alpha=.11f)
@@ -338,9 +338,9 @@ private fun Long.shortCount():String {
                     if(figures!=null)stack(figures,colors,0f,0f,size.width,size.height,focus.value)
                 })
             val message=when {
-                report==null->"读取中"
-                mix==null->if(turn==null)"此对话暂无用量记录" else "本轮没有用量记录"
-                mix.other>0 && mix.other==mix.total->"服务仅返回总量"
+                report==null->uiString(R.string.chat_loading)
+                mix==null->if(turn==null)uiString(R.string.chat_no_chat_usage) else uiString(R.string.chat_no_turn_usage)
+                mix.other>0 && mix.other==mix.total->uiString(R.string.chat_total_only)
                 else->null
             }
             Row(Modifier.fillMaxWidth().weight(if(short).8f else 1.18f),verticalAlignment=Alignment.CenterVertically){
@@ -364,11 +364,11 @@ private fun Long.shortCount():String {
                             Spacer(Modifier.size(7.dp).background(colors.lanes[i],CircleShape))
                             Spacer(Modifier.width(if(compact)4.dp else 6.dp))
                             if(short){
-                                Text(number,Modifier.semantics {stateDescription=kinds[i]+" "+exact},
+                                Text(number,Modifier.semantics {stateDescription=chatLabel(kinds[i])+" "+exact},
                                     style=chatLabel().copy(fontSize=11.sp),color=scheme.onSurface,
                                     fontWeight=FontWeight.SemiBold,softWrap=false,maxLines=1)
                             }else{
-                                Metric(kinds[i],number,Modifier.semantics {stateDescription=exact}
+                                Metric(chatLabel(kinds[i]),number,Modifier.semantics {stateDescription=exact}
                                     .graphicsLayer {alpha=focus.value},compact)
                             }
                         }

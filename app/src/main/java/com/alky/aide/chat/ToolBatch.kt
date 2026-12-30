@@ -41,7 +41,7 @@ internal fun isReadTool(name:String)=name in inspectTools || when(name){
     else->false
 }
 internal fun toolFamily(name:String):String=when{
-    name.isEmpty() || name==publishSchemeTool || name==askUserTool || name==planTool || name==codexPlanTool->""
+    name.isEmpty() || name==createFlowTool || name==publishSchemeTool || name==askUserTool || name==planTool || name==codexPlanTool->""
     isReadTool(name)->readFamily
     name==manageSkillTool->"技能"
     name=="terminal_command" || name==termuxPackagesTool->"终端操作"
@@ -188,13 +188,13 @@ private class ToolStats(ids:List<String>,timeline:ChatTimeline){
     val focus=if(approval)pending else selected
     val page=toolPage(ids.size,before,if(focus==null || focus==newest)-1 else ids.indexOf(focus))
     val stats=toolStats(timeline,ids)
-    val count=if(stats.reads)"${ids.size} 次读取" else "${ids.size} 次调用"
+    val count=if(stats.reads)uiString(R.string.chat_read_count, ids.size) else uiString(R.string.chat_call_count, ids.size)
     val progress=buildList {
-        if(stats.done>0)add("${stats.done} 完成")
-        if(stats.active.isNotEmpty())add(if(approval)"待审批" else "${stats.active.size} 执行中")
-        if(stats.stopped>0)add("${stats.stopped} 停止")
+        if(stats.done>0)add(uiString(R.string.chat_done_count, stats.done))
+        if(stats.active.isNotEmpty())add(if(approval)uiString(R.string.chat_awaiting_approval) else uiString(R.string.chat_active_count, stats.active.size))
+        if(stats.stopped>0)add(uiString(R.string.chat_stopped_count, stats.stopped))
     }.joinToString(" · ")
-    val failure=if(stats.failed==0)"" else "${stats.failed} 失败"
+    val failure=if(stats.failed==0)"" else uiString(R.string.chat_failed_count, stats.failed)
     // A collapsed group still receives live calls. Retain the former cover only
     // long enough to tuck it underneath the incoming one.
     var front by remember {mutableStateOf(newest)}
@@ -273,7 +273,7 @@ private class ToolStats(ids:List<String>,timeline:ChatTimeline){
             choice=!open
             touch?.play(if(open)TouchCue.Close else TouchCue.Open)
         },modifier=header.fillMaxWidth().semantics {
-            contentDescription=if(open)"收起工具组" else "展开工具组"
+            contentDescription=if(open)uiString(R.string.chat_tool_group_hide) else uiString(R.string.chat_tool_group_show)
             stateDescription=listOf(count,progress,failure).filter {it.isNotEmpty()}.joinToString("，")
         },enabled=!approval,minHeight=40.dp){
             Row(Modifier.fillMaxWidth().padding(horizontal=17.dp),verticalAlignment=Alignment.CenterVertically,
@@ -295,10 +295,10 @@ private class ToolStats(ids:List<String>,timeline:ChatTimeline){
                         before=if(end>=ids.lastIndex)0 else end
                         touch?.play(TouchCue.Detent)
                     }
-                    ActionIcon("back","更早的工具调用",page.first>0 && !approval){jump(page.first)}
-                    Text("历史 ${page.first+1}–${page.last+1} / ${ids.lastIndex}",style=chatLabel(),
+                    ActionIcon("back",uiString(R.string.chat_earlier_tools),page.first>0 && !approval){jump(page.first)}
+                    Text(uiString(R.string.chat_tool_history, page.first+1, page.last+1, ids.lastIndex),style=chatLabel(),
                         color=theme.onSurfaceVariantSummary,maxLines=1)
-                    ActionIcon("right","更新的工具调用",page.last<ids.lastIndex-1 && !approval){
+                    ActionIcon("right",uiString(R.string.chat_newer_tools),page.last<ids.lastIndex-1 && !approval){
                         jump(page.last+deckLimit)
                     }
                 }

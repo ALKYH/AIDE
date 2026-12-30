@@ -46,7 +46,7 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
         val existing=initial.associateBy {it.path}
         return paths.toList().map {name->
             try {
-                check(allowed(name)){"当前权限不允许读取此文件"}
+                check(allowed(name)){uiString(R.string.work_read_access_denied)}
                 withContext(Dispatchers.IO){
                     val text=if(name==draft?.first)draft.second else journal?.text(name) ?: ws.readSource(name)
                     // A selected range must never silently expand to the entire file.
@@ -54,8 +54,8 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
                 }
             }catch(cancel:CancellationException){throw cancel}
             catch(e:Exception){
-                val message=if(e is java.nio.charset.CharacterCodingException)"请选择 UTF-8 文本文件"
-                    else e.localizedMessage ?: "文件不可用，请重新选择"
+                val message=if(e is java.nio.charset.CharacterCodingException)uiString(R.string.work_choose_utf8_file)
+                    else e.localizedMessage?.let(::workError) ?: uiString(R.string.work_file_unavailable_choose_another)
                 throw IllegalArgumentException(name.substringAfterLast('/')+" · "+message,e)
             }
         }
@@ -82,19 +82,19 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
             .padding(horizontal=workspaceGutter()).padding(bottom=WorkbenchGap),
             verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             Row(Modifier.fillMaxWidth().heightIn(min=ProjectBarHeight),verticalAlignment=Alignment.CenterVertically){
-                ActionIcon("close","取消选择",!adding || !current.reading){current.cancel()}
+                ActionIcon("close",uiString(R.string.work_clear_selection),!adding || !current.reading){current.cancel()}
                 Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
-                    Text(if(adding)"添加监控文件" else if(injecting)"选择文件加入对话" else "选择工作区文件",
+                    Text(if(adding)uiString(R.string.work_add_tracked_files) else if(injecting)uiString(R.string.work_add_files_to_chat) else uiString(R.string.work_select_workspace_files),
                         style=workspaceTitle(),color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
                     ChatSwap(when{
-                        current.reading->"正在检查文件…"
-                        current.paths.isEmpty() && adding->"仅记录位置，不发送内容"
-                        current.paths.isEmpty() && injecting->"仅将所选文本加入草稿"
-                        current.paths.isEmpty()->"可跨目录多选文本文件"
-                        else->"已选 "+current.paths.size+" 个文件"
+                        current.reading->uiString(R.string.work_checking_files)
+                        current.paths.isEmpty() && adding->uiString(R.string.work_only_paths_are_recorded_contents_stay)
+                        current.paths.isEmpty() && injecting->uiString(R.string.work_only_selected_text_goes_into_the)
+                        current.paths.isEmpty()->uiString(R.string.work_select_text_files_across_folders)
+                        else->uiString(R.string.work_files_selected, current.paths.size)
                     },align=Alignment.Center){Text(it,style=workspaceMeta(),color=colors.onSurfaceVariantSummary,maxLines=1,overflow=TextOverflow.Ellipsis)}
                 }
-                WorkbenchIcon("check","确认选择",ready,prominent=true){
+                WorkbenchIcon("check",uiString(R.string.work_confirm_selection),ready,prominent=true){
                     if(!ready || current.reading)return@WorkbenchIcon
                     current.reading=true
                     current.error=""
@@ -105,13 +105,13 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
                                 withContext(Dispatchers.IO){requireNotNull(monitored).add(selected)}
                                 latestAccept(current,emptyList())
                             }else{
-                                if(injecting)check(current.paths.all {it in members}){"监控集合已变化，请重新选择"}
+                                if(injecting)check(current.paths.all {it in members}){uiString(R.string.work_tracked_files_changed_select_again)}
                                 val files=current.collect(ws,journal,draft,allowed)
                                 latestAccept(current,if(injecting)(current.initial+files).distinctBy {it.path} else files)
                             }
                             touch?.play(TouchCue.Detent)
                         }catch(cancel:CancellationException){throw cancel}
-                        catch(e:Exception){current.error=e.localizedMessage ?: "未能读取文件"}
+                        catch(e:Exception){current.error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_read_file)}
                         finally{current.reading=false}
                     }
                 }
@@ -122,7 +122,7 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
                 LazyRow(Modifier.fillMaxWidth(),scroll,horizontalArrangement=Arrangement.spacedBy(7.dp)){
                     items(paths,key={it}){name->
                         Box(Modifier.animateItem().widthIn(max=210.dp)){
-                            ChatChip("file",name.substringAfterLast('/'),"取消选择 "+name,
+                            ChatChip("file",name.substringAfterLast('/'),uiString(R.string.work_deselect)+name,
                                 name.substringBeforeLast('/',"").substringAfterLast('/')){current.toggle(name)}
                         }
                     }
@@ -137,7 +137,7 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
             if(journal!=null){
                 val switchable=!adding && !injecting && members.isNotEmpty()
                 var tracked by remember(current){mutableStateOf(injecting)}
-                if(switchable)TabRowWithContour(listOf("设备文件","监控文件"),if(tracked)1 else 0,
+                if(switchable)TabRowWithContour(listOf(uiString(R.string.work_device_files),uiString(R.string.work_tracked_files)),if(tracked)1 else 0,
                     onTabSelected={tracked=it==1;touch?.play(TouchCue.Detent)},modifier=Modifier.fillMaxWidth(),height=42.dp)
                 PanelSwap(injecting || switchable && tracked,Modifier.weight(1f).fillMaxWidth(),
                     direction={_,next->if(next)1 else -1},fixedSize=true){collection->
@@ -147,9 +147,9 @@ internal enum class SelectionPurpose { Attach, Monitor, Inject }
                         val filtered=remember(members,query){if(query.isBlank())members else members.filter {it.contains(query,true)}}
                         Column(Modifier.fillMaxSize().backPreview(back)){
                             if(members.size>6)AideInput(query,{query=it},Modifier.fillMaxWidth().padding(bottom=6.dp),
-                                hint="筛选监控文件",icon="search",clearable=true)
+                                hint=uiString(R.string.work_filter_tracked_files),icon="search",clearable=true)
                             LazyColumn(Modifier.fillMaxSize()){
-                                if(filtered.isEmpty())item {WorkspaceEmpty("search","没有匹配的文件","可尝试更短的名称")}
+                                if(filtered.isEmpty())item {WorkspaceEmpty("search",uiString(R.string.work_no_matching_files),uiString(R.string.work_try_a_shorter_name))}
                                 items(filtered,key={it}){path->
                                     DeviceRow("file",path.substringAfterLast('/'),path.deviceParent().deviceLabel(emptyMap()),
                                         false,checked=current.contains(path),enabled=!current.reading){current.toggle(path)}

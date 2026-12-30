@@ -91,13 +91,13 @@ Root 仍受 SELinux 等条件约束。若通过 Play 分发，已有的 MANAGE_E
 | 现有路径 | 已核实的行为 | 增量模式的处理 |
 | --- | --- | --- |
 | [Workspace.kt](../app/src/main/java/com/alky/aide/workspace/Workspace.kt) 和 [WorkspaceStorage.kt](../app/src/main/java/com/alky/aide/workspace/WorkspaceStorage.kt) | 单一 checkout、项目内相对路径约束、递归枚举，部分新项目会自动生成网页文件。自选目录会转换成本地 File | 保留原有边界。另设项目会话和文档访问层，通过可选的构建目录连接旧工程。任何时候都不能给 Workspace.root 传入设备根 |
-| [WorkspaceDirectory.kt](../app/src/main/java/com/alky/aide/workspace/WorkspaceDirectory.kt) 和 [WorkspaceFilesPage.kt](../app/src/main/java/com/alky/aide/workspace/WorkspaceFilesPage.kt) | 前者建立完整目录索引，后者已有单层目录列表、返回动画和操作入口 | 复用后者的交互，改用按目录加载。半屏和整页共用同一页数据，按文档 ID 保持动画身份 |
+| [WorkspaceDirectory.kt](../app/src/main/java/com/alky/aide/workspace/WorkspaceDirectory.kt) 和 [WorkspaceFilesPage.kt](../app/src/main/java/com/alky/aide/feature/workspace/WorkspaceFilesPage.kt) | 前者建立完整目录索引，后者已有单层目录列表、返回动画和操作入口 | 复用后者的交互，改用按目录加载。半屏和整页共用同一页数据，按文档 ID 保持动画身份 |
 | [Studio.kt](../app/src/main/java/com/alky/aide/Studio.kt) 和 [ChatTimeline.kt](../app/src/main/java/com/alky/aide/chat/ChatTimeline.kt) | 已有 thread、turn、工具卡片 ID。write_file、replace_at、部分 Kotlin 生成经快照写入。编辑器 flushEditor 和新建有直接写路径 | 派发工具时绑定不可变来源。自动刷盘仍归原始手动编辑，不能因 AI 请求触发保存而把它算给 AI。接受行内建议时区分 AI 提议与用户采纳 |
-| [TurnSnapshots.kt](../app/src/main/java/com/alky/aide/chat/TurnSnapshots.kt) | 私有裸仓按轮记录 before/after，现有 write 先提交快照再调用 save。若 save 失败，可能留下未落盘的候选记录 | 旧数据继续走原读取与撤销逻辑，不猜测历史跨轮顺序。增量模式由统一写入结果生成对话摘要和 Git 列表，避免双写两套快照 |
+| [TurnSnapshots.kt](../app/src/main/java/com/alky/aide/filesystem/journal/TurnSnapshots.kt) | 私有裸仓按轮记录 before/after，现有 write 先提交快照再调用 save。若 save 失败，可能留下未落盘的候选记录 | 旧数据继续走原读取与撤销逻辑，不猜测历史跨轮顺序。增量模式由统一写入结果生成对话摘要和 Git 列表，避免双写两套快照 |
 | [WorkspaceFileActions.kt](../app/src/main/java/com/alky/aide/workspace/WorkspaceFileActions.kt) 和 [WorkspaceAssets.kt](../app/src/main/java/com/alky/aide/media/WorkspaceAssets.kt) | 有直接移动、复制、删除和媒体发布路径 | 接入同一写入层，按结果记录创建、删除、移动和产物。编辑器草稿、自动缓存和临时文件不计入 |
 | [ProjectGit.kt](../app/src/main/java/com/alky/aide/git/ProjectGit.kt) 和 [WorkspaceDiffEditor.kt](../app/src/main/java/com/alky/aide/workspace/WorkspaceDiffEditor.kt) | 真实仓库或 history.git 都绑定工作树。差异页已有对话和 Git 两种来源 | 增加按事件 ID 的差异来源。项目变更页查本地索引。只在进入真实仓库后运行 git status |
 | [DeviceAccess.kt](../app/src/main/java/com/alky/aide/device/DeviceAccess.kt)、[RootBrowser.kt](../app/src/main/java/com/alky/aide/device/RootBrowser.kt) | 目前特权目录入口通过固定命令取只读名称列表 | 改成带类型、大小、权限和分页的结构化返回。目录列表不能直接作为文件写入能力 |
-| [ToolReviewGate.kt](../app/src/main/java/com/alky/aide/chat/ToolReviewGate.kt)、[AgentWorkflow.kt](../app/src/main/java/com/alky/aide/chat/AgentWorkflow.kt)、[TermuxRuntime.kt](../app/src/main/java/com/alky/aide/device/TermuxRuntime.kt) | 模型当前按项目路径调用工具，终端有独立进程和工作目录 | 增量模式由 AIDE 分配文档句柄，按项目、工具、已授权位置与操作类型审查。旧的同名路径授权不可跨位置复用。终端回执只提供执行信息，[Termux RUN_COMMAND](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent) 不提供完整写入清单 |
+| [ToolReviewGate.kt](../app/src/main/java/com/alky/aide/core/permissions/ToolReviewGate.kt)、[AgentWorkflow.kt](../app/src/main/java/com/alky/aide/chat/AgentWorkflow.kt)、[TermuxRuntime.kt](../app/src/main/java/com/alky/aide/runtime/termux/TermuxRuntime.kt) | 模型当前按项目路径调用工具，终端有独立进程和工作目录 | 增量模式由 AIDE 分配文档句柄，按项目、工具、已授权位置与操作类型审查。旧的同名路径授权不可跨位置复用。终端回执只提供执行信息，[Termux RUN_COMMAND](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent) 不提供完整写入清单 |
 
 ### 最小数据模型
 

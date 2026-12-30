@@ -53,19 +53,19 @@ internal fun planSteps(lines:List<String>):List<PlanStep> = lines.take(32).mapNo
     var expanded by rememberSaveable {mutableStateOf(false)}
     val theme=MaterialTheme.colorScheme
     val touch=LocalTouch.current
-    val info="任务清单，已完成 $completed 项，共 "+steps.size+" 项"
+    val info=uiString(R.string.chat_checklist_count, completed, steps.size)
     val current=if(live && !expanded)active?.let {steps[it].text} else null
     Card(Modifier.fillMaxWidth().padding(vertical=4.dp),colors=CardDefaults.defaultColors(color=theme.surfaceContainerLow)){
-        Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=if(expanded)"收起清单" else "展开清单"){
+        Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=if(expanded)uiString(R.string.chat_checklist_close) else uiString(R.string.chat_checklist_open)){
             touch?.play(if(expanded)TouchCue.Close else TouchCue.Open)
             expanded=!expanded
         }.semantics {
             contentDescription=info
-            stateDescription=if(expanded)"已展开" else "已收起"
+            stateDescription=if(expanded)uiString(R.string.chat_expanded) else uiString(R.string.chat_collapsed)
         }.heightIn(min=48.dp).padding(horizontal=14.dp,vertical=6.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ChatSwap(completed==steps.size){done->Glyph(if(done)"check" else "book",18,tint=theme.primary)}
-            Text("任务清单",style=MaterialTheme.typography.labelLarge)
+            Text(uiString(R.string.chat_checklist),style=MaterialTheme.typography.labelLarge)
             ChatSwap("$completed/"+steps.size){count->Text(count,style=MaterialTheme.typography.labelMedium,color=theme.primary)}
             ChatSwap(current.orEmpty(),Modifier.weight(1f)){step->
                 Text(step,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis,color=theme.onSurfaceVariant)
@@ -87,7 +87,7 @@ internal fun planSteps(lines:List<String>):List<PlanStep> = lines.take(32).mapNo
                         PlanStatus.Pending -> theme.outline
                     },label="计划状态颜色")
                     Row(Modifier.fillMaxWidth().padding(vertical=6.dp).semantics(mergeDescendants=true){
-                        stateDescription=task.status.label
+                        stateDescription=chatLabel(task.status.label)
                     },horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         Box(Modifier.padding(top=1.dp).size(18.dp).background(color.copy(alpha=.12f),CircleShape),
                             contentAlignment=Alignment.Center){
@@ -132,9 +132,9 @@ internal fun planSteps(lines:List<String>):List<PlanStep> = lines.take(32).mapNo
         Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Glyph("chat",18,tint=theme.primary)
-                Text("等你回答",Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelLarge,color=theme.primary)
-                WorkbenchButton({answer(null)}){Text("跳过")}
-                AnimatedVisibility(stop!=null){ActionIcon("stop","停止",stop!=null){stop?.invoke()}}
+                Text(uiString(R.string.chat_question_pending),Modifier.weight(1f).padding(start=8.dp),style=MaterialTheme.typography.labelLarge,color=theme.primary)
+                WorkbenchButton({answer(null)}){Text(uiString(R.string.chat_skip))}
+                AnimatedVisibility(stop!=null){ActionIcon("stop",uiString(R.string.chat_stop),stop!=null){stop?.invoke()}}
             }
             Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState())){
                 Text(prompt.title,Modifier.padding(start=4.dp,end=4.dp,bottom=10.dp).semantics {heading()},
@@ -160,7 +160,7 @@ internal fun planSteps(lines:List<String>):List<PlanStep> = lines.take(32).mapNo
             WorkbenchButton(custom,modifier=Modifier.fillMaxWidth()){
                 Glyph("keyboard",18)
                 Spacer(Modifier.width(8.dp))
-                Text(if(prompt.choices.isEmpty())"输入回答" else "自定义回答")
+                Text(if(prompt.choices.isEmpty())uiString(R.string.chat_answer_enter) else uiString(R.string.chat_answer_custom))
             }
         }
     }

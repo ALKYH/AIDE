@@ -1,5 +1,8 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowNode
+import com.alky.aide.engine.FlowSpec
+
 import android.app.job.JobScheduler
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -12,16 +15,23 @@ import java.util.UUID
 
 /** Run only on a disposable, offline emulator. Uses a dedicated project and no model credentials. */
 class FlowScheduleJobTest {
+    private fun assertLocalizedHelp(context:android.content.Context,response:String){
+        val language=AppLanguages.selection(context).substringBefore('-')
+        if(language.isNotEmpty())assertEquals(language,AppLanguages.current().configuration.locales[0].language)
+        assertTrue(response.contains(uiString(R.string.chat_local_help)))
+    }
     @Test fun currentForegroundThreadUsesOrdinaryAssistantTools(){
         assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("scheduleProbe")=="yes")
         val test=InstrumentationRegistry.getInstrumentation()
         val context=test.targetContext
         val shelf=FlowShelf(context,"default")
         check(!shelf.chat.contains("url") && !shelf.chat.contains("chat") && shelf.ids().isEmpty())
-        val id=shelf.create(FlowSpec("本地概览",listOf(FlowNode(prompt=overviewPrompt))))
+        val bound=InstrumentationRegistry.getArguments().getString("bound")=="yes"
+        val id=shelf.create(FlowSpec("本地概览",listOf(FlowNode(prompt=overviewPrompt))),if(bound)"first" else null)
+        val thread=checkNotNull(shelf.get(id)).thread
         val rule=FlowSchedule("interval",interval=30)
         shelf.save(checkNotNull(shelf.get(id)).copy(schedule=rule))
-        shelf.activate(id,"")
+        if(bound)shelf.append(thread,"你 · 保留原始对话") else shelf.activate(id,"")
         context.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
         try{
             androidx.test.core.app.ActivityScenario.launch<Studio>(
@@ -37,7 +47,7 @@ class FlowScheduleJobTest {
                     }while(SystemClock.elapsedRealtime()<end)
                     fail(label)
                 }
-                await("The workflow chat did not open"){FlowChatGate.host?.visible?.invoke(id)==true}
+                await("The workflow chat did not open"){FlowChatGate.host?.visible?.invoke(thread)==true}
                 FlowAlarms.sync(context,"default",id,rule)
                 val job=context.getSystemService(JobScheduler::class.java).allPendingJobs.single {
                     it.service.className==FlowJobService::class.java.name && it.extras.getString("flow").orEmpty().endsWith(".$id")
@@ -46,10 +56,58 @@ class FlowScheduleJobTest {
                     "cmd jobscheduler run -f "+context.packageName+" "+job.id)).use { it.readBytes() }
                 await("Timed assistant did not finish"){shelf.get(id)?.report?.state in setOf("success","failed","stopped")}
                 assertEquals("success",shelf.get(id)?.report?.state)
-                assertTrue(shelf.text(id).contains("README.md"))
+                assertTrue(shelf.text(thread).contains("README.md"))
+                if(bound){
+                    assertEquals("",shelf.text(id))
+                    assertTrue(shelf.text(thread).startsWith("你 · 保留原始对话"))
+                }
                 assertTrue(shelf.chat.all.keys.any {it.startsWith("call.")})
             }
         }finally{FlowAlarms.sync(context,"default",id,FlowSchedule());shelf.delete(id)}
+    }
+
+    @Test fun fileProbeOnlyFiresOnChange(){
+        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("fileProbe")=="yes")
+        val test=InstrumentationRegistry.getInstrumentation()
+        val context=test.targetContext
+        val project=UUID.randomUUID().toString()
+        val ws=Workspace(context,project)
+        val shelf=FlowShelf(context,project)
+        check(!shelf.chat.contains("url") && shelf.ids().isEmpty())
+        val id=shelf.create(FlowSpec("文件测试",listOf(FlowNode(prompt="查看助手能力"))))
+        val plan=FlowSchedule("file",interval=15,watch="data.txt")
+        fun job()=context.getSystemService(JobScheduler::class.java).allPendingJobs.singleOrNull {
+            it.service.className==FlowJobService::class.java.name && it.extras.getString("flow").orEmpty().endsWith(".$id")
+        }?.id
+        fun poll(){
+            val before=checkNotNull(job())
+            ParcelFileDescriptor.AutoCloseInputStream(test.uiAutomation.executeShellCommand(
+                "cmd jobscheduler run -f "+context.packageName+" "+before)).use {it.readBytes()}
+            val deadline=SystemClock.elapsedRealtime()+20_000L
+            while(SystemClock.elapsedRealtime()<deadline){
+                if(job()?.let {it!=before}==true)return
+                SystemClock.sleep(100)
+            }
+            fail("watch did not rearm")
+        }
+        try {
+            ws.write(plan.watch,"initial")
+            shelf.save(checkNotNull(shelf.get(id)).copy(schedule=plan))
+            FlowAlarms.sync(context,project,id,plan)
+            poll()
+            assertNull(shelf.get(id)?.report)
+            ws.write(plan.watch,"changed file")
+            poll()
+            assertEquals("success",shelf.get(id)?.report?.state)
+            val result=shelf.text(id)
+            assertLocalizedHelp(context,result)
+            poll()
+            assertEquals(result,shelf.text(id))
+        }finally{
+            FlowAlarms.sync(context,project,id,FlowSchedule())
+            shelf.delete(id)
+            ws.file(plan.watch).delete()
+        }
     }
 
     @Test fun persistedRuleDeliversIntoItsThreadAndRearms(){
@@ -91,7 +149,7 @@ class FlowScheduleJobTest {
             assertEquals("success",report.state)
             assertTrue(report.timed)
             assertEquals(1,report.sent)
-            assertTrue(shelf.text(id).contains("本地助手"))
+            assertLocalizedHelp(context,shelf.text(id))
             assertNotEquals(second.id,jobs().single().id)
             change(FlowSchedule())
             assertTrue(jobs().isEmpty())

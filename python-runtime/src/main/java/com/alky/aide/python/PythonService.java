@@ -22,12 +22,15 @@ public final class PythonService extends Service {
     private final AtomicBoolean started = new AtomicBoolean();
 
     private static native byte[] evaluate(String apk, String libraryDir, byte[] modules, byte[] script,
-                                          byte[] request, byte[][] archives);
+                                          byte[] request, byte[][] archives, int channel);
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable watchdog = PythonService::stopProcess;
 
     private static void stopProcess() { Process.killProcess(Process.myPid()); }
 
     @Override public IBinder onBind(Intent intent) {
-        new Handler(Looper.getMainLooper()).postDelayed(PythonService::stopProcess, 35000);
+        handler.postDelayed(watchdog, 35000);
         return new Binder() {
             @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
                 if (code != FIRST_CALL_TRANSACTION || !started.compareAndSet(false, true)) return false;
@@ -62,7 +65,18 @@ public final class PythonService extends Service {
     private void execute(ParcelFileDescriptor socket) {
         try (DataInputStream in = new DataInputStream(new ParcelFileDescriptor.AutoCloseInputStream(socket));
              DataOutputStream out = new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(socket))) {
-            byte[] request = frame(in, 4 << 20);
+            int size = in.readInt();
+            boolean mounted = size == -3;
+            if (mounted) {
+                // UI approvals suspend the host execution timer. CPU limits in the
+                // worker remain in force and the host still kills on cancellation.
+                handler.removeCallbacks(watchdog);
+                handler.postDelayed(watchdog, 300000);
+                size = in.readInt();
+            }
+            if (size <= 0 || size > (4 << 20)) throw new IOException("Request size");
+            byte[] request = new byte[size];
+            in.readFully(request);
             int count = in.readInt();
             if (count < 0 || count > 24) throw new IOException("Wheel count");
             byte[][] archives = new byte[count][];
@@ -73,7 +87,7 @@ public final class PythonService extends Service {
             }
             System.loadLibrary("aidepython");
             byte[] result = evaluate(getApplicationInfo().sourceDir, getApplicationInfo().nativeLibraryDir,
-                    asset("extensions.txt"), asset("runner.py"), request, archives);
+                    asset("extensions.txt"), asset("runner.py"), request, archives, mounted ? socket.getFd() : -1);
             if (result == null) throw new IOException("CPython startup failed");
             out.writeInt(result.length);
             out.write(result);

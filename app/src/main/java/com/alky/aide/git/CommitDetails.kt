@@ -80,12 +80,12 @@ private fun ProjectGit.inspect(node:GitNode)=useRepo {git->
     LaunchedEffect(node.id){
         try{info=withContext(Dispatchers.IO){git.inspect(node)}}
         catch(e:CancellationException){throw e}
-        catch(e:Exception){failure=e.localizedMessage ?: "读取提交失败"}
+        catch(e:Exception){failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_read_commit)}
     }
-    WorkspaceDialog(onDismissRequest=close,title="提交详情",text={
+    WorkspaceDialog(onDismissRequest=close,title=uiString(R.string.work_commit_details),text={
         LazyColumn(Modifier.fillMaxWidth().animateContentSize(panelSpring()).heightIn(max=520.dp)){
-            item {DetailField("提交说明",info?.message ?: node.title)}
-            item {DetailField("提交 SHA",node.id,true)}
+            item {DetailField(uiString(R.string.work_commit_message),info?.message ?: node.title)}
+            item {DetailField(uiString(R.string.work_commit_sha),node.id,true)}
             val data=info
             if(data==null)item {
                 val error=failure
@@ -94,18 +94,18 @@ private fun ProjectGit.inspect(node:GitNode)=useRepo {git->
             }
             else{
                 item {
-                    if(data.author==data.committer)DetailField("作者与提交者",data.author)
-                    else {DetailField("作者",data.author);DetailField("提交者",data.committer)}
+                    if(data.author==data.committer)DetailField(uiString(R.string.work_author_and_committer),data.author)
+                    else {DetailField(uiString(R.string.work_author),data.author);DetailField(uiString(R.string.work_committer),data.committer)}
                 }
-                if(data.references.isNotEmpty())item {DetailField("引用",data.references.joinToString(" · "))}
-                item {DetailField("父提交",node.parents.joinToString("\n").ifEmpty {"初始提交"},true)}
+                if(data.references.isNotEmpty())item {DetailField(uiString(R.string.work_refs),data.references.joinToString(" · "))}
+                item {DetailField(uiString(R.string.work_parents),node.parents.joinToString("\n").ifEmpty {uiString(R.string.work_initial_commit)},true)}
                 item {
                     Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text("变更文件",style=workspaceBody())
+                        Text(uiString(R.string.work_changed_files),style=workspaceBody())
                         WorkspaceBadge(data.files.size.toString())
                     }
-                    if(node.parents.size>1)Text("与第一父提交比较",style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(node.parents.size>1)Text(uiString(R.string.work_compared_with_first_parent),style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 items(data.files,key={it.path},contentType={"file"}){file->
                     BasicComponent(insideMargin=PaddingValues(vertical=9.dp),
@@ -119,12 +119,12 @@ private fun ProjectGit.inspect(node:GitNode)=useRepo {git->
                         Column(Modifier.fillMaxWidth().padding(end=6.dp)){
                             Text(file.path.substringAfterLast('/'),style=workspaceBody(),maxLines=1,overflow=TextOverflow.Ellipsis)
                             val location=file.from?.let {"$it → "+file.path} ?: file.path.substringBeforeLast('/',"")
-                            Text(if(location.isBlank())file.label else location,style=workspaceMeta(),
+                            Text(if(location.isBlank())workStatus(file.label) else location,style=workspaceMeta(),
                                 color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
         }
-    },confirmButton={WorkbenchButton(close){Text("关闭")}})
+    },confirmButton={WorkbenchButton(close){Text(uiString(R.string.work_close))}})
 }

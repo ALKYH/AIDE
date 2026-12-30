@@ -54,19 +54,19 @@ internal enum class HunkChoice { Accept, Reject, AcceptRest }
             WorkspaceFileIcon(path,false,Modifier.padding(end=8.dp),compact=true)
             Column(Modifier.weight(1f).padding(vertical=6.dp)){
                 Text(path.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis,style=workspaceBody())
-                Text("AI "+action.label+" · 第 $ordinal / $total 处",maxLines=1,
+                Text(uiString(R.string.work_ai, workSelection(action), ordinal, total),maxLines=1,
                     color=colors.primary,style=workspaceMeta())
             }
-            ActionIcon("up","上一处建议",at>0 && !locked){move(at-1)}
-            ActionIcon("down","下一处建议",at<count-1 && !locked){move(at+1)}
-            ActionIcon("close","放弃剩余建议",!locked,close)
+            ActionIcon("up",uiString(R.string.work_previous_suggestion),at>0 && !locked){move(at-1)}
+            ActionIcon("down",uiString(R.string.work_next_suggestion),at<count-1 && !locked){move(at+1)}
+            ActionIcon("close",uiString(R.string.work_discard_remaining_suggestions),!locked,close)
         }
         HorizontalDivider(Modifier.padding(horizontal=12.dp),color=colors.onSurface.copy(alpha=.075f))
         val frame=displayed
         if(frame!=null)PanelSwap(frame,Modifier.weight(1f).fillMaxWidth(),direction={a,b->b.first.compareTo(a.first)},fixedSize=true){shown->
             val rows=shown.second
             val start=remember(rows){(rows.indexOfFirst {it.sign!=' '}-5).coerceAtLeast(0)}
-            LazyColumn(Modifier.fillMaxSize().semantics {contentDescription="选区修改预览"},
+            LazyColumn(Modifier.fillMaxSize().semantics {contentDescription=uiString(R.string.work_preview_edits)},
                 state=rememberLazyListState(start),contentPadding=PaddingValues(vertical=8.dp)){
                 items(rows.size,contentType={rows[it].sign}){i->
                     val line=rows[i]
@@ -90,7 +90,7 @@ internal enum class HunkChoice { Accept, Reject, AcceptRest }
                 Spacer(Modifier.width(8.dp))
                 Text("−${rows.count {it.sign=='-'}}",style=gutter,color=minus)
                 Spacer(Modifier.weight(1f))
-                Text(if(review.accepted+review.rejected==0)"等待确认" else "已接受 ${review.accepted} · 已拒绝 ${review.rejected}",
+                Text(if(review.accepted+review.rejected==0)uiString(R.string.work_pending_review) else uiString(R.string.work_accepted_rejected, review.accepted, review.rejected),
                     color=colors.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
             }
         }
@@ -98,20 +98,20 @@ internal enum class HunkChoice { Accept, Reject, AcceptRest }
     Row(Modifier.fillMaxWidth().padding(top=WorkbenchGap,end=56.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(6.dp)){
         if(error.isNotEmpty()){
-            WorkbenchButton(close,Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){Text("返回编辑器")}
+            WorkbenchButton(close,Modifier.weight(1f),emphasis=WorkbenchEmphasis.Secondary){Text(uiString(R.string.work_back_to_editor))}
         }else{
             Box {
-                ActionIcon("more","更多审阅操作",ready){menu=true}
+                ActionIcon("more",uiString(R.string.work_more_review_options),ready){menu=true}
                 WorkbenchMenu(menu,{menu=false},listOf(
-                    WorkbenchChoice("全部接受",enabled=ready){decide(at,HunkChoice.AcceptRest)},
-                    WorkbenchChoice("拒绝剩余建议",activate=close)
+                    WorkbenchChoice(uiString(R.string.work_accept_all),enabled=ready){decide(at,HunkChoice.AcceptRest)},
+                    WorkbenchChoice(uiString(R.string.work_reject_remaining),activate=close)
                 ))
             }
             WorkbenchButton({decide(at,HunkChoice.Reject)},Modifier.weight(1f),ready,WorkbenchEmphasis.Secondary){
-                Glyph("close",16);Spacer(Modifier.width(4.dp));Text("拒绝",maxLines=1)
+                Glyph("close",16);Spacer(Modifier.width(4.dp));Text(uiString(R.string.work_reject),maxLines=1)
             }
             WorkbenchButton({decide(at,HunkChoice.Accept)},Modifier.weight(1f),ready,WorkbenchEmphasis.Primary){
-                Glyph("check",16);Spacer(Modifier.width(4.dp));Text("接受",maxLines=1)
+                Glyph("check",16);Spacer(Modifier.width(4.dp));Text(uiString(R.string.work_accept),maxLines=1)
             }
         }
     }

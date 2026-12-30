@@ -28,7 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 @Composable internal fun SpeechButton(draft:SpeechDraft,owner:Any?){
-    ActionIcon("mic","语音输入",onClick=rememberSpeechLauncher(draft,owner))
+    ActionIcon("mic",uiString(R.string.chat_speech),onClick=rememberSpeechLauncher(draft,owner))
 }
 
 @Composable internal fun rememberSpeechLauncher(draft:SpeechDraft,owner:Any?):()->Unit{
@@ -115,21 +115,21 @@ internal fun hasMicrophonePermission(context:Context)=
     val failed=attempt!=null && phase==SpeechPhase.Failed
     val status=when {
         engine==null -> when{
-            options.installed -> "本地模型已就绪。"
-            options.mode==SpeechMode.Offline -> "请先部署本地普通话模型。"
-            else -> "未找到可用的语音服务，可部署本地普通话模型。"
+            options.installed -> uiString(R.string.chat_speech_ready)
+            options.mode==SpeechMode.Offline -> uiString(R.string.chat_speech_install)
+            else -> uiString(R.string.chat_speech_fallback)
         }
-        denied -> "麦克风权限未开启。允许 AIDE 使用麦克风后，请重新启动语音输入。"
-        requesting -> "等待麦克风权限…"
-        failed -> attempt.error
-        phase==SpeechPhase.Listening -> "请说话，停顿后自动结束。"
-        phase==SpeechPhase.Finishing -> "正在识别…"
-        phase==SpeechPhase.Starting || engine!=SpeechEngine.System -> "正在准备麦克风…"
-        else -> "系统语音服务可能联网处理音频。识别结果只会填入草稿。"
+        denied -> uiString(R.string.chat_speech_denied)
+        requesting -> uiString(R.string.chat_speech_permission)
+        failed -> chatLabel(attempt.error)
+        phase==SpeechPhase.Listening -> uiString(R.string.chat_speech_speak)
+        phase==SpeechPhase.Finishing -> uiString(R.string.chat_speech_processing)
+        phase==SpeechPhase.Starting || engine!=SpeechEngine.System -> uiString(R.string.chat_speech_preparing)
+        else -> uiString(R.string.chat_speech_warning)
     }
-    WorkspaceDialog(::cancel,"语音输入",text={
+    WorkspaceDialog(::cancel,uiString(R.string.chat_speech),text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            engine?.let {Text("普通话 · "+it.title,
+            engine?.let {Text(uiString(R.string.chat_engine, chatLabel(it.title)),
                 style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
             Text(status,Modifier.semantics {liveRegion=LiveRegionMode.Polite})
             if(attempt?.active==true){
@@ -139,32 +139,32 @@ internal fun hasMicrophonePermission(context:Context)=
             if(!denied && !requesting && (failed || phase==null)){
                 if(failed && preview.isNotBlank()){
                     Text(preview,style=MaterialTheme.typography.bodyLarge)
-                    WorkbenchButton({latestAccept(preview)}){Text("将临时结果填入草稿")}
+                    WorkbenchButton({latestAccept(preview)}){Text(uiString(R.string.chat_speech_draft))}
                 }
                 if(!options.installed){
                     if(model.notice.isNotEmpty())Text(model.notice)
                     SpeechDeployment()
                 }else if(engine!=SpeechEngine.Vosk){
-                    WorkbenchButton({choose(SpeechEngine.Vosk)}){Text("用本地识别")}
+                    WorkbenchButton({choose(SpeechEngine.Vosk)}){Text(uiString(R.string.chat_speech_local))}
                 }
                 if(engine==SpeechEngine.System && options.device)
-                    WorkbenchButton({choose(SpeechEngine.Device)}){Text("重试设备端识别")}
+                    WorkbenchButton({choose(SpeechEngine.Device)}){Text(uiString(R.string.chat_speech_retry_device))}
                 if(failed && engine!=SpeechEngine.System && system)
-                    Text("也可以改用系统识别，语音服务可能联网处理音频。",
+                    Text(uiString(R.string.chat_speech_alternative),
                         style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     },confirmButton={
         when {
-            denied -> WorkbenchButton(::settings){Text("去设置")}
-            failed && engine!=SpeechEngine.System && system -> WorkbenchButton({choose(SpeechEngine.System)}){Text("用系统识别")}
-            failed -> WorkbenchButton(::start){Text("重试")}
-            attempt!=null && phase==SpeechPhase.Listening -> WorkbenchButton(attempt::finish){Text("说完了")}
-            phase==null && engine==SpeechEngine.System -> WorkbenchButton(::start,enabled=!requesting){Text("开始听写")}
+            denied -> WorkbenchButton(::settings){Text(uiString(R.string.chat_settings))}
+            failed && engine!=SpeechEngine.System && system -> WorkbenchButton({choose(SpeechEngine.System)}){Text(uiString(R.string.chat_speech_system))}
+            failed -> WorkbenchButton(::start){Text(uiString(R.string.chat_retry))}
+            attempt!=null && phase==SpeechPhase.Listening -> WorkbenchButton(attempt::finish){Text(uiString(R.string.chat_speech_done))}
+            phase==null && engine==SpeechEngine.System -> WorkbenchButton(::start,enabled=!requesting){Text(uiString(R.string.chat_speech_start))}
         }
     },dismissButton={
-        WorkbenchButton(::cancel){Text("取消")}
+        WorkbenchButton(::cancel){Text(uiString(R.string.chat_cancel))}
         if(!denied && !requesting && failed && engine!=SpeechEngine.System && system)
-            WorkbenchButton(::start){Text("重试")}
+            WorkbenchButton(::start){Text(uiString(R.string.chat_retry))}
     })
 }

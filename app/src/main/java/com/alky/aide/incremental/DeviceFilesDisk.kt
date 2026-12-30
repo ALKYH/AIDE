@@ -1,5 +1,7 @@
 package com.alky.aide
 
+import com.alky.aide.engine.WorkEntry
+
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
@@ -46,6 +48,24 @@ internal class DeviceFilesDisk(private val root:File,private val path:String){
         if(e.errno==ENOENT)null else throw e
     }
     private fun StructStat.same(other:StructStat?)=other!=null && st_dev==other.st_dev && st_ino==other.st_ino
+
+    /** Pin the exact parent and stat the selected leaf. A scoped lookup must
+     * not enumerate its siblings, read bytes, or follow a replaced symlink. */
+    fun metadata():WorkEntry?=try {
+        if(relative.isEmpty())inside(relative){dir->
+            WorkEntry(path,true,0L,Os.stat(dir.path).st_mtime*1000)
+        }else parent {dir->
+            if(name.startsWith(".aide-publish-"))return@parent null
+            val target=File(dir,name)
+            val info=stat(target) ?: return@parent null
+            val folder=S_ISDIR(info.st_mode)
+            if(!folder && (!S_ISREG(info.st_mode) || info.st_nlink!=1L))return@parent null
+            if(!target.canRead())return@parent null
+            WorkEntry(path,folder,if(folder)0L else info.st_size,info.st_mtime*1000)
+        }
+    }catch(e:ErrnoException){
+        if(e.errno==ENOENT && root.isDirectory)null else throw e
+    }
 
     fun list():List<DeviceEntry> = inside(relative){dir->
         val children=checkNotNull(dir.list()){"无法访问文件夹，请检查存储挂载与授权"}
@@ -167,6 +187,12 @@ internal class DeviceFilesDisk(private val root:File,private val path:String){
         val child=File(dir,name)
         Os.mkdir(child.path,0x1c0)
         check(stat(child)?.let {S_ISDIR(it.st_mode)}==true){"目录创建失败"}
+    }
+
+    // A listing for the UI deliberately omits links, reserved names and
+    // temporary files. Undo must still count every entry before removing any.
+    fun onlyContains(removals:Set<String>)=inside(relative){dir->
+        checkNotNull(dir.list()){"目录不可访问"}.all {child->"$path/$child" in removals}
     }
 
     fun rmdir()=parent {dir->

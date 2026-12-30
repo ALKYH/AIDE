@@ -1,7 +1,9 @@
 """Opt-in paid model test on a newly installed, disposable AVD. See docs/agent-live-e2e.md."""
 import argparse
+import hashlib
 import json
 import os
+import uuid
 from pathlib import Path
 import re
 import subprocess
@@ -77,7 +79,15 @@ def main():
     parser.add_argument("--provider", required=True, help="OpenCode provider name, not a token")
     parser.add_argument("--model", required=True)
     parser.add_argument("--config", type=Path, default=Path.home()/".config/opencode/opencode.json")
+    parser.add_argument("--codex-pack", type=Path, help="Optional pinned offline engine archive (Codex only)")
+    parser.add_argument("--language", choices=("zh-Hans", "en"), default="zh-Hans",
+                        help="UI language. English is available for the execution probe.")
+    probes.add_argument("--execution", action="store_true", help="Real model, dynamic workspace, permission revocation and undo")
     args = parser.parse_args()
+    if args.language=="en" and not args.execution:
+        parser.error("The older UI drivers use Chinese labels")
+    if args.codex_pack and args.engine!="Codex":
+        parser.error("--codex-pack requires --engine Codex")
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("An isolated emulator is required")
     sdk = os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT")
@@ -106,8 +116,43 @@ def main():
         raise RuntimeError("Expected an HTTPS endpoint and a configured literal provider key")
     payload = json.dumps(dict(url=url, key=key, model=args.model)).encode()
     try:
+        if int(adb("shell", "getprop", "ro.build.version.sdk"))>=33:
+            adb("shell", "cmd", "locale", "set-app-locales", APP, "--locales", args.language)
+        if args.codex_pack:
+            manifest = Path(__file__).resolve().parents[1]/"app/src/main/assets/codex-goals.json"
+            packs = json.loads(manifest.read_text(encoding="utf-8"))["packs"].values()
+            archive = args.codex_pack.read_bytes()
+            digest = hashlib.sha256(archive).hexdigest()
+            if not any(p["size"]==len(archive) and p["sha256"]==digest for p in packs):
+                raise RuntimeError("The archive does not match the application catalog")
+            # A long adb shell stdin stream can be truncated on Windows. Only
+            # the public archive goes through /data/local/tmp, never the key.
+            remote = "/data/local/tmp/aide-" + uuid.uuid4().hex + ".zip"
+            destination = "cache/python-installer/test-engine.zip"
+            try:
+                adb("push", str(args.codex_pack), remote, timeout=120)
+                adb("shell", f"cat {remote} | run-as {APP} sh -c "
+                    f"'umask 077; mkdir -p cache/python-installer && cat > {destination}'", timeout=90)
+                if adb("shell", "run-as", APP, "sha256sum", destination, timeout=90).split()[0] != digest:
+                    raise RuntimeError("Incomplete offline archive on emulator")
+            finally:
+                adb("shell", "rm", "-f", remote)
         adb("shell", "-T", "run-as", APP, "sh", "-c",
             "'umask 077; mkdir -p cache && cat > cache/live-model.json'", data=payload)
+        if args.execution:
+            guard()
+            result = adb("shell", "am", "instrument", "-w", "-r",
+                         "-e", "class", APP + ".LiveExecutionTest", "-e", "executionProbe", "yes",
+                         "-e", "engine", args.engine, "-e", "language", args.language,
+                         APP + ".test/androidx.test.runner.AndroidJUnitRunner", timeout=780)
+            report = adb("shell", "run-as", APP, "cat", "cache/live-execution")
+            for row in report.splitlines():
+                if re.fullmatch(r"(?:stage=[a-z-]+|ms=\d+ turns=\d+ writes=\d+ approvals=\d+ codex=\d+)",row):
+                    print(args.engine,row,flush=True)
+            if "OK (1 test)" not in result or "stage=verified" not in report.splitlines():
+                location=re.search(r"LiveExecutionTest.kt:\d+",result)
+                raise RuntimeError("Execution check failed " + (location[0] if location else ""))
+            return
         if args.workflow:
             run_workflow(adb, guard, args.engine)
             return

@@ -125,7 +125,7 @@ internal class GitPaneState {
         scope.launch {
             try {withContext(Dispatchers.IO){operation()}}
             catch(e:CancellationException){throw e}
-            catch(e:Exception){failed=true;status=e.localizedMessage ?: "Git 操作失败"}
+            catch(e:Exception){failed=true;status=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_git_operation_failed)}
             finally {
                 try {
                     val refreshed=withContext(Dispatchers.IO){git.view(limit)}
@@ -142,7 +142,7 @@ internal class GitPaneState {
                     changed()
                 }
                 catch(e:CancellationException){throw e}
-                catch(e:Exception){failed=true;status=e.localizedMessage ?: "读取 Git 信息失败"}
+                catch(e:Exception){failed=true;status=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_read_git_status)}
                 finally{modifying=false}
             }
         }
@@ -164,7 +164,7 @@ internal class GitPaneState {
         val count=limit
         try {view=withContext(Dispatchers.IO){git.view(count)}}
         catch(e:CancellationException){throw e}
-        catch(e:Exception){failed=true;status=e.localizedMessage ?: "读取 Git 信息失败"}
+        catch(e:Exception){failed=true;status=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_read_git_status)}
         finally {loading=false}
     }
     LaunchedEffect(view,motion?.active){if(view!=null && motion?.active==false)motion.seed=null}
@@ -176,16 +176,16 @@ internal class GitPaneState {
     WorkspaceSurface(Modifier.fillMaxWidth().then(incomingPanelAction())) {
         val rotation=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="Git 导航")
         Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically){
-            Row(Modifier.weight(1f).clickable(onClickLabel=if(expanded)"收起 Git 菜单" else "展开 Git 菜单"){
+            Row(Modifier.weight(1f).clickable(onClickLabel=if(expanded)uiString(R.string.work_collapse_git_menu) else uiString(R.string.work_expand_git_menu)){
                 expanded=!expanded
-            }.semantics {stateDescription=if(expanded)"已展开" else "已收起"}
+            }.semantics {stateDescription=if(expanded)uiString(R.string.work_expanded) else uiString(R.string.work_collapsed_state)}
                 .heightIn(min=60.dp).padding(start=12.dp,end=4.dp,top=8.dp,bottom=8.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 ChatSwap(selectedPage,Modifier.weight(1f)){shown->
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         WorkspaceIcon(gitPages.getValue(shown))
                         Column(Modifier.weight(1f)){
-                            Text(shown,style=workspaceTitle(),maxLines=1,modifier=Modifier.semantics {heading()})
+                            Text(workLabel(shown),style=workspaceTitle(),maxLines=1,modifier=Modifier.semantics {heading()})
                             if(!data?.branch.isNullOrBlank())ChatSwap(stageMessage.takeIf {shown=="变更" && it.isNotBlank()} ?: data.branch){detailText->
                                 Text(detailText,style=workspaceMeta(),maxLines=1,overflow=TextOverflow.MiddleEllipsis,
                                     color=if(detailText==data.branch)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
@@ -197,12 +197,17 @@ internal class GitPaneState {
                     Glyph("down",17,tint=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            ActionIcon("refresh","刷新 Git",!running){execute("已刷新"){}}
+            ActionIcon("refresh",uiString(R.string.work_refresh_git),!running){execute(uiString(R.string.work_refreshed)){}}
         }
         PanelExpansion(expanded){
             BoxWithConstraints(Modifier.fillMaxWidth().padding(start=8.dp,end=8.dp,bottom=8.dp)){
                 val short=maxWidth < (46*LocalDensity.current.fontScale*gitOptions.size).dp
-                OptionRail(gitOptions,selectedPage,iconOnly=short){page=it;status="";stageMessage=""}
+                val choices=gitPages.map { (key,icon)->RailOption(workLabel(key),icon) }
+                    OptionRail(choices,workLabel(selectedPage),iconOnly=short){label->
+                        page=gitPages.keys.first {workLabel(it)==label}
+                        status=""
+                        stageMessage=""
+                    }
             }
         }
         Box(Modifier.fillMaxWidth().height(3.dp)){
@@ -218,7 +223,7 @@ internal class GitPaneState {
             SelectionContainer(Modifier.weight(1f).heightIn(max=110.dp).verticalScroll(rememberScrollState()).padding(vertical=8.dp)){
                 Text(message.take(500),style=workspaceMeta(),color=ink)
             }
-            ActionIcon("close","关闭提示"){status=""}
+            ActionIcon("close",uiString(R.string.work_dismiss_tip)){status=""}
         }
     }
     if(data!=null)PanelSwap(selectedPage,Modifier.fillMaxSize().gitArrival(Unit,enabled=!handoff && !loading),
@@ -248,63 +253,63 @@ internal class GitPaneState {
         LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=LocalDockInset.current+64.dp)){
             when(shownPage){
                 "提交图"->{
-                    item {GitSection("提交记录",null,if(compact=="开")"标准视图" else "紧凑视图"){compact=if(compact=="开")"关" else "开"}}
+                    item {GitSection(uiString(R.string.work_commit_history),null,if(compact=="开")uiString(R.string.work_standard_view) else uiString(R.string.work_compact_view)){compact=if(compact=="开")"关" else "开"}}
                     if(data.commits.isEmpty())item {
                         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
-                            WorkspaceEmpty("history","尚无提交","暂存文件后即可创建第一次提交")
-                            WorkbenchButton({page="变更"}){Text("查看变更")}
+                            WorkspaceEmpty("history",uiString(R.string.work_no_commits_yet),uiString(R.string.work_stage_files_to_make_your_first))
+                            WorkbenchButton({page="变更"}){Text(uiString(R.string.work_view_changes))}
                         }
                     }
                     items(data.commits,key={it.id},contentType={"commit"}){node->CommitRow(node,data.branch,dates,compactRows,rowHeight.value,lanes,graphScroll,!running,
                         click={detail=node},select={action->
                             when(action){
                                 "查看提交详情"->detail=node
-                                "复制提交 SHA"->copyWorkspaceText(ws.context,"提交 SHA",node.id)
+                                "复制提交 SHA"->copyWorkspaceText(ws.context,uiString(R.string.work_commit_sha),node.id)
                                 else->prompt=GitPrompt(action,node.id,node.title)
                             }
                         })}
-                    if(data.commits.size==limit)item {WorkbenchButton({limit+=100},Modifier.fillMaxWidth(),enabled=!running){Text("加载更多提交")}}
+                    if(data.commits.size==limit)item {WorkbenchButton({limit+=100},Modifier.fillMaxWidth(),enabled=!running){Text(uiString(R.string.work_load_more_commits))}}
                 }
                 "变更"->if(data.changes.isEmpty()){
-                    item("empty"){WorkspaceEmpty("check","工作区干净","没有待提交的变更",incomingPanelAction().animateItem())}
+                    item("empty"){WorkspaceEmpty("check",uiString(R.string.work_clean_workspace),uiString(R.string.work_nothing_to_commit),incomingPanelAction().animateItem())}
                 }else{
-                    item("index"){GitSection("暂存区",staged.size,"提交",staged.isNotEmpty() && !running){prompt=GitPrompt("提交暂存内容")}}
+                    item("index"){GitSection(uiString(R.string.work_staged),staged.size,uiString(R.string.work_commit_action),staged.isNotEmpty() && !running){prompt=GitPrompt("提交暂存内容")}}
                     // One stable key follows a file between sections. A file present in
                     // both gets a second key only for its extra index row.
                     items(staged,key={if(it.worktree==null)"file/"+it.path else "index/"+it.path},contentType={"change"}){change->
                         ChangeRow(change,true,!running,changeMotion(handoff,transfer?.takeIf {it.staged && change.path in it.paths}),
-                            {inspect(change.diffRequest("暂存区"))},{execute("已取消暂存",list,GitTransfer(false,setOf(change.path))){git.stage(change.path,false,change.indexFrom)}})}
+                            {inspect(change.diffRequest("暂存区"))},{execute(uiString(R.string.work_unstaged),list,GitTransfer(false,setOf(change.path))){git.stage(change.path,false,change.indexFrom)}})}
                     item("work"){
                         Box(changeMotion(handoff)){
-                            GitSection("工作区",unstaged.size,"全部暂存",unstaged.isNotEmpty() && !running){
-                                execute("已暂存工作区变更",list,GitTransfer(true,unstaged.mapTo(hashSetOf()){it.path})){git.useRepo {g->g.add().addFilepattern(".").call();g.add().setUpdate(true).addFilepattern(".").call()}}
+                            GitSection(uiString(R.string.work_workspace),unstaged.size,uiString(R.string.work_stage_all),unstaged.isNotEmpty() && !running){
+                                execute(uiString(R.string.work_staged_working_tree_changes),list,GitTransfer(true,unstaged.mapTo(hashSetOf()){it.path})){git.useRepo {g->g.add().addFilepattern(".").call();g.add().setUpdate(true).addFilepattern(".").call()}}
                             }
                         }
                     }
                     items(unstaged,key={"file/"+it.path},contentType={"change"}){change->
                         ChangeRow(change,false,!running,changeMotion(handoff,transfer?.takeIf {!it.staged && change.path in it.paths}),
-                            {inspect(change.diffRequest("工作区"))},{execute("已暂存",list,GitTransfer(true,setOf(change.path))){git.stage(change.path,true,change.worktreeFrom)}})}
+                            {inspect(change.diffRequest("工作区"))},{execute(uiString(R.string.work_staged_state),list,GitTransfer(true,setOf(change.path))){git.stage(change.path,true,change.worktreeFrom)}})}
                 }
                 "分支"->{
-                    item {GitSection("本地分支",data.branches.size,"新建分支",!running && data.commits.isNotEmpty()){prompt=GitPrompt("新建分支")}}
-                    if(data.branches.isEmpty())item {WorkspaceEmpty("graph","当前分支 "+data.branch,"首次提交后可创建和切换分支")}
-                    items(data.branches,key={it}){branch->GitActionsRow("graph",branch,if(branch==data.branch)"当前分支" else "本地分支",
+                    item {GitSection(uiString(R.string.work_local_branches),data.branches.size,uiString(R.string.work_new_branch),!running && data.commits.isNotEmpty()){prompt=GitPrompt("新建分支")}}
+                    if(data.branches.isEmpty())item {WorkspaceEmpty("graph",uiString(R.string.work_current_branch)+data.branch,uiString(R.string.work_create_or_switch_branches_after_the))}
+                    items(data.branches,key={it}){branch->GitActionsRow("graph",branch,if(branch==data.branch)uiString(R.string.work_branch_current) else uiString(R.string.work_local_branches),
                         if(branch==data.branch)listOf("重命名分支") else listOf("切换分支","合并到当前分支","重命名分支","删除分支"),!running,active=branch==data.branch){prompt=GitPrompt(it,branch)}}
-                    if(data.trackingBranches.isNotEmpty())item {GitSection("远程跟踪分支",data.trackingBranches.size)}
-                    items(data.trackingBranches,key={"remote/"+it}){branch->GitActionsRow("graph",branch,"远程跟踪分支",listOf("检出远程分支"),!running){
+                    if(data.trackingBranches.isNotEmpty())item {GitSection(uiString(R.string.work_remote_branches),data.trackingBranches.size)}
+                    items(data.trackingBranches,key={"remote/"+it}){branch->GitActionsRow("graph",branch,uiString(R.string.work_remote_branches),listOf("检出远程分支"),!running){
                         prompt=GitPrompt(it,branch)
                     }}
                 }
                 "远程"->{
-                    item {GitSection("远程仓库",data.remotes.size,"添加远程",!running){prompt=GitPrompt("添加远程")}}
-                    if(data.remotes.isEmpty())item {WorkspaceEmpty("cloud","尚未连接远程","添加 HTTPS 仓库地址即可获取、拉取和推送")}
+                    item {GitSection(uiString(R.string.work_remotes),data.remotes.size,uiString(R.string.work_add_remote),!running){prompt=GitPrompt("添加远程")}}
+                    if(data.remotes.isEmpty())item {WorkspaceEmpty("cloud",uiString(R.string.work_no_remotes),uiString(R.string.work_add_an_https_url_to_fetch))}
                     items(data.remotes,key={it.name}){remote->GitActionsRow("cloud",remote.name,remote.url,listOf("获取","拉取","推送","编辑远程","移除远程"),!running,primary="拉取"){
                         prompt=GitPrompt(it,remote.name,remote.url)
                     }}
                 }
                 "储藏"->{
-                    item {GitSection("储藏",data.stashes.size,"新建储藏",!running && data.changes.isNotEmpty() && data.commits.isNotEmpty()){prompt=GitPrompt("新建储藏")}}
-                    if(data.stashes.isEmpty())item {WorkspaceEmpty("save","暂无储藏","暂存当前修改和未跟踪文件，稍后再恢复")}
+                    item {GitSection(uiString(R.string.work_stashes),data.stashes.size,uiString(R.string.work_new_stash),!running && data.changes.isNotEmpty() && data.commits.isNotEmpty()){prompt=GitPrompt("新建储藏")}}
+                    if(data.stashes.isEmpty())item {WorkspaceEmpty("save",uiString(R.string.work_no_stashes),uiString(R.string.work_save_changes_and_untracked_files_for))}
                     itemsIndexed(data.stashes,key={i,stash->"$i/"+stash.id}){i,stash->GitActionsRow("save",stash.title,"stash@{"+i+"} · "+stash.id.take(7),
                         listOf("应用储藏","弹出储藏","删除储藏"),!running){prompt=GitPrompt(it,stash.id,stash.title)}}
                 }
@@ -315,28 +320,28 @@ internal class GitPaneState {
         val action=p.action
         var value by rememberSaveable {mutableStateOf(when(action){"重命名分支"->p.target;"检出远程分支"->p.target.substringAfter('/');"添加远程"->"origin";"编辑远程"->p.label;else->""})}
         var url by rememberSaveable {mutableStateOf("")}
-        val field=when(action){"创建标签"->"标签名称";"从此创建分支","从此创建并切换分支","新建分支","重命名分支","检出远程分支"->"分支名称";"提交暂存内容"->"提交信息";"新建储藏"->"说明（可选）";"添加远程"->"远程名称";"编辑远程"->"HTTPS 仓库地址";else->null}
+        val field=when(action){"创建标签"->uiString(R.string.work_tag_name);"从此创建分支","从此创建并切换分支","新建分支","重命名分支","检出远程分支"->uiString(R.string.work_branch_name);"提交暂存内容"->uiString(R.string.work_commit_message_field);"新建储藏"->uiString(R.string.work_description_optional);"添加远程"->uiString(R.string.work_remote_name);"编辑远程"->uiString(R.string.work_https_url);else->null}
         val message=when(action){
-            "提交暂存内容"->"将 "+data?.changes.orEmpty().count {it.index!=null}+" 个暂存文件提交到 "+data?.branch.orEmpty()
+            "提交暂存内容"->uiString(R.string.work_commit_to_staged_files, data?.changes.orEmpty().count {it.index!=null}, data?.branch.orEmpty())
             "从此创建分支","从此创建并切换分支","创建标签"->p.label+"\n"+p.target.take(12)
-            "新建分支"->"从 "+data?.branch.orEmpty()+" 创建并切换到新分支"
+            "新建分支"->uiString(R.string.work_create_and_switch_to_a_branch, data?.branch.orEmpty())
             "合并到当前分支"->p.target+" → "+data?.branch
             "推送","拉取"->p.target+" · "+(if(data?.trackingRemote==p.target)data.trackingBranch else null).orEmpty().ifBlank {data?.branch.orEmpty()}
-            "应用储藏"->p.label+"\n恢复变更并保留储藏。"
-            "弹出储藏"->p.label+"\n恢复成功后移除此条储藏。"
-            "删除储藏"->p.label+"\n删除后无法从储藏列表恢复。"
-            "移除远程"->p.target+"\n解除本地远程关联。"
-            "删除分支"->p.target+"\n仅可删除已合并的本地分支。"
-            "新建储藏"->"包含已暂存、未暂存和未跟踪文件。"
+            "应用储藏"->p.label+uiString(R.string.work_nrestore_changes_and_keep_the_stash)
+            "弹出储藏"->p.label+uiString(R.string.work_ndrop_the_stash_only_if_the)
+            "删除储藏"->p.label+uiString(R.string.work_nthis_stash_cannot_be_restored_from)
+            "移除远程"->p.target+uiString(R.string.work_nremove_this_remote_from_the_local)
+            "删除分支"->p.target+uiString(R.string.work_nonly_merged_local_branches_can_be)
+            "新建储藏"->uiString(R.string.work_includes_staged_unstaged_and_untracked_files)
             else->if(field==null)p.target else ""
         }
-        WorkspaceDialog(onDismissRequest={prompt=null},title=action,text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        WorkspaceDialog(onDismissRequest={prompt=null},title=workLabel(action),text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(message.isNotEmpty())Text(message,style=workspaceBody(),color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(field!=null)Field(value,{value=it},field)
-            if(action=="添加远程")Field(url,{url=it},"HTTPS 仓库地址")
+            if(action=="添加远程")Field(url,{url=it},uiString(R.string.work_https_url))
         }},confirmButton={WorkbenchButton({
             prompt=null
-            execute(action+"完成"){
+            execute(uiString(R.string.work_git_action_done, workLabel(action))){
                 when(action){
                     "从此创建分支","从此创建并切换分支","创建标签"->git.referenceAt(p.target,value.trim(),action)
                     "新建分支"->git.checkout(value.trim(),true)
@@ -354,8 +359,8 @@ internal class GitPaneState {
                     else->git.sync(p.target,action,GitHubConnection(ws.context).read(),ws::invalidateBuild)
                 }
             }
-        },enabled=!running && (field==null || value.isNotBlank() || action=="新建储藏") && (action!="添加远程" || url.isNotBlank())){Text(when(action){"新建分支"->"创建并切换";"提交暂存内容"->"提交";else->"确认"})}},
-            dismissButton={WorkbenchButton({prompt=null}){Text("取消")}})
+        },enabled=!running && (field==null || value.isNotBlank() || action=="新建储藏") && (action!="添加远程" || url.isNotBlank())){Text(when(action){"新建分支"->uiString(R.string.work_create_and_switch);"提交暂存内容"->uiString(R.string.work_commit_action);else->uiString(R.string.work_confirm)})}},
+            dismissButton={WorkbenchButton({prompt=null}){Text(uiString(R.string.work_cancel))}})
     }}
     DialogRequest(detail){node->CommitDetails(git,node,::inspect){detail=null}}
 }
@@ -390,11 +395,11 @@ internal class GitPaneState {
 }
 
 @Composable private fun ChangeRow(change:GitChange,staged:Boolean,enabled:Boolean,modifier:Modifier,diff:()->Unit,toggle:()->Unit){
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClickLabel="查看差异",enabled=enabled,onClick=diff)
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClickLabel=uiString(R.string.work_view_diff),enabled=enabled,onClick=diff)
         .heightIn(min=60.dp).padding(start=12.dp,end=4.dp,top=3.dp,bottom=3.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         MovingChangeLabel(change,if(staged)"暂存区" else "工作区",Modifier.weight(1f))
-        Box(incomingPanelAction()){ActionIcon(if(staged)"undo" else "plus",(if(staged)"取消暂存 " else "暂存 ")+change.path,enabled,toggle)}
+        Box(incomingPanelAction()){ActionIcon(if(staged)"undo" else "plus",(if(staged)uiString(R.string.work_unstage) else uiString(R.string.work_stage))+change.path,enabled,toggle)}
     }
 }
 
@@ -409,11 +414,11 @@ internal class GitPaneState {
         insideMargin=PaddingValues(start=12.dp,end=4.dp,top=5.dp,bottom=5.dp),
         startAction={WorkspaceIcon(icon,Modifier.padding(end=10.dp))},
         endActions={
-            if(primary!=null)ActionIcon("down","$primary $title",enabled){select(primary)}
+            if(primary!=null)ActionIcon("down",workLabel(primary)+" "+title,enabled){select(primary)}
             if(active)Glyph("check",16,tint=colors.primary)
             Box{
-                ActionIcon("more",title+" 操作",enabled){open=true}
-                WorkbenchMenu(open,{open=false},actions.map {a->WorkbenchChoice(a,enabled=enabled){select(a)}},alignEnd=true)
+                ActionIcon("more",title+uiString(R.string.work_actions),enabled){open=true}
+                WorkbenchMenu(open,{open=false},actions.map {a->WorkbenchChoice(workLabel(a),enabled=enabled){select(a)}},alignEnd=true)
             }
         }){
         Column(Modifier.fillMaxWidth().padding(end=8.dp)){
@@ -435,8 +440,8 @@ internal class GitPaneState {
         if(node.refs.size>1)"$first +"+(node.refs.size-1) else first
     }
     var menu by remember(node.id){mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel="提交操作",onLongClick={menu=true},
-        onClickLabel="查看提交详情",onClick=click).height(height).padding(start=5.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel=uiString(R.string.work_commit_actions),onLongClick={menu=true},
+        onClickLabel=uiString(R.string.work_view_commit_details),onClick=click).height(height).padding(start=5.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
         CommitLanes(node,current,lanes,scroll)
         Column(Modifier.weight(1f).padding(horizontal=6.dp),verticalArrangement=Arrangement.spacedBy(if(compact)1.dp else 4.dp)){
             Text(node.title,maxLines=1,overflow=TextOverflow.Ellipsis,style=title)
@@ -452,9 +457,9 @@ internal class GitPaneState {
             }
         }
         Box{
-            ActionIcon("more","提交操作 "+node.id.take(7)){menu=true}
+            ActionIcon("more",uiString(R.string.work_commit_actions_for)+node.id.take(7)){menu=true}
             WorkbenchMenu(menu,{menu=false},listOf("查看提交详情","复制提交 SHA","从此创建分支","从此创建并切换分支","创建标签").map {
-                WorkbenchChoice(it,enabled=enabled || it=="查看提交详情" || it=="复制提交 SHA"){select(it)}
+                WorkbenchChoice(workLabel(it),enabled=enabled || it=="查看提交详情" || it=="复制提交 SHA"){select(it)}
             },alignEnd=true)
         }
     }

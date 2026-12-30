@@ -46,7 +46,7 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
 @Composable internal fun ContextSettings(settings: SharedPreferences, source: PrefixInputs,
     report: ChatPrefix?, usage: ContextUsage?, slot:String, go:(String)->Unit) {
     var tab by rememberSaveable(slot){mutableStateOf("前缀预览")}
-    OptionRail(listOf(RailOption("前缀预览","book"),RailOption("最后请求","chat")),tab){tab=it}
+    PreferenceRail(listOf(RailOption("前缀预览","book"),RailOption("最后请求","chat")),tab){tab=it}
     PanelSwap(tab,Modifier.fillMaxWidth(),direction={_,to->if(to=="最后请求")1 else -1}) {page->
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(page=="最后请求")key(slot){LastRequestPanel(settings,slot)}
@@ -70,22 +70,22 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
     }
     val library = source.library
     val rows = listOf(
-        Slice(promptPage,if(source.extra.isBlank())"内置规则" else "内置规则与个人指令",
+        Slice(promptPage,if(source.extra.isBlank())uiString(R.string.pref_built_in_rules) else uiString(R.string.pref_built_in_rules_and_instructions),
             report?.systemTokens ?: 0,colors.primary),
-        Slice(toolsPage,"${report?.tools?.size ?: 0} 个工具",report?.toolTokens ?: 0,
+        Slice(toolsPage,uiString(R.string.pref_tools_72, report?.tools?.size ?: 0),report?.toolTokens ?: 0,
             if(dark) Color(0xff8db6ff) else Color(0xff5084de)),
         Slice(skillsPage,when {
-            library.skillRevision == -1L -> "读取中"
-            library.skillRevision < 0 -> "读取失败"
-            !library.skillsEnabled -> "已关闭"
-            readSkillTool !in source.knowledgeTools && library.skills.any { it.enabled } -> "当前不可读取"
-            else -> "${report?.skills ?: 0} 条简介"
+            library.skillRevision == -1L -> uiString(R.string.pref_loading)
+            library.skillRevision < 0 -> uiString(R.string.pref_failed_to_load)
+            !library.skillsEnabled -> uiString(R.string.pref_off)
+            readSkillTool !in source.knowledgeTools && library.skills.any { it.enabled } -> uiString(R.string.pref_unavailable)
+            else -> uiString(R.string.pref_skill_summaries, report?.skills ?: 0)
         },report?.skillTokens ?: 0,if(dark) Color(0xffcca8fb) else Color(0xff9862cb)),
         Slice(memoryPage,when {
-            library.memoryRevision == -1L -> "读取中"
-            library.memoryRevision < 0 -> "读取失败"
-            !library.memoryEnabled -> "已关闭"
-            else -> "${report?.memories ?: 0} 条记忆"
+            library.memoryRevision == -1L -> uiString(R.string.pref_loading)
+            library.memoryRevision < 0 -> uiString(R.string.pref_failed_to_load)
+            !library.memoryEnabled -> uiString(R.string.pref_off)
+            else -> uiString(R.string.pref_memories, report?.memories ?: 0)
         },
             report?.memoryTokens ?: 0,if(dark) Color(0xffffc674) else Color(0xffdc8926))
     )
@@ -94,15 +94,15 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
     SettingsCard {
         Column(Modifier.fillMaxWidth().padding(horizontal=18.dp).padding(top=15.dp,bottom=12.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(if(local)"在线配置预览" else "对话前缀",style=MaterialTheme.typography.titleMedium,
+                Text(if(local)uiString(R.string.pref_online_configuration) else uiString(R.string.pref_chat_prefix),style=MaterialTheme.typography.titleMedium,
                     fontWeight=FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                Text(source.engine.title+" · "+source.mode.title,style=MaterialTheme.typography.labelMedium,
+                Text(source.engine.title+" · "+chatLabel(source.mode.title),style=MaterialTheme.typography.labelMedium,
                     color=colors.onSurfaceVariant)
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(if(report==null)"计算中" else "约 %,d".format(total),fontSize=28.sp,
+                Text(if(report==null)uiString(R.string.pref_calculating) else uiString(R.string.pref_about, total),fontSize=28.sp,
                     fontWeight=FontWeight.SemiBold,letterSpacing=(-.6).sp)
                 Text(" tokens",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
             }
@@ -111,22 +111,22 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
                     val fraction by animateFloatAsState(if(total>0)slice.count.toFloat()/total else 0f,
                         tween(320),label="前缀占比")
                     if(fraction>0f) Box(Modifier.weight(fraction).fillMaxHeight()
-                        .semantics { contentDescription=slice.page+"占比，约 "+slice.count+" tokens" }
-                        .clickable(role=Role.Button,onClickLabel="打开"+slice.page){open(slice.page)},
+                        .semantics { contentDescription=uiString(R.string.pref_context_share, prefLabel(slice.page), slice.count) }
+                        .clickable(role=Role.Button,onClickLabel=uiString(R.string.pref_context_open_section, prefLabel(slice.page))){open(slice.page)},
                         contentAlignment=Alignment.Center) {
                         Box(Modifier.fillMaxWidth().height(25.dp).padding(horizontal=if(fraction<.02f)0.dp else .6.dp)
                             .background(slice.color,RoundedCornerShape(5.dp)))
                     }
                 }
             }
-            Text((if(local)"本地助手不会发送请求。" else "")+"按普通新对话估算，不含历史、附件和本轮输入。"+
-                (if(source.engine==ModelEngine.Codex)"仅统计 AIDE 提交给 Codex 的部分。" else ""),
+            Text((if(local)uiString(R.string.pref_the_local_assistant_runs_offline) else "")+uiString(R.string.pref_estimate_for_a_new_chat_excluding)+
+                (if(source.engine==ModelEngine.Codex)uiString(R.string.pref_only_includes_data_aide_sends_to) else ""),
                 style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
         }
     }
-    SettingsSection("前缀组成") {
+    SettingsSection(uiString(R.string.pref_prefix_breakdown)) {
         for (slice in rows) {
-            BasicComponent(title=slice.page,summary=if(report==null)"…" else slice.label,
+            BasicComponent(title=prefLabel(slice.page),summary=if(report==null)"…" else slice.label,
                 insideMargin=PaddingValues(horizontal=18.dp,vertical=8.dp),
                 role=Role.Button,onClick={open(slice.page)},
                 startAction={
@@ -146,35 +146,35 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
                 })
         }
     }
-    SettingsSection("上下文窗口") {
+    SettingsSection(uiString(R.string.pref_context_window)) {
         if(local) {
-            SettingsInfo("本地助手","联网模型的窗口容量可在选择模型后设置。","model")
+            SettingsInfo(uiString(R.string.pref_local_assistant),uiString(R.string.pref_select_an_online_model_to_set),"model")
         } else {
             val windows by pref(settings,"modelWindows."+chatDigest(endpoint),"{}")
             val detected = remember(model,windows) {
                 runCatching { org.json.JSONObject(windows).optLong(model).takeIf { it>0 } }.getOrNull()
             }
             var capacity by pref(settings,windowKey(endpoint,model),"")
-            SettingsInfo(model,usage?.let {"最近请求 · "+it.label}
-                ?: detected?.let {"服务声明 · $it tokens"} ?: "尚无服务用量数据","model")
+            SettingsInfo(model,usage?.let {uiString(R.string.pref_last_request_92)+it.label}
+                ?: detected?.let {uiString(R.string.pref_provider_limit_tokens, it)} ?: uiString(R.string.pref_no_usage_data_yet),"model")
             SettingsForm {
                 Field(capacity,{if(it.isEmpty() || (it.length<=10 && (it.toLongOrNull() ?: 0)>0))capacity=it},
-                    "上下文容量（tokens）",keyboardType=KeyboardType.Number)
-                Text("请求返回的窗口大小优先，其次使用手动值。留空跟随模型列表。",style=MaterialTheme.typography.bodySmall,
+                    uiString(R.string.pref_context_limit_tokens),keyboardType=KeyboardType.Number)
+                Text(uiString(R.string.pref_the_reported_limit_takes_priority_leave),style=MaterialTheme.typography.bodySmall,
                     color=colors.onSurfaceVariant)
             }
         }
         var history by pref(settings,historyKey,"12000")
-        val choices = historyLimits.map { "%,d 字符".format(it) }
-        SettingsChoice("历史摘录",choices,choices[historyLimits.indexOf(historyLimit(history))],
-            summary="限制附带的近期记录长度。Codex 续聊使用会话存档。") {
+        val choices = historyLimits.map { uiString(R.string.pref_characters, it) }
+        SettingsChoice(uiString(R.string.pref_recent_history),choices,choices[historyLimits.indexOf(historyLimit(history))],
+            summary=uiString(R.string.pref_limit_recent_history_codex_resumes_from)) {
             history=historyLimits[choices.indexOf(it)].toString()
         }
     }
-    SettingsSection("历史压缩") {
+    SettingsSection(uiString(R.string.pref_history_compression)) {
         var enabled by pref(settings,autoCompactKey,"开")
-        SettingsSwitch("自动本地压缩",enabled=="开",
-            summary="历史摘录达到上限时，在设备上提取要点，不额外请求模型。Codex 原生续聊独立管理。") {
+        SettingsSwitch(uiString(R.string.pref_compress_locally),enabled=="开",
+            summary=uiString(R.string.pref_summarize_locally_at_the_limit_without)) {
             enabled=if(it)"开" else "关"
         }
         CurrentHistorySummary()
@@ -195,8 +195,8 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
     } ?: return
     var expanded by remember(thread,record){mutableStateOf(false)}
     val touch=LocalTouch.current
-    val method=when {info.online->"模型摘要";info.automatic->"自动摘录";else->"本地摘录"}
-    BasicComponent(title="当前对话摘要",summary="$method · %,d → %,d 字符".format(info.before,info.after),
+    val method=when {info.online->uiString(R.string.pref_model_summary);info.automatic->uiString(R.string.pref_automatic_excerpt);else->uiString(R.string.pref_local_excerpt)}
+    BasicComponent(title=uiString(R.string.pref_chat_summary),summary=uiString(R.string.pref_characters_107, method, info.before, info.after),
         role=Role.Button,onClick={expanded=!expanded;touch?.play(TouchCue.Detent)},
         endActions={Glyph(if(expanded)"up" else "down",16)})
     PanelExpansion(expanded){
@@ -204,12 +204,12 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
             SelectionContainer {
                 Text(info.summary,style=MaterialTheme.typography.bodyMedium,lineHeight=22.sp)
             }
-            Text("恢复后，下次使用近期原文。保留所有聊天记录，Codex 存档不变。",
+            Text(uiString(R.string.pref_use_the_original_recent_messages_next),
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             WorkbenchButton({
                 if(thread==timeline.thread && !owner.busy)timeline.clearCompression()
             },Modifier.fillMaxWidth(),enabled=!owner.busy,emphasis=WorkbenchEmphasis.Secondary){
-                Text("恢复原始窗口")
+                Text(uiString(R.string.pref_restore_original_context))
             }
         }
     }
@@ -220,25 +220,25 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
     var draft by remember(saved) { mutableStateOf(saved) }
     val unsafe = remember(draft) { !safeContext(draft) }
     val focus = LocalFocusManager.current
-    SettingsSection("个人指令") {
+    SettingsSection(uiString(R.string.pref_custom_instructions)) {
         SettingsForm {
             AideInput(draft,{ if(it.length<=4000) draft=it },Modifier.heightIn(min=92.dp),
-                label="例如，使用中文并先给结论",maxLines=8,clearable=true)
-            Text("随普通在线对话发送，所有项目共用。请勿填写密钥。清空后保存可恢复默认。"+
+                label=uiString(R.string.pref_for_example_lead_with_the_conclusion),maxLines=8,clearable=true)
+            Text(uiString(R.string.pref_sent_with_online_chats_across_projects)+
                 "  "+draft.length+" / 4000",style=MaterialTheme.typography.bodySmall,
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(unsafe) Text("内容疑似包含密码或密钥，请移除后保存。",
+            if(unsafe) Text(uiString(R.string.pref_remove_possible_passwords_or_keys_before),
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
             WorkbenchButton({ focus.clearFocus(); saved=draft.trim() },Modifier.fillMaxWidth(),
                 enabled=!unsafe && saved!=draft.trim(),emphasis=WorkbenchEmphasis.Primary) {
-                Text(if(saved==draft.trim() && saved.isNotEmpty())"已保存" else "保存指令")
+                Text(if(saved==draft.trim() && saved.isNotEmpty())uiString(R.string.pref_saved) else uiString(R.string.pref_save_instructions))
             }
         }
     }
-    SettingsSection("生效预览 · 普通新对话") {
+    SettingsSection(uiString(R.string.pref_preview_for_a_new_chat)) {
         SettingsForm {
             SelectionContainer {
-                Text(report?.instructions?.joinToString("\n\n") ?: "计算中…",
+                Text(report?.instructions?.joinToString("\n\n") ?: uiString(R.string.pref_calculating_117),
                     style=MaterialTheme.typography.bodyMedium,lineHeight=22.sp)
             }
         }
@@ -248,13 +248,13 @@ private data class Slice(val page:String, val label:String, val count:Long, val 
 @Composable internal fun ContextTools(report: ChatPrefix?,go:(String)->Unit) {
     var expanded by rememberSaveable { mutableStateOf("") }
     SettingsCard {
-        SettingsLink("lock",toolGrantsPage,"调整工具组或单个工具的访问权限") { go(toolGrantsPage) }
-        SettingsInfo("可用范围","按当前项目、模式和权限筛选。工具仍需通过执行审批。Python 自注册工具按需查询。")
+        SettingsLink("lock",prefLabel(toolGrantsPage),uiString(R.string.pref_manage_groups_and_individual_tools)) { go(toolGrantsPage) }
+        SettingsInfo(uiString(R.string.pref_available_tools),uiString(R.string.pref_filtered_by_project_mode_and_permissions))
     }
-    SettingsSection("工具定义 · "+(report?.tools?.size ?: 0)) {
+    SettingsSection(uiString(R.string.pref_tool_definitions)+(report?.tools?.size ?: 0)) {
         report?.tools?.forEach { item ->
             val selected = expanded==item.name
-            BasicComponent(title=item.name,summary=reviewTool(item.name)?.title,role=Role.Button,onClick={expanded=if(selected)"" else item.name},
+            BasicComponent(title=item.name,summary=reviewTool(item.name)?.title?.let(::chatLabel),role=Role.Button,onClick={expanded=if(selected)"" else item.name},
                 endActions={Glyph(if(selected)"up" else "down",16)})
             PanelExpansion(selected) {
                 SettingsForm {

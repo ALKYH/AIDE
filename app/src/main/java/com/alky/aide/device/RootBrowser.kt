@@ -14,37 +14,39 @@ import kotlinx.coroutines.CancellationException
     val context=LocalContext.current
     var path by remember(mode) {mutableStateOf("/")}
     var revision by remember {mutableIntStateOf(0)}
-    var entries by remember(mode,path,revision){mutableStateOf<List<String>?>(null)}
+    var entries by remember(mode,path,revision){mutableStateOf<DirectoryPage?>(null)}
     var error by remember(mode,path,revision){mutableStateOf("")}
     LaunchedEffect(mode,path,revision){
         try {
-            entries=DeviceAccess.listDirectory(context,path,mode).lineSequence().filter {it.isNotEmpty()}
-                .sortedByDescending {it.endsWith("/")}.toList()
+            entries=DeviceAccess.directory(context,path,mode)
         }catch(e:CancellationException){throw e}
         catch(e:Exception){
             error=when{
-                e is java.io.IOException && mode==DeviceMode.ROOT->"未找到可用的 Root 服务，请到设置 → 工作区目录检查授权"
-                e.message?.contains("Permission denied",ignoreCase=true)==true->mode.title+" 无权访问此目录"
-                else->e.localizedMessage ?: "无法读取目录，请检查授权"
+                e is java.io.IOException && mode==DeviceMode.ROOT->uiString(R.string.extra_rootbrowser_root)
+                e.message?.contains("Permission denied",ignoreCase=true)==true->mode.title+uiString(R.string.extra_rootbrowser_access)
+                else->e.localizedMessage ?: uiString(R.string.extra_rootbrowser_denied)
             }
         }
     }
-    WorkspaceDialog(close,mode.title+" · 只读目录",text={
+    WorkspaceDialog(close,mode.title+uiString(R.string.extra_rootbrowser_readonly),text={
         key(path){
             LazyColumn(Modifier.heightIn(max=420.dp)){
                 item {Text(path)}
-                if(path!="/")item {SettingsAction("返回上级"){path=path.substringBeforeLast('/').ifBlank {"/"}}}
+                if(path!="/")item {SettingsAction(uiString(R.string.extra_rootbrowser_up)){path=path.substringBeforeLast('/').ifBlank {"/"}}}
                 when {
                     error.isNotEmpty()->item {Text(error)}
-                    entries==null->item {Text("正在读取…")}
-                    entries.isNullOrEmpty()->item {Text("空目录")}
-                    else->items(entries.orEmpty()){name->
-                        val dir=name.endsWith("/")
-                        SettingsAction(name,enabled=dir){path=path.trimEnd('/')+"/"+name.dropLast(1)}
+                    entries==null->item {Text(uiString(R.string.extra_rootbrowser_loading))}
+                    entries?.entries?.isEmpty()==true && entries?.truncated!=true->item {Text(uiString(R.string.extra_rootbrowser_empty))}
+                    else->{
+                        items(entries?.entries.orEmpty().sortedByDescending {it.directory},key={it.path}){entry->
+                            val name=entry.path.substringAfterLast('/')
+                            SettingsAction(if(entry.directory)"$name/" else name,enabled=entry.directory){path=entry.path}
+                        }
+                        if(entries?.truncated==true)item {Text(DirectoryPage.truncation)}
                     }
                 }
             }
         }
-    },confirmButton={WorkbenchButton(close){Text("关闭")}},
-        dismissButton={WorkbenchButton({revision++},enabled=entries!=null || error.isNotEmpty()){Text("刷新")}})
+    },confirmButton={WorkbenchButton(close){Text(uiString(R.string.extra_rootbrowser_close))}},
+        dismissButton={WorkbenchButton({revision++},enabled=entries!=null || error.isNotEmpty()){Text(uiString(R.string.extra_rootbrowser_refresh))}})
 }

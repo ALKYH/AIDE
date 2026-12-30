@@ -2,6 +2,7 @@ plugins {
     id("com.android.application") version "9.5.3"
     id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
 }
+android.sourceSets["main"].kotlin.directories.add(rootProject.file("engine-core/src/commonMain/kotlin").path)
 android {
     namespace = "com.alky.aide"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -10,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 19
-        versionName = "3.4.1"
+        versionCode = 20
+        versionName = "3.5.0"
     }
     packaging.jniLibs.keepDebugSymbols += "**/libaidebash.so"
     packaging.jniLibs.useLegacyPackaging = true

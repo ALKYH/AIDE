@@ -20,10 +20,10 @@
 
 ## 接入自有 Android 工程
 
-使用 AIDE 源码中的 Gradle 初始化脚本，仅在指定模块的 debug 构建加入桥。在目标工程根目录使用该工程的 Gradle Wrapper。模块路径例如 :app，单模块样例使用 :。无需修改主清单或在 Release 引入桥。
+使用 AIDE 源码中的 Gradle 初始化脚本，仅在指定模块的 debug 构建加入桥。将环境变量 AIDE_SOURCE 设为 AIDE 源码根目录，再在目标工程根目录使用该工程的 Gradle Wrapper。模块路径例如 :app，单模块样例使用 :。无需修改主清单或在 Release 引入桥。
 
 ~~~powershell
-$kit = "E:/Projects/AIDE/app/src/main/assets/sandbox-kit"
+$kit = Join-Path $env:AIDE_SOURCE "app/src/main/assets/sandbox-kit"
 .\gradlew.bat -I "$kit/sandbox.gradle" "-Daide.sandbox.kit=$kit" "-Daide.skydive.module=:app" :app:assembleDebug
 ~~~
 
@@ -32,7 +32,7 @@ $kit = "E:/Projects/AIDE/app/src/main/assets/sandbox-kit"
 ## 工程结构和协议
 
 - [入口和回合管理](../app/src/main/java/com/alky/aide/Studio.kt) 匹配完整的 /phone-use 命令。执行模式、Codex Rust、非 APK 工程、无附件。创建独立 ephemeral thread，不发送旧对话或工作区快照，不续接之前的远程会话。AIDE 仍会在本地保留用户任务、模型回答和工具摘要。聊天工具卡不保存原始 JPEG、控件树或输入参数。
-- [CodexRpc](../app/src/main/java/com/alky/aide/chat/CodexAgent.kt) 在 thread/start 的 dynamicTools 注册授权子集，收 item/tool/call 并校验线程、回合和调用编号。回执通过 contentItems 发送 inputText 与 inputImage。此接口由 [Codex App Server 文档](https://learn.chatgpt.com/docs/app-server) 标为实验性。普通对话继续使用原工具集。
+- [CodexRpc](../app/src/main/java/com/alky/aide/agent/codex/CodexAgent.kt) 在 thread/start 的 dynamicTools 注册授权子集，收 item/tool/call 并校验线程、回合和调用编号。回执通过 contentItems 发送 inputText 与 inputImage。此接口由 [Codex App Server 文档](https://learn.chatgpt.com/docs/app-server) 标为实验性。普通对话继续使用原工具集。
 - [SkydivePort 与回合检查](../app/src/main/java/com/alky/aide/skydive/Skydive.kt) 将模型协议与具体执行器分开。新增提供方可实现 authorized、observe、apply，向一个新回合注入固定目标。图像和控件来自目标自身，不能证明该目标可信。只接受最新一次观察生成的编号，60 秒失效，每个调用编号只处理一次。
 - [Android 适配器](../app/src/main/java/com/alky/aide/skydive/AndroidSkydive.kt) 使用受签名权限保护的 Messenger 服务。显式选包、校验调试标志、声明版本、服务和回包 UID。目标选择及输入/观察授权只在当前连接内有效。新操作与旧沙箱输入互斥。
 - [DebugGuest](../app/src/main/assets/sandbox-kit/java/dev/aide/sandbox/DebugGuest.java) 收到消息 10 后使用 [PixelCopy](https://developer.android.com/reference/android/view/PixelCopy) 采集目标 Activity 的 480 × 800 JPEG 及控件树。消息 11 携带帧号和动作，重新采样并比较画面、根视图和控件，校验后分发到自身窗口。没有 Root、Shizuku、无障碍服务或后台常驻录屏。采用这条路径可以避免向助手开放其他应用的界面，同时遵循 [Android 无障碍自动化的适用边界](https://support.google.com/googleplay/android-developer/answer/10964491?hl=en)。

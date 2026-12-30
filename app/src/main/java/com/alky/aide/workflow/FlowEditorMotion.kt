@@ -128,10 +128,10 @@ internal class StepMotion(val count:Int,private val touch:InteractionHaptics?){
     val zone=with(LocalDensity.current){58.dp.toPx()}
     val limit by rememberUpdatedState(LocalWindowInfo.current.containerSize.height-with(LocalDensity.current){LocalDockInset.current.toPx()})
     Canvas(Modifier.size(38.dp,48.dp).onGloballyPositioned {grip=it}.semantics {
-        contentDescription="拖动排序，第 ${index+1} 张"
+        contentDescription=uiString(R.string.work_drag_to_reorder_card, index+1)
         customActions=buildList {
-            if(index>0)add(CustomAccessibilityAction("向上移动"){move(index,index-1);true})
-            if(index+1<motion.count)add(CustomAccessibilityAction("向下移动"){move(index,index+1);true})
+            if(index>0)add(CustomAccessibilityAction(uiString(R.string.work_move_up)){move(index,index-1);true})
+            if(index+1<motion.count)add(CustomAccessibilityAction(uiString(R.string.work_move_down)){move(index,index+1);true})
         }
     }.pointerInput(motion,index,zone){
         var held=false

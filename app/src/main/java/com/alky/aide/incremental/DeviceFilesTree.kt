@@ -1,5 +1,7 @@
 package com.alky.aide
 
+import com.alky.aide.engine.WorkEntry
+
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -13,7 +15,7 @@ import java.util.UUID
 internal class DeviceFilesTree(
     private val resolver:ContentResolver, private val tree:Uri,
     private val root:String, private val canWrite:Boolean
-){
+):DocumentSource{
     private val projection=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,
         Document.COLUMN_MIME_TYPE,Document.COLUMN_FLAGS,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED)
     private val rootId=DocumentsContract.getTreeDocumentId(tree)
@@ -59,9 +61,11 @@ internal class DeviceFilesTree(
     private fun resolve(path:String):Doc?{
         require(path.substringBefore('/')==root)
         var node=rootDoc()
+        val visited=mutableSetOf(rootId)
         for(name in path.split('/').drop(1)){
             require(deviceName(name))
             node=find(node,name) ?: return null
+            check(visited.add(node.id)){"文件提供方返回了循环目录"}
         }
         return node
     }
@@ -74,7 +78,11 @@ internal class DeviceFilesTree(
             supports(Document.FLAG_SUPPORTS_WRITE))
 
     fun rootEntry()=rootDoc().entry(root,null)
-    fun list(path:String):List<DeviceEntry>{
+    override fun stat(path:String):WorkEntry? = resolve(path)?.takeIf {it.readable}?.let {
+        WorkEntry(path,it.directory,if(it.directory)0L else it.size,it.modified)
+    }
+
+    override fun list(path:String):List<DeviceEntry>{
         val parent=folder(path)
         return children(parent).filter {deviceName(it.name) && it.id!=parent.id && it.id!=rootId}
             .groupBy {it.name}.map {(name,items)->
@@ -89,7 +97,7 @@ internal class DeviceFilesTree(
             if(doc.size>0)check(it.size.toLong()==doc.size){"文档读取不完整，请刷新"}
         }
     }
-    fun read(path:String):ByteArray?=resolve(path)?.let(::bytes)
+    override fun read(path:String):ByteArray?=resolve(path)?.let(::bytes)
 
     private fun create(parent:Doc,mime:String,name:String):Doc{
         check(parent.creatable && canWrite){"目录未授予创建权限"}

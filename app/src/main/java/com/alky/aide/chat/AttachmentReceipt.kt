@@ -9,7 +9,7 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class DeviceUpload(val message:JSONObject,val files:List<SentFile>)
+internal data class DeviceUpload(val message:JSONObject,val files:List<SentFile>,val inputs:Map<String,ByteArray> = emptyMap())
 internal data class SentFile(val name:String,val kind:String,val bytes:Long=-1,val preview:String=""){
     val label:String get(){
         val fence="`".repeat(1+(Regex("`+").findAll(name).maxOfOrNull {it.value.length} ?: 0))

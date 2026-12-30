@@ -60,7 +60,7 @@ internal object ProjectCommands {
                 }
                 val text=captured.toString("UTF-8")
                 if(args.first()=="/system/bin/ls"){
-                    if(captured.size()==49152)text.substringBeforeLast('\n',"")+"\n…（仅显示前 48 KiB）" else text.trimEnd('\n')
+                    if(captured.size()==49152)text.substringBeforeLast('\n',"")+"\n"+DirectoryPage.truncation else text.trimEnd('\n')
                 }else text.trim()
             }
             val written=worker {process.outputStream.use {dst->input?.copyTo(dst)}}

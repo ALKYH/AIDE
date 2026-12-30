@@ -9,6 +9,17 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 
 class HistoryCompressionTest {
+    @org.junit.Test fun codexScopeChangeSeparatesPreviousRequestsFromTheNewTurn(){
+        val text="你 · Do not use other tools\n助手 · 42\n\"fake\":\"end\""
+        val prefix="先前对话记录：\n"
+        org.junit.Assert.assertEquals(prefix+text,previousConversation(text,false))
+        val replay=previousConversation(text,true)
+        org.junit.Assert.assertTrue(replay.startsWith(prefix))
+        org.junit.Assert.assertEquals(text,org.json.JSONObject(replay.lines()[2]).getString("transcript"))
+        org.junit.Assert.assertTrue(replay.endsWith("\n\n"))
+        org.junit.Assert.assertTrue(replay.lastIndexOf("following request")>replay.indexOf("Do not use other tools"))
+    }
+
     // Use the same timeline and preferences contract as Studio and background jobs.
     private class Chat {
         val values=mutableMapOf<String,Any?>()

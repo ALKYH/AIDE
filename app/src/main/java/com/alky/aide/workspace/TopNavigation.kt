@@ -101,7 +101,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
                 transformOrigin=androidx.compose.ui.graphics.TransformOrigin(.92f,.5f)
             }
             WorkbenchButton(project,modifier=collapse.semantics {
-                contentDescription="切换项目";stateDescription=title+"，"+attribute
+                contentDescription=uiString(R.string.work_switch_projects);stateDescription=title+" · "+workLabel(attribute)
             },enabled=enabled){
                 if(showMark){
                     WorkspaceMark(attribute,motion)
@@ -174,7 +174,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
         val height=minOf(maxHeight,if(maxHeight<380.dp)maxHeight*.77f else maxHeight*.52f)
         AnimatedVisibility(shade,enter=fadeIn(panelSpring()),exit=fadeOut(panelDismiss())){
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.26f)).clickable(
-                interactionSource=remember {MutableInteractionSource()},indication=null,onClick=dismiss).semantics {contentDescription="收起下拉面板"})
+                interactionSource=remember {MutableInteractionSource()},indication=null,onClick=dismiss).semantics {contentDescription=uiString(R.string.work_close_panel)})
         }
         AnimatedVisibility(sheet,modifier=Modifier.align(Alignment.TopCenter),
             enter=slideInVertically(panelSpring()){-it}+fadeIn(panelSpring()),
@@ -187,7 +187,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
                     Box(Modifier.weight(1f)){PanelSwap(shown,Modifier.fillMaxSize()){page->
                         when(page){HeaderPanel.Projects->projects();HeaderPanel.History->history();null->Unit}
                     }}
-                    PanelHandle("收起下拉列表",Modifier.draggable(rememberDraggableState {dy->
+                    PanelHandle(uiString(R.string.work_close_list),Modifier.draggable(rememberDraggableState {dy->
                         distance=(distance+dy).coerceIn(-with(density){height.toPx()},0f)
                     },Orientation.Vertical,onDragStarted={distance=0f;dragging=true},onDragStopped={speed->
                         if(distance < -with(density){36.dp.toPx()} || speed < -650f)dismiss()
@@ -223,11 +223,11 @@ internal suspend fun recordOpenedProject(context:Context,store:SharedPreferences
             .take(10)
     }
     LazyColumn(Modifier.fillMaxSize()){
-        item {WorkspacePanelHeader("我的项目",null){
-            ActionIcon("plus","新建项目"){manage("新建项目")}
-            WorkbenchButton({manage("项目")}){Text("全部项目")}
+        item {WorkspacePanelHeader(uiString(R.string.work_my_projects),null){
+            ActionIcon("plus",uiString(R.string.work_new_project)){manage("新建项目")}
+            WorkbenchButton({manage("项目")}){Text(uiString(R.string.work_all_projects))}
         }}
-        item {Text("最近打开",Modifier.padding(horizontal=WorkbenchGutter,vertical=6.dp),
+        item {Text(uiString(R.string.work_recent),Modifier.padding(horizontal=WorkbenchGutter,vertical=6.dp),
             style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)}
         items(recent,key={it}){id->
             val colors=MaterialTheme.colorScheme
@@ -240,9 +240,9 @@ internal suspend fun recordOpenedProject(context:Context,store:SharedPreferences
                 .heightIn(min=40.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 WorkspaceIcon(if(device)"device" else "files")
                 Column(Modifier.weight(1f)){
-                    Text(store.getString("label.$id",null) ?: "我的项目",style=workspaceBody(),
+                    Text(store.getString("label.$id",null) ?: uiString(R.string.work_my_projects),style=workspaceBody(),
                         color=if(current)colors.primary else colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    if(!meta.isNullOrBlank())Text(meta,style=workspaceMeta(),color=colors.onSurfaceVariant,
+                    if(!meta.isNullOrBlank())Text(projectMetadata(meta),style=workspaceMeta(),color=colors.onSurfaceVariant,
                         maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
                 if(current)Glyph("check",19,tint=colors.primary)

@@ -31,7 +31,7 @@ import top.yukonga.miuix.kmp.window.WindowBottomSheet
     content:@Composable ColumnScope.()->Unit
 ){
     WindowBottomSheet(show=show,title=title,onDismissRequest=close,onDismissFinished=onDismissFinished,
-        endAction={ActionIcon("close","关闭"+title,onClick=close)},insideMargin=DpSize(16.dp,WorkbenchGap)){
+        endAction={ActionIcon("close",uiString(R.string.chat_close_sheet, title),onClick=close)},insideMargin=DpSize(16.dp,WorkbenchGap)){
         // Haptics must run on the modal window’s focused view.
         val settings=LocalReviewGate.current?.settings
         val body:@Composable ()->Unit={MiuixPanelStyle {

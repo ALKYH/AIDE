@@ -55,7 +55,7 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
 @Composable internal fun SettingsPageLayout(title:String,back:(()->Unit)?,
     actions:@Composable RowScope.()->Unit={},content:@Composable ColumnScope.()->Unit){
     SettingsPageFrame(title,back,actions){area->
-        Column(area.verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=LocalDockInset.current+16.dp),
+        Column(area.padding(bottom=LocalDockInset.current).verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,bottom=16.dp),
             verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
     }
 }
@@ -65,9 +65,9 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
     val bar=MiuixScrollBehavior()
     MiuixPanelStyle {
         Column(Modifier.fillMaxSize()){
-            TopAppBar(title=title,color=androidx.compose.ui.graphics.Color.Transparent,scrollBehavior=bar,
+            TopAppBar(title=prefLabel(title),color=androidx.compose.ui.graphics.Color.Transparent,scrollBehavior=bar,
                 defaultWindowInsetsPadding=false,actions=actions,
-                navigationIcon={if(back!=null)ActionIcon("back","返回",onClick=back)})
+                navigationIcon={if(back!=null)ActionIcon("back",uiString(R.string.pref_back_986),onClick=back)})
             body(Modifier.fillMaxWidth().weight(1f).nestedScroll(bar.nestedScrollConnection))
         }
     }
@@ -95,8 +95,9 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
 }
 
 @Composable internal fun SettingsChoice(title:String,options:List<String>,selected:String,summary:String?=null,
-    enabled:Boolean=true,startAction:(@Composable ()->Unit)?=null,change:(String)->Unit){
-    top.yukonga.miuix.kmp.preference.WindowDropdownPreference(items=options,selectedIndex=options.indexOf(selected),title=title,
+    enabled:Boolean=true,startAction:(@Composable ()->Unit)?=null,
+    optionLabel:((String)->String)?=null,change:(String)->Unit){
+    top.yukonga.miuix.kmp.preference.WindowDropdownPreference(items=optionLabel?.let {options.map(it)} ?: options,selectedIndex=options.indexOf(selected),title=title,
         summary=summary,enabled=enabled,startAction=startAction,onSelectedIndexChange={change(options[it])})
 }
 

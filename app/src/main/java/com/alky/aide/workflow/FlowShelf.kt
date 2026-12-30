@@ -1,5 +1,8 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowNode
+import com.alky.aide.engine.FlowSpec
+
 import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
@@ -10,7 +13,8 @@ internal data class SavedFlow(
     val id:String,
     val spec:FlowSpec,
     val schedule:FlowSchedule=FlowSchedule(),
-    val report:FlowReport?=null
+    val report:FlowReport?=null,
+    val thread:String=id
 )
 
 internal data class FlowReport(
@@ -38,10 +42,10 @@ internal data class FlowReport(
     }
 }
 
-// The workflow id is also its ordinary chat thread UUID. Deleting a definition never
-// deletes that conversation, its snapshots, or its pending approvals.
+// Legacy and standalone flows own a thread with the same UUID. Chat-created
+// definitions can share one thread, but never a report or an alarm key.
 internal class FlowShelf(context:Context,val project:String) {
-    private val app=context.applicationContext
+    internal val app=context.applicationContext
     val store:SharedPreferences=app.getSharedPreferences("workflows."+project,Context.MODE_PRIVATE)
     val chat:SharedPreferences=app.getSharedPreferences(projectPrefs(project),Context.MODE_PRIVATE)
     fun ids():List<String> {
@@ -52,14 +56,14 @@ internal class FlowShelf(context:Context,val project:String) {
         val raw=store.getString("item.$id",null) ?: return null
         val row=JSONObject(raw)
         val report=store.getString("report.$id",null)?.let {runCatching { FlowReport.read(JSONObject(it)) }.getOrNull()}
-        return SavedFlow(id,FlowDsl.draft(row.getString("spec")),decodeSchedule(row.getString("schedule")),report)
+        return SavedFlow(id,FlowDsl.draft(row.getString("spec")),decodeSchedule(row.getString("schedule")),report,row.optString("thread",id))
     }
     fun title(id:String)=store.getString("name.$id","").orEmpty()
     fun select(id:String){store.edit().putString("selected",id).apply()}
-    fun create(spec:FlowSpec):String {
+    fun create(spec:FlowSpec,thread:String?=null):String {
         require(ids().size<100){"最多保存 100 个工作流"}
         val id=UUID.randomUUID().toString()
-        save(SavedFlow(id,spec))
+        save(SavedFlow(id,spec,thread=thread ?: id))
         return id
     }
     fun initialize(){
@@ -71,22 +75,27 @@ internal class FlowShelf(context:Context,val project:String) {
     fun save(flow:SavedFlow) {
         val id=flow.id
         require(flow.spec.name.isNotBlank() && flow.spec.name.length<=64){"请输入 1 至 64 个字符的名称"}
-        val value=JSONObject().put("spec",FlowDsl.encode(flow.spec)).put("schedule",flow.schedule.encode()).toString()
+        require(flow.thread=="first" || UUID.fromString(flow.thread).toString()==flow.thread){"无效的对话标识"}
+        val value=JSONObject().put("spec",FlowDsl.encode(flow.spec)).put("schedule",flow.schedule.encode())
+            .put("thread",flow.thread).toString()
         val ids=ids()
         val edit=store.edit().putString("item.$id",value).putString("name.$id",flow.spec.name)
             .putString("selected",id)
         if(id !in ids)edit.putString("ids",JSONArray(ids+id).toString())
         if(flow.report==null)edit.remove("report.$id")
         edit.apply()
-        chat.edit().putString("workflow.name.$id",flow.spec.name).apply()
+        if(flow.thread==id)chat.edit().putString("workflow.name.$id",flow.spec.name).apply()
+        WorkflowLaunchers.changed(app,project,id)
     }
     fun report(id:String,report:FlowReport){
         if(store.contains("item.$id"))store.edit().putString("report.$id",report.json().toString()).apply()
+        WorkflowLaunchers.changed(app,project,id)
     }
     fun delete(id:String){
         val rest=ids()-id
         store.edit().remove("item.$id").remove("report.$id").remove("name.$id")
             .putString("ids",JSONArray(rest).toString()).putString("selected",rest.firstOrNull().orEmpty()).apply()
+        WorkflowLaunchers.changed(app,project,id)
     }
     fun text(id:String)=chat.getString(if(chat.getString("chatThread","first")==id)"chat" else "thread.$id","").orEmpty()
     fun activate(id:String,old:String):String {

@@ -64,16 +64,71 @@ internal class PythonFiles(private val directory: File, project: String) {
         return List(items.length()) { PythonAction.parse(items.getJSONObject(it)) }
     }
 
-    fun replace(old: PythonAction?, next: PythonAction?) {
-        val name = requireNotNull(old ?: next).name
-        val items = tools()
-        check(items.find { it.name == name } == old && (next == null || next.name == name)) {
-            "工具已变更，请刷新后再试"
+    fun versions():List<ToolVersions> {
+        if(!registry.isFile)return emptyList()
+        val rows=JSONArray(unpack(registry))
+        return List(rows.length()){ToolVersions.decode(rows.getJSONObject(it))}
+    }
+
+    fun packageFor(action:PythonAction):PythonToolPackage {
+        // A call needs the live grant, never Python source from earlier revisions.
+        if(registry.isFile){
+            val rows=JSONArray(unpack(registry))
+            for(i in 0 until rows.length()){
+                val row=rows.getJSONObject(i)
+                if(row.getString("name")==action.name && PythonAction.parse(row)==action)
+                    return PythonToolPackage.decode(row)
+            }
         }
-        val updated = (items.filterNot { it.name == name } + listOfNotNull(next)).sortedBy { it.name }
-        check(updated.size <= 32) { "每个项目最多注册 32 个工具" }
-        if (updated.isEmpty()) Files.deleteIfExists(registry.toPath())
-        else pack(registry, JSONArray(updated.map { it.json() }).toString().toByteArray())
+        error("工具已更新或移除，请重新加载")
+    }
+
+    /** A single atomic commit publishes code, permissions, metadata and revision history.
+     * All callers run under AgentPython.storage. Existing assistant edits preserve scopes. */
+    private fun publish(rows:List<ToolVersions>,name:String,item:ToolVersions?){
+        val changed=(rows.filterNot {it.current.action.name==name}+listOfNotNull(item)).sortedBy {it.current.action.name}
+        check(changed.size<=32){"每个项目最多注册 32 个工具"}
+        if(changed.isEmpty())Files.deleteIfExists(registry.toPath())
+        else {
+            val payload=JSONArray(changed.map {it.encode()}).toString().toByteArray()
+            check(payload.size<=MAX_RECORD){"工具与版本记录超过 640 KiB，请先导出并清理不再使用的历史版本"}
+            pack(registry,payload)
+        }
+    }
+
+    fun installPackage(old:ToolVersions?,next:PythonToolPackage){
+        val name=next.action.name
+        val rows=versions()
+        val live=rows.find {it.current.action.name==name}
+        check(old==live){"工具已变更，请重新审阅"}
+        check(old==null || next.newerThan(old.current)){"请导入比当前版本更新的工具"}
+        val current=next.copy(action=next.action.copy(enabled=old?.current?.action?.enabled ?: true))
+        val history=if(old==null)emptyList() else (listOf(old.current)+old.history).take(3)
+        publish(rows,name,ToolVersions(current,history))
+    }
+
+    fun clearVersions(expected:ToolVersions){
+        val rows=versions()
+        check(expected in rows){"工具已变更，请重新加载"}
+        publish(rows,expected.current.action.name,ToolVersions(expected.current))
+    }
+
+    fun replace(old:PythonAction?,next:PythonAction?){
+        val name=requireNotNull(old ?: next).name
+        val rows=versions()
+        val live=rows.find {it.current.action.name==name}
+        check(live?.current?.action==old && (next==null || next.name==name)){"工具已变更，请刷新后再试"}
+        val updated=when{
+            next==null->null
+            live==null->ToolVersions(PythonToolPackage(next))
+            live.current.action.copy(enabled=next.enabled)==next->live.copy(current=live.current.copy(action=next))
+            else->{
+                val oldItem=live.current
+                val item=oldItem.copy(action=next,version=oldItem.nextVersion())
+                ToolVersions(item,(listOf(oldItem)+live.history).take(3))
+            }
+        }
+        publish(rows,name,updated)
     }
 
     fun install(added:Map<String,String>){

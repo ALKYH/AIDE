@@ -62,7 +62,7 @@ extern PyObject *PyInit_zlib(void);
 // Process exit reclaims all descriptors and CPython state, including on timeout.
 JNIEXPORT jbyteArray JNICALL Java_com_alky_aide_python_PythonService_evaluate(
         JNIEnv *env, jclass cls, jstring apk, jstring libs, jbyteArray names, jbyteArray script,
-        jbyteArray request, jobjectArray archives) {
+        jbyteArray request, jobjectArray archives, jint channel) {
     PyConfig cfg;
     PyConfig_InitIsolatedConfig(&cfg);
     cfg.install_signal_handlers = cfg.write_bytecode = cfg.site_import = 0;
@@ -96,6 +96,11 @@ JNIEXPORT jbyteArray JNICALL Java_com_alky_aide_python_PythonService_evaluate(
     PyObject *globals = PyModule_GetDict(PyImport_AddModule("__main__"));
     PyObject *dir = PyUnicode_FromString(path);
     (*env)->ReleaseStringUTFChars(env, libs, path);
+    // A single inherited full-duplex socket. No filesystem descriptor or host path
+    // crosses the isolation boundary. Negative means the legacy one-shot protocol.
+    PyObject *fd = PyLong_FromLong(channel);
+    if (!fd || PyDict_SetItemString(globals, "_channel", fd)) return NULL;
+    Py_DECREF(fd);
     PyObject *modules = bytes(env, names), *payload = bytes(env, request), *runner = bytes(env, script);
     if (!dir || !modules || !payload || !runner ||
         PyDict_SetItemString(globals, "_wheels", wheels) ||

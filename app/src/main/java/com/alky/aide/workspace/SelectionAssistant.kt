@@ -65,7 +65,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
             (pending.review==null && selected!=(pending.target.from until pending.target.until)) ||
             source!=(pending.review?.expected ?: pending.target.source)){
             finish()
-            notice="代码或权限已变化，请重新选择"
+            notice=uiString(R.string.work_code_or_access_changed_select_the)
         }
     }
     fun generate(request:SelectionSession){
@@ -73,7 +73,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
         if(model==null){configure=true;return}
         val change=request.action!=SelectionAction.Explain
         if(!readable || (change && !writable) || !currentPermission(change)){
-            request.error="当前规则不允许对这段代码执行此操作"
+            request.error=uiString(R.string.work_rules_block_this_action_on_the)
             return
         }
         blur()
@@ -84,11 +84,11 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
             try {
                 if(change){
                     val disk=readDisk()
-                    check(dirty || disk==request.target.source){"文件已在外部更改，请重新打开"}
+                    check(dirty || disk==request.target.source){uiString(R.string.work_file_changed_externally_reopen_it)}
                     request.baseline=disk
                 }
                 ensureActive()
-                check(currentText==request.target.source && currentPermission(change)){"选区或权限已变化"}
+                check(currentText==request.target.source && currentPermission(change)){uiString(R.string.work_selection_or_access_changed)}
                 val answer=client().use {engine->
                     engine.respondToSelection(request.target,request.action,request.instruction){partial->
                         launch(Dispatchers.Main.immediate){
@@ -98,20 +98,20 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
                 }
                 ensureActive()
                 if(session!==request || currentText!=request.target.source)return@launch
-                check(currentPermission(change)){"权限已变化，请重新选择"}
+                check(currentPermission(change)){uiString(R.string.work_access_changed_select_again)}
                 request.reply=answer.explanation.orEmpty()
                 val proposal=answer.review
                 if(proposal!=null && proposal.pending.isEmpty()){
                     session=null
-                    notice="这段代码无需修改"
+                    notice=uiString(R.string.work_no_changes_needed)
                 }else request.review=proposal
             }catch(_:TimeoutCancellationException){
-                request.error="模型响应超时，请重试"
+                request.error=uiString(R.string.work_model_timed_out_try_again)
             }catch(cancel:CancellationException){throw cancel}
             catch(e:Exception){
-                request.error=when(val message=e.localizedMessage){
-                    "模型服务 HTTP 401","模型服务 HTTP 403"->"模型认证失败，请检查密钥和服务权限"
-                    else->message?.take(180) ?: "请求失败，请重试"
+                request.error=when(val message=e.localizedMessage?.let(::workError)){
+                    "模型服务 HTTP 401","模型服务 HTTP 403"->uiString(R.string.work_check_the_api_key_and_model)
+                    else->message?.take(180) ?: uiString(R.string.work_request_failed_try_again)
                 }
             }
             finally{request.running=false}
@@ -122,7 +122,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
         if(busy || !active)return
         if(model==null){blur();configure=true;return}
         val selection=try{CodeSelection(path,source,range.first,range.last+1)}
-        catch(e:IllegalArgumentException){notice=e.message.orEmpty();return}
+        catch(e:IllegalArgumentException){notice=workError(e.message.orEmpty());return}
         blur()
         touch?.play(TouchCue.Open)
         notice=""
@@ -145,19 +145,19 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
                 if(choice!=HunkChoice.Reject){
                     val disk=readDisk()
                     ensureActive()
-                    check(session===request && canApply && currentPermission(true)){"助手忙碌或权限已变化，未应用这段修改"}
+                    check(session===request && canApply && currentPermission(true)){uiString(R.string.work_assistant_busy_or_access_changed_edit)}
                     check((disk==request.baseline || disk==before.expected) && currentText==before.expected &&
-                        apply(before.expected,after.expected)){"文件已变化，未覆盖现有内容，请重新打开文件"}
+                        apply(before.expected,after.expected)){uiString(R.string.work_file_changed_reopen_it_to_avoid)}
                     request.baseline=disk
                     viewport.selection=TextRange(after.start,after.end)
                 }
                 touch?.play(if(choice==HunkChoice.Reject)TouchCue.Off else TouchCue.On)
                 if(after.pending.isEmpty()){
                     session=null
-                    notice=if(after.accepted==0)"已保留原文" else "已接受 ${after.accepted} 处，可撤销"
+                    notice=if(after.accepted==0)uiString(R.string.work_original_kept) else uiString(R.string.work_accepted_undo_available, after.accepted)
                 }else request.review=after
             }catch(cancel:CancellationException){throw cancel}
-            catch(e:Exception){request.error=e.localizedMessage?.take(180) ?: "无法应用修改"}
+            catch(e:Exception){request.error=e.localizedMessage?.let(::workError)?.take(180) ?: uiString(R.string.work_could_not_apply_edit)}
             finally{request.running=false}
         }
     }
@@ -174,7 +174,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
                     })
                     notice.isNotBlank()->Row(Modifier.padding(start=14.dp),verticalAlignment=Alignment.CenterVertically){
                         Text(notice,Modifier.weight(1f),style=workspaceBody())
-                        ActionIcon("close","关闭提示"){notice=""}
+                        ActionIcon("close",uiString(R.string.work_dismiss_tip)){notice=""}
                     }
                     else->Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
                         for(action in SelectionAction.entries){
@@ -186,7 +186,7 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
                                     SelectionAction.Refactor->"skill"
                                 },17)
                                 Spacer(Modifier.width(6.dp))
-                                Text(action.label,maxLines=1,style=workspaceBody())
+                                Text(workSelection(action),maxLines=1,style=workspaceBody())
                             }
                         }
                     }
@@ -205,10 +205,10 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
         val focus=remember { FocusRequester() }
         LaunchedEffect(focus){focus.requestFocus()}
         Row(Modifier.fillMaxWidth().padding(start=4.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
-            ActionIcon("close","取消修改",onClick=close)
+            ActionIcon("close",uiString(R.string.work_cancel_edit),onClick=close)
             AideInput(session.instruction,{session.instruction=it.take(2000)},Modifier.weight(1f).focusRequester(focus),
-                hint="描述如何修改选区",maxLines=3)
-            WorkbenchIcon("send","生成修改",session.instruction.isNotBlank() && !busy,true,run)
+                hint=uiString(R.string.work_how_should_the_selection_change),maxLines=3)
+            WorkbenchIcon("send",uiString(R.string.work_generate_edit),session.instruction.isNotBlank() && !busy,true,run)
         }
         return
     }
@@ -216,16 +216,16 @@ private class SelectionSession(val target:CodeSelection,val action:SelectionActi
         Row(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
             Glyph("skill",17,tint=colors.primary)
             Spacer(Modifier.width(6.dp))
-            Text(if(session.running)"正在"+session.action.label+"选区…" else "选区"+session.action.label,
+            Text(if(session.running)uiString(R.string.work_selection, workSelection(session.action)) else uiString(R.string.work_selection_action, workSelection(session.action)),
                 Modifier.weight(1f),style=workspaceBody(),color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
-            if(session.running)ActionIcon("stop","停止生成",onClick=close)
+            if(session.running)ActionIcon("stop",uiString(R.string.work_stop_generation),onClick=close)
             else {
                 if(session.error.isNotEmpty()){
-                    if(session.action==SelectionAction.Edit)WorkbenchButton({session.error=""}){Text("改要求")}
-                    ActionIcon("model","配置选区模型",onClick=settings)
-                    WorkbenchButton(run,enabled=!busy){Text("重试")}
-                }else if(explain)WorkbenchButton(follow,enabled=!busy){Text("继续追问")}
-                ActionIcon("close","关闭选区助手",onClick=close)
+                    if(session.action==SelectionAction.Edit)WorkbenchButton({session.error=""}){Text(uiString(R.string.work_edit_request))}
+                    ActionIcon("model",uiString(R.string.work_selection_model),onClick=settings)
+                    WorkbenchButton(run,enabled=!busy){Text(uiString(R.string.work_retry))}
+                }else if(explain)WorkbenchButton(follow,enabled=!busy){Text(uiString(R.string.work_follow_up))}
+                ActionIcon("close",uiString(R.string.work_close_selection_assistant),onClick=close)
             }
         }
         if(session.error.isNotEmpty())Text(session.error,Modifier.padding(start=14.dp,end=14.dp,bottom=12.dp),

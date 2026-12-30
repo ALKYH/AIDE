@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
     var open by rememberSaveable(title){mutableStateOf(false)}
     SettingsCard {
         top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,onClick={open=!open},
-            modifier=Modifier.semantics {stateDescription=if(open)"已展开" else "已收起"},
+            modifier=Modifier.semantics {stateDescription=if(open)uiString(R.string.pref_expanded) else uiString(R.string.pref_collapsed)},
             startAction={Box(Modifier.padding(end=12.dp)){Glyph(icon,22)}},
             endActions={Glyph(if(open)"up" else "down",18)})
         PanelExpansion(open){Column(Modifier.fillMaxWidth(),content=content)}

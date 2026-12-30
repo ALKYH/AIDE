@@ -31,8 +31,8 @@ internal val LocalTokenPrefs=staticCompositionLocalOf<SharedPreferences?> {null}
 @Composable internal fun TokenAppearance(store:SharedPreferences){
     var enabled by pref(store,"chatTokenFlow","关")
     var reveal by remember {mutableStateOf(false)}
-    SettingsSection("可视化"){
-        SettingsSwitch("对话 Token 流",enabled=="开",summary="上行亮点表示预估未命中的输入，命中缓存的像素保持原亮度。"){
+    SettingsSection(uiString(R.string.pref_visualization)){
+        SettingsSwitch(uiString(R.string.pref_chat_token_flow),enabled=="开",summary=uiString(R.string.pref_brighter_upward_pixels_estimate_uncached_input)){
             reveal=it
             enabled=if(it)"开" else "关"
         }
@@ -68,38 +68,38 @@ internal val LocalTokenPrefs=staticCompositionLocalOf<SharedPreferences?> {null}
     Box(Modifier.padding(horizontal=16.dp,vertical=4.dp).fillMaxWidth().height(136.dp)
         .clip(RoundedCornerShape(18.dp)).background(colors.surface)
         .onGloballyPositioned {visible=it.boundsInWindow().height>0f}
-        .semantics {contentDescription="Token 流实时预览"}){
+        .semantics {contentDescription=uiString(R.string.pref_live_token_flow_preview)}){
         if(visible && LocalPanelActive.current)TokenLayer(null,style)
         Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(24.dp))
             .background(colors.surface.copy(alpha=.86f)).padding(horizontal=13.dp,vertical=7.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
             Glyph("up",15,tint=up)
-            Text("输入",style=MiuixTheme.textStyles.footnote1,color=colors.onSurface)
+            Text(uiString(R.string.pref_input),style=MiuixTheme.textStyles.footnote1,color=colors.onSurface)
             Spacer(Modifier.width(6.dp))
             Glyph("down",15,tint=down)
-            Text("输出",style=MiuixTheme.textStyles.footnote1,color=colors.onSurface)
+            Text(uiString(R.string.pref_output),style=MiuixTheme.textStyles.footnote1,color=colors.onSurface)
         }
-        Box(Modifier.align(Alignment.TopEnd)){ActionIcon("refresh","重置可视化参数",style!=TokenStyle()){style=TokenStyle()}}
+        Box(Modifier.align(Alignment.TopEnd)){ActionIcon("refresh",uiString(R.string.pref_reset_visualization),style!=TokenStyle()){style=TokenStyle()}}
     }
     var page by androidx.compose.runtime.saveable.rememberSaveable {mutableIntStateOf(0)}
-    top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf("像素样式","流量与速度"),page,
+    top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf(uiString(R.string.pref_pixels),uiString(R.string.pref_flow_and_speed)),page,
         onTabSelected={page=it;reveal()},modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),height=38.dp)
     PanelSwap(page,Modifier.fillMaxWidth(),direction={from,to->to-from}){shown->
         Column(Modifier.fillMaxWidth()){
             if(shown==0){
-                SettingSlider("像素大小",style.pitch,TokenStyle.sizes,{"$it dp"}){style=style.copy(pitch=it)}
-                SettingSlider("不透明度",style.opacity,TokenStyle.opacitySteps,{"${it*5}%"}){style=style.copy(opacity=it)}
-                SettingSlider("拖尾长度",style.tail,TokenStyle.lengths,{"$it 格"}){style=style.copy(tail=it)}
+                SettingSlider(uiString(R.string.pref_pixel_size),style.pitch,TokenStyle.sizes,{"$it dp"}){style=style.copy(pitch=it)}
+                SettingSlider(uiString(R.string.pref_opacity),style.opacity,TokenStyle.opacitySteps,{"${it*5}%"}){style=style.copy(opacity=it)}
+                SettingSlider(uiString(R.string.pref_trail_length),style.tail,TokenStyle.lengths,{uiString(R.string.pref_cells, it)}){style=style.copy(tail=it)}
             }else{
-                SettingSlider("流动速度",style.rate,TokenStyle.rates,{"${it/10}.${it%10}×"}){style=style.copy(rate=it)}
-                SettingSlider("流量刻度",style.bitShare,TokenStyle.blend,{
+                SettingSlider(uiString(R.string.pref_speed),style.rate,TokenStyle.rates,{"${it/10}.${it%10}×"}){style=style.copy(rate=it)}
+                SettingSlider(uiString(R.string.pref_scale),style.bitShare,TokenStyle.blend,{
                     when(it){
-                        0->"估算 Token"
-                        10->"实际 bit"
+                        0->uiString(R.string.pref_estimated_tokens)
+                        10->uiString(R.string.pref_actual_bits)
                         else->"${100-it*10}% Token · ${it*10}% bit"
                     }
                 }){style=style.copy(bitShare=it)}
-                Text("最左按估算 Token 数，最右按请求与响应正文的实际位数。Codex 统计与引擎之间的读写量。高流量会合并显示。高亮比例依据模型返回的缓存用量估算。",
+                Text(uiString(R.string.pref_slide_from_estimated_tokens_to_actual),
                     Modifier.padding(start=16.dp,end=16.dp,bottom=14.dp),style=MiuixTheme.textStyles.footnote1,
                     color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }

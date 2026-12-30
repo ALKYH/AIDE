@@ -57,19 +57,19 @@ internal class PreviewFiles(private val ws:Workspace){
     LaunchedEffect(ws,path,night){
         try{
             document=withContext(Dispatchers.IO){
-                require(!ws.isDeviceProject && ws.file(path)==File(ws.root.canonicalFile,path)){"请选择项目内的文件"}
+                require(!ws.isDeviceProject && ws.file(path)==File(ws.root.canonicalFile,path)){uiString(R.string.extra_chatfilepreview_project)}
                 val source=ws.readSource(path)
                 when(kind){
                     PreviewKind.HTML->HtmlPreview(ws,path,source)
                     PreviewKind.Layout->readLayoutPreview(ws,path,source,night)
-                    null->throw IllegalArgumentException("仅支持 HTML 和 Android 布局 XML")
+                    null->throw IllegalArgumentException(uiString(R.string.extra_chatfilepreview_unsupported))
                 }
             }
         }catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.localizedMessage ?: "无法读取文件"}
+        catch(e:Exception){error=e.localizedMessage ?: uiString(R.string.extra_chatfilepreview_read)}
     }
     val height=(LocalWindowInfo.current.containerDpSize.height*.58f).coerceAtMost(680.dp)
-    WorkspaceDialog(close,"静态预览",text={
+    WorkspaceDialog(close,uiString(R.string.extra_chatfilepreview_title),text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text(path,style=workspaceBody(),maxLines=2,overflow=TextOverflow.Ellipsis)
             Box(Modifier.fillMaxWidth().height(height).clip(workspaceShape()).background(workspacePaper()),
@@ -77,18 +77,18 @@ internal class PreviewFiles(private val ws:Workspace){
                 val current=document
                 val failure=error
                 when{
-                    failure!=null->WorkspaceEmpty("code","无法预览",failure.take(160))
+                    failure!=null->WorkspaceEmpty("code",uiString(R.string.extra_chatfilepreview_unavailable),failure.take(160))
                     current==null->top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth(.5f))
                     else->key(current){
                         AndroidView(modifier=Modifier.fillMaxSize(),factory={context->
                             try{current.create(context){if(document===current)error=it}}
-                            catch(e:Exception){error=e.localizedMessage ?: "渲染失败";View(context)}
+                            catch(e:Exception){error=e.localizedMessage ?: uiString(R.string.extra_chatfilepreview_render);View(context)}
                         },onRelease={view->if(view is WebView)view.destroy()})
                     }
                 }
             }
-            Text(if(kind==PreviewKind.HTML)"仅显示本地内容，已禁用脚本和网络" else "仅模拟布局，不运行项目代码",
+            Text(if(kind==PreviewKind.HTML)uiString(R.string.extra_chatfilepreview_local) else uiString(R.string.extra_chatfilepreview_layout),
                 style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    },confirmButton={WorkbenchButton(close){Text("关闭")}})
+    },confirmButton={WorkbenchButton(close){Text(uiString(R.string.extra_chatfilepreview_close))}})
 }

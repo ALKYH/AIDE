@@ -27,7 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
 
-private val screenOptions=listOf(RailOption("主屏","device"),RailOption("虚拟屏","tiles"))
+internal val screenOptions=listOf(RailOption("主屏","device"),RailOption("虚拟屏","tiles"))
 
 internal fun phoneOverlayAllowed(context:Context)=runCatching {Settings.canDrawOverlays(context)}.getOrDefault(false)
 
@@ -65,7 +65,7 @@ internal fun openPhoneOverlaySettings(context:Context,launch:(Intent)->Unit):Boo
     val configured=address.isNotBlank() && model!=offlineModel && model.isNotBlank()
     var realtime by pref(settings,"phone.realtime.$provider","off")
     var liveModel by pref(settings,"phone.liveModel.$provider","gpt-realtime-2.1")
-    val service=if(configured)(if(realtime=="on")liveModel else model)+" · "+address.toUri().host.orEmpty() else "本机快捷操作"
+    val service=if(configured)(if(realtime=="on")liveModel else model)+" · "+address.toUri().host.orEmpty() else uiString(R.string.pref_local_shortcuts)
     fun refresh(){
         overlay=phoneOverlayAllowed(context)
         microphone=hasMicrophonePermission(context)
@@ -78,7 +78,7 @@ internal fun openPhoneOverlaySettings(context:Context,launch:(Intent)->Unit):Boo
         val received=Shizuku.OnBinderReceivedListener {refresh()}
         val died=Shizuku.OnBinderDeadListener {refresh()}
         val grant=Shizuku.OnRequestPermissionResultListener {code,result->
-            if(code==4271){refresh();note=if(result==0)"" else "请在 Shizuku 中允许 AIDE"}
+            if(code==4271){refresh();note=if(result==0)"" else uiString(R.string.pref_allow_aide_in_shizuku_341)}
         }
         lifecycle.addObserver(resume)
         Shizuku.addBinderReceivedListenerSticky(received)
@@ -95,120 +95,121 @@ internal fun openPhoneOverlaySettings(context:Context,launch:(Intent)->Unit):Boo
     val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
         microphone=it
         voice=if(it)"on" else "off"
-        note=if(it)"" else "未允许麦克风，仍可使用键盘"
+        note=if(it)"" else uiString(R.string.pref_microphone_unavailable_keyboard_input_still_works)
     }
     val active=phoneChannel(channel,broker,accessReady)
     val ready=access!=phoneOff && active!=null && overlay
     val canUseVirtual=Build.VERSION.SDK_INT>=34
     val usesImage=(!virtual && share=="on") ||
-        (canUseVirtual && windowVision=="on" && (virtual || active=="无障碍"))
+        (canUseVirtual && windowVision=="on" && (virtual || accessReady))
     fun system(intent:Intent){
         note=""
-        runCatching {context.startActivity(intent)}.onFailure {note="请在系统设置中手动授权"}
+        runCatching {context.startActivity(intent)}.onFailure {note=uiString(R.string.pref_grant_access_in_system_settings)}
     }
-    SettingsSection("操作屏幕"){
+    SettingsSection(uiString(R.string.pref_display)){
+        SettingsInfo(uiString(R.string.pref_task_display),uiString(R.string.pref_default_for_manual_tasks_and_approval))
         if(canUseVirtual)SettingsForm {
-            OptionRail(screenOptions,screen){screen=it;note=""}
+            PreferenceRail(screenOptions,screen){screen=it;note=""}
             PanelSwap(virtual){side->
-                Text(if(side)"在独立屏幕上运行，尽量不打扰主屏。应用数据和账号仍然共享。锁屏或任务冲突时暂停。"
-                    else "在当前屏幕上操作，可通过悬浮窗随时查看或停止。",
+                Text(if(side)uiString(R.string.pref_runs_separately_but_shares_app_data)
+                    else uiString(R.string.pref_use_this_display_view_or_stop),
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }else if(virtual)SettingsAction("切回主屏","当前系统不支持虚拟屏，需要 Android 14 或更高版本。"){screen="主屏"}
-        else SettingsInfo("主屏","虚拟屏需要 Android 14 或更高版本。","device")
+        }else if(virtual)SettingsAction(uiString(R.string.pref_switch_to_main_display),uiString(R.string.pref_virtual_displays_require_android_14_or)){screen="主屏"}
+        else SettingsInfo(uiString(R.string.pref_main_display),uiString(R.string.pref_android_14_or_later_required_for),"device")
     }
-    SettingsSection("手机操作"){
-        SettingsChoice("访问权限",listOf(phoneOff,phoneWatch,phoneControl),access,
-            if(virtual)"虚拟屏需要选择「允许操作」。模型会收到副屏控件文字和位置。"
-            else "模型任务会发送控件文字和位置。\n允许操作后可自动跨应用操作。"){value->
+    SettingsSection(uiString(R.string.pref_phone_control)){
+        SettingsChoice(uiString(R.string.pref_access),listOf(phoneOff,phoneWatch,phoneControl),access,
+            if(virtual)uiString(R.string.pref_choose_allow_actions_for_a_virtual)
+            else uiString(R.string.pref_control_labels_and_positions_are_sent),optionLabel=::prefLabel){value->
             settings.setPhoneAccess(value)
             note=""
         }
-        SettingsLink("model","模型服务",service){go("模型服务")}
+        SettingsLink("model",uiString(R.string.pref_model_services),service){go("模型服务")}
         PanelExpansion(!virtual){Column {
             var notePackage by pref(settings,NoteTargets.preference,"")
             val editors by produceState<List<SkyTarget>>(emptyList(),context){
                 value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){NoteTargets.apps(context,true)}
             }
-            val names=listOf("自动识别")+editors.map {it.label}
-            SettingsChoice("图文笔记应用",names,names[editors.indexOfFirst {it.pkg==notePackage}+1],
-                "使用系统浏览器和已安装的笔记应用，需要无障碍和悬浮窗。可在目标里指定笔记应用。"){
+            val names=listOf(uiString(R.string.pref_detect_automatically))+editors.map {it.label}
+            SettingsChoice(uiString(R.string.pref_notes_app),names,names[editors.indexOfFirst {it.pkg==notePackage}+1],
+                uiString(R.string.pref_uses_the_system_browser_and_an)){
                 notePackage=editors.getOrNull(names.indexOf(it)-1)?.pkg.orEmpty()
             }
-            SettingsInfo("网页资料与笔记","搜索关键词会发给搜索引擎，公开网页摘录交给当前模型。操作会覆盖剪贴板，图片经系统分享交给笔记应用，保存位置和同步由该应用决定。说“生成 AIDE 笔记”可仅在应用内整理。")
+            SettingsInfo(uiString(R.string.pref_web_research_and_notes),uiString(R.string.pref_queries_go_to_the_search_provider))
         }}
     }
-    SettingsSection("设备授权"){
+    SettingsSection(uiString(R.string.pref_device_access)){
         val channels=if(virtual && channel!="无障碍")listOf("自动","Shizuku","Root")
             else listOf("自动","Shizuku","无障碍","Root")
-        SettingsChoice("操作通道",channels,channel,
+        SettingsChoice(uiString(R.string.pref_control_method),channels,channel,
             if(virtual)when {
-                channel=="无障碍"->"无障碍无法单独创建虚拟屏，请改选自动、Shizuku 或 Root。"
-                channel=="Root"->"使用 Root 通道。首次运行可能需要在 Root 管理器中授权。"
-                rootBroker->"当前 Shizuku 以 Root 运行，请手动改选 Root。"
+                channel=="无障碍"->uiString(R.string.pref_accessibility_alone_cannot_create_a_virtual)
+                channel=="Root"->uiString(R.string.pref_first_use_may_require_root_manager)
+                rootBroker->uiString(R.string.pref_shizuku_is_running_as_root_select)
                 broker->DeviceAccess.brokerStatus()
-                else->"需要 Shizuku 或 Root。自动模式不会主动申请 Root。"
+                else->uiString(R.string.pref_requires_shizuku_or_root_automatic_never)
             }else when(active){
-                "Root"->"优先使用 Root Shizuku / Sui。仅用 su 时速度较慢，需管理器授权"
-                "Shizuku"->"Shizuku / Sui 已就绪"
-                "无障碍"->"无障碍已就绪"
-                else->"选择一种通道即可，自动优先使用 Shizuku"
-            }){channel=it;note=""}
+                "Root"->uiString(R.string.pref_prefers_root_shizuku_or_sui_using)
+                "Shizuku"->uiString(R.string.pref_shizuku_sui_ready)
+                "无障碍"->uiString(R.string.pref_accessibility_ready)
+                else->uiString(R.string.pref_choose_one_method_automatic_prefers_shizuku)
+            },optionLabel=::prefLabel){channel=it;note=""}
         val needsBroker=if(virtual)channel in listOf("自动","Shizuku") ||
             channel=="Root" && runCatching {Shizuku.pingBinder()}.getOrDefault(false) else channel!="无障碍" && active==null
-        if(needsBroker && !broker)SettingsAction("授权 Shizuku",DeviceAccess.brokerStatus()){
+        if(needsBroker && !broker)SettingsAction(uiString(R.string.pref_authorize_shizuku),DeviceAccess.brokerStatus()){
             note=""
             runCatching {
                 if(!Shizuku.pingBinder())system(context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                    ?: error("请先启动 Shizuku 或 Sui"))
+                    ?: error(uiString(R.string.pref_start_shizuku_or_sui)))
                 else Shizuku.requestPermission(4271)
-            }.onFailure {note="请先启动 Shizuku 或 Sui，并授权 AIDE"}
+            }.onFailure {note=uiString(R.string.pref_start_shizuku_or_sui_and_authorize)}
         }
         if(virtual || (channel!="Shizuku" && active==null))SettingsLink("device",
-            if(accessReady)"无障碍服务" else "开启无障碍",
+            if(accessReady)uiString(R.string.pref_accessibility_service) else uiString(R.string.pref_enable_accessibility),
             if(virtual){
-                if(accessReady)"已连接 · 用于读取和操作副屏控件" else "虚拟屏还需要开启 AIDE 无障碍服务"
-            }else "通过系统无障碍服务操作控件"){
+                if(accessReady)uiString(R.string.pref_connected_reads_and_controls_the_virtual) else uiString(R.string.pref_enable_aide_accessibility_for_the_virtual)
+            }else uiString(R.string.pref_use_android_accessibility_to_control_the)){
             system(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        SettingsLink("tiles",if(virtual)"虚拟屏悬浮窗" else "悬浮窗",if(virtual){
-            if(overlay)"已允许 · 仅从工具卡片手动打开" else "可选授权 · 在其他应用上方预览和接管虚拟屏"
-        }else if(overlay)"已允许" else "允许在其他应用上层显示"){
-            note=if(openPhoneOverlaySettings(context,context::startActivity))"" else "请在系统设置中允许 AIDE 显示悬浮窗"
+        SettingsLink("tiles",if(virtual)uiString(R.string.pref_virtual_display_overlay) else uiString(R.string.pref_overlay),if(virtual){
+            if(overlay)uiString(R.string.pref_allowed_open_manually_from_the_tool) else uiString(R.string.pref_optional_preview_and_control_the_virtual)
+        }else if(overlay)uiString(R.string.pref_allowed) else uiString(R.string.pref_display_over_other_apps_383)){
+            note=if(openPhoneOverlaySettings(context,context::startActivity))"" else uiString(R.string.pref_allow_aide_to_display_overlays_in)
         }
-        if(note.isNotEmpty())SettingsInfo("授权提示",note)
+        if(note.isNotEmpty())SettingsInfo(uiString(R.string.pref_permission_prompt),note)
     }
-    SettingsSection("会话"){
+    SettingsSection(uiString(R.string.pref_session)){
         PanelExpansion(!virtual){Column {
-            SettingsSwitch("悬浮窗语音",voice=="on" && microphone,summary="点按麦克风听写指令"){on->
+            SettingsSwitch(uiString(R.string.pref_overlay_voice_input),voice=="on" && microphone,summary=uiString(R.string.pref_tap_the_microphone_to_dictate)){on->
                 if(!on){voice="off";interrupt="off"}
                 else if(hasMicrophonePermission(context)){microphone=true;voice="on"}
                 else mic.launch(Manifest.permission.RECORD_AUDIO)
             }
             if(voice=="on" && microphone){
                 if(SpeechOptions(context).preferred==SpeechEngine.Vosk)
-                    SettingsSwitch("说话打断",interrupt=="on",summary="执行时使用本机麦克风监听"){interrupt=if(it)"on" else "off"}
-                else SettingsLink("mic","语音识别","使用本地 Vosk 可开启说话打断"){go("语音识别")}
+                    SettingsSwitch(uiString(R.string.pref_interrupt_by_speaking),interrupt=="on",summary=uiString(R.string.pref_listen_through_the_microphone_while_running)){interrupt=if(it)"on" else "off"}
+                else SettingsLink("mic",uiString(R.string.pref_speech_recognition),uiString(R.string.pref_local_vosk_required_for_voice_interruption)){go("语音识别")}
             }
         }}
-        if(canUseVirtual && (virtual || ((active=="无障碍" || channel=="无障碍") && share!="on"))){
-            SettingsSwitch("窗口视觉兜底",windowVision=="on",summary="控件不足时，将当前应用的窗口截图发给模型。遮挡输入框和键盘，画布内容仍可见。无控件点击默认逐次确认。"){
+        if(canUseVirtual && (virtual || share!="on")){
+            SettingsSwitch(uiString(R.string.pref_window_screenshot_fallback),windowVision=="on",summary=uiString(R.string.pref_send_a_screenshot_to_the_model)){
                 windowVision=if(it)"on" else "off"
                 if(!it)canvasClick="off"
             }
-            if(windowVision=="on")SettingsSwitch("自动标记画布",canvasClick=="on",summary="仅按明确指令在绘图工具中给唯一可识别的空心图形中心点一次。会修改画布，其他无控件点击仍需确认。"){
+            if(windowVision=="on")SettingsSwitch(uiString(R.string.pref_mark_canvas_automatically),canvasClick=="on",summary=uiString(R.string.pref_only_when_asked_tap_the_center)){
                 canvasClick=if(it)"on" else "off"
             }
         }
-        if(!virtual)SettingsSwitch("共享屏幕画面",share=="on",summary=if(share=="on")"每次会话由系统确认，模型可接收截图" else "默认读取控件。开启后使用系统屏幕共享"){on->
+        if(!virtual)SettingsSwitch(uiString(R.string.pref_share_screen_images),share=="on",summary=if(share=="on")uiString(R.string.pref_prefer_sending_only_the_target_window) else uiString(R.string.pref_use_controls_by_default_enable_for)){on->
             share=if(on)"on" else "off"
         }
-        SettingsAction(if(advanced)"收起执行偏好" else "执行偏好",if(configured)"多步规划、快捷点击和实时连接" else "多步规划与快捷点击"){advanced=!advanced}
+        SettingsAction(if(advanced)uiString(R.string.pref_collapse_execution_settings) else uiString(R.string.pref_execution_settings),if(configured)uiString(R.string.pref_multi_step_planning_quick_taps_and) else uiString(R.string.pref_planning_and_quick_taps)){advanced=!advanced}
         PanelExpansion(advanced){Column {
             var plans by pref(settings,"phone.plan","on")
             var quick by pref(settings,"phone.quick","on")
-            SettingsSwitch("多步规划",plans=="on",summary="边规划边执行，自动核验搜索、列表滚动和标签切换"){plans=if(it)"on" else "off"}
-            SettingsSwitch("本地快捷点击",quick=="on"){quick=if(it)"on" else "off"}
+            SettingsSwitch(uiString(R.string.pref_multi_step_planning),plans=="on",summary=uiString(R.string.pref_execute_while_planning_and_verify_searches)){plans=if(it)"on" else "off"}
+            SettingsSwitch(uiString(R.string.pref_local_quick_taps),quick=="on"){quick=if(it)"on" else "off"}
             if(configured){
                 val capabilities by pref(settings,"modelCapabilities."+chatDigest(address),"{}")
                 val low=remember(capabilities,model){runCatching {
@@ -217,35 +218,35 @@ internal fun openPhoneOverlaySettings(context:Context,launch:(Intent)->Unit):Boo
                 }.getOrDefault(false)}
                 var speed by pref(settings,"phone.low."+chatDigest("$engine:$address:$model"),"off")
                 if(low && realtime!="on"){
-                    SettingsSwitch("优先响应速度",speed=="on"){speed=if(it)"on" else "off"}
+                    SettingsSwitch(uiString(R.string.pref_prefer_speed),speed=="on"){speed=if(it)"on" else "off"}
                 }
-                SettingsSwitch("实时视觉连接",realtime=="on",summary="不可用时自动改用当前对话模型"){realtime=if(it)"on" else "off"}
-                if(realtime=="on")SettingsForm {Field(liveModel,{liveModel=it.take(128)},"实时模型 ID")}
+                SettingsSwitch(uiString(R.string.pref_live_vision_connection),realtime=="on",summary=uiString(R.string.pref_fall_back_to_the_chat_model)){realtime=if(it)"on" else "off"}
+                if(realtime=="on")SettingsForm {Field(liveModel,{liveModel=it.take(128)},uiString(R.string.pref_live_model_id))}
                 key(provider,model,liveModel,realtime,speed,virtual,usesImage){
                     val host=LocalActivity.current as ComponentActivity
                     val scope=rememberCoroutineScope()
                     var testing by remember {mutableStateOf(false)}
                     var result by remember {mutableStateOf("")}
-                    SettingsAction(if(testing)"正在验证…" else "测试模型连接",result.ifBlank {if(usesImage)"使用测试图验证读图和工具调用" else "使用模拟控件验证工具调用，不发送截图"},!testing){
+                    SettingsAction(if(testing)uiString(R.string.pref_verifying) else uiString(R.string.pref_test_model_connection),result.ifBlank {if(usesImage)uiString(R.string.pref_verify_vision_and_tools_using_a) else uiString(R.string.pref_test_tools_with_simulated_controls_without)},!testing){
                         testing=true
                         scope.launch {
                             try {
                                 val token=ViewModelProvider(host)[ModelSession::class.java].key(context,address)
                                 result=checkSkyApi(context,ModelEngine.valueOf(engine),address,model,token,
                                     low && speed=="on",liveModel.trim().takeIf {realtime=="on"},!usesImage)
-                            }catch(e:TimeoutCancellationException){result="验证超时"}
+                            }catch(e:TimeoutCancellationException){result=uiString(R.string.pref_verification_timed_out)}
                             catch(e:CancellationException){throw e}
-                            catch(e:Exception){result=skyFailure(e,"连接失败")}
+                            catch(e:Exception){result=skyFailure(e,uiString(R.string.pref_connection_failed))}
                             finally {testing=false}
                         }
                     }
                 }
             }
         }}
-        if(virtual)SettingsInfo("查看与接管","默认在后台运行，无需共享主屏。展开工具卡片可预览、接管或停止。也可打开悬浮窗，点按放大后操作。","chat")
+        if(virtual)SettingsInfo(uiString(R.string.pref_preview_and_control),uiString(R.string.pref_runs_in_the_background_without_sharing),"chat")
         else {
-            SettingsInfo("停止操作","长按浮标或点击通知中的停止。空闲 4 分钟自动结束。")
-            if(start!=null)SettingsAction("启动悬浮窗",enabled=ready,click=start)
+            SettingsInfo(uiString(R.string.pref_stop_actions),uiString(R.string.pref_hold_the_floating_button_or_tap))
+            if(start!=null)SettingsAction(uiString(R.string.pref_start_overlay),enabled=ready,click=start)
         }
     }
 }

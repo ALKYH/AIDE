@@ -1,5 +1,9 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowKind
+import com.alky.aide.engine.FlowNode
+import com.alky.aide.engine.FlowSpec
+
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.*
@@ -124,6 +128,66 @@ class FlowConversationTest {
         node(hasText(title)).performClick()
         ui.waitUntil(8000) { prefs.getString("chatThread", null) == id }
         assertTrue("已补充一句" in prefs.getString("chat", "").orEmpty())
+    }
+
+    @Test fun createAndRunFromAnExistingChat() {
+        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("flowChatProbe")=="yes")
+        check(!prefs.contains("url") && !prefs.contains("chat") && shelf.ids().isEmpty())
+        val tls=HttpsURLConnection.getDefaultSSLSocketFactory()
+        val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(HandshakeCertificates.Builder()
+                .addTrustedCertificate(cert.certificate).build().sslSocketFactory())
+            MockWebServer().use { server ->
+                server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false)
+                val messages=listOf(call(createFlowTool,JSONObject().put("spec",generated)))+
+                    listOf("已保存流程","材料齐全","YES","第一版","已复核两次","周报已整理").map {msg("assistant",it)}
+                for(message in messages)server.enqueue(MockResponse().setBody(JSONObject()
+                    .put("choices",JSONArray().put(JSONObject().put("message",message))).toString()))
+                server.start()
+                val thread=java.util.UUID.randomUUID().toString()
+                val other=shelf.create(FlowSpec("之前的流程",listOf(FlowNode(prompt="不应执行"))),thread)
+                prefs.edit().putString("url",server.url("/v1").toString()).putString("model","fixture")
+                    .putString("chatModel","fixture").putString("modelEngine",ModelEngine.Native.name)
+                    .putString("chatSuggestions","关").putString("taskAlerts","关").putBoolean("execution.auto",true)
+                    .putString("chatThread",thread).putString("chat",initialText).commit()
+                context.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
+                ActivityScenario.launch<Studio>(Intent(context,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
+                    type(composer,"把刚才的步骤创建为工作流。"+idea)
+                    node(hasContentDescription("发送") and isEnabled()).performClick()
+                    node(hasText("查看工作流")).assertExists()
+                    val id=shelf.ids().single {shelf.title(it)==title}
+                    val flow=checkNotNull(shelf.get(id))
+                    assertEquals(thread,flow.thread)
+                    assertEquals("off",flow.schedule.kind)
+                    assertNull(flow.report)
+                    node(hasText("运行") and isEnabled()).performClick()
+                    ui.waitUntil(60000){shelf.get(id)?.report?.state in setOf("success","failed","stopped")}
+                    val report=checkNotNull(shelf.get(id)?.report)
+                    assertEquals(report.toString(),"success",report.state)
+                    assertEquals(5,report.sent)
+                    assertNull(shelf.get(other)?.report)
+                    assertEquals(thread,prefs.getString("chatThread",null))
+                    assertEquals("",shelf.text(id))
+                    assertTrue(shelf.text(thread).let {it.startsWith(initialText) && "周报已整理" in it && "询问缺失项目" !in it})
+                    assertFalse(prefs.contains("workflow.name.$thread"))
+                    assertEquals(messages.size,server.requestCount)
+                    for(index in messages.indices){
+                        val request=JSONObject(checkNotNull(server.takeRequest(3,TimeUnit.SECONDS)).body.readUtf8())
+                        assertEquals(index<2,createFlowTool in request.optJSONArray("tools")?.toString().orEmpty())
+                    }
+                    node(hasContentDescription("工作流") or hasText("工作流")).performClick()
+                    node(hasText("执行完成")).assertExists()
+                    node(hasContentDescription("新建步骤")).performClick()
+                    node(hasText("卡片")).assertExists()
+                    node(hasTextExactly("条件")).performClick()
+                    node(hasText("循环次数")).performClick()
+                    node(hasText("添加") and isEnabled()).performClick()
+                    ui.waitUntil(5000){shelf.get(id)?.spec?.steps?.last()?.kind==FlowKind.Loop}
+                    assertEquals(thread,shelf.get(id)?.thread)
+                }
+            }
+        } finally { HttpsURLConnection.setDefaultSSLSocketFactory(tls) }
     }
 
     @Test fun generatedFlowEditsRoutesAndContinuesInAnOrdinaryChat() {

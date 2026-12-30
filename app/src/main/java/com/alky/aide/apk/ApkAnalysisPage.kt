@@ -65,7 +65,7 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
                         requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).use {dst->src.copyTo(dst)}
                     }
                 }
-                exportMessage="ZIP 已导出"
+                exportMessage=uiString(R.string.extra_apkanalysispage_zip)
             }catch(e:Exception){error=e.localizedMessage.orEmpty()}finally{exporting=false}
         }
     }
@@ -79,11 +79,11 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
         }
     }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->
-        if(ok)submit() else error="运行 JADX 需要 Termux 命令权限。包信息仍可查看。"
+        if(ok)submit() else error=uiString(R.string.extra_apkanalysispage_jadx_grant)
     }
     fun run(){
         val installed=try{context.packageManager.getPackageInfo("com.termux",0);true}catch(_:PackageManager.NameNotFoundException){false}
-        if(!installed){error="运行分析需要 Termux，可在设置的开发环境中安装";return}
+        if(!installed){error=uiString(R.string.extra_apkanalysispage_jadx_install);return}
         if(context.checkSelfPermission(termuxPermission)==PackageManager.PERMISSION_GRANTED)submit() else permission.launch(termuxPermission)
     }
     LaunchedEffect(ws){
@@ -101,20 +101,20 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
         if(state=="running"){
             val remaining=prefs.getLong("analysisStart",0)+16*60_000L-System.currentTimeMillis()
             delay(remaining.coerceAtLeast(0))
-            if(prefs.getString("analysisState","")=="running")prefs.edit {putString("analysisState","failed");putString("analysisMessage","等待 Termux 超时，请检查环境并重试")}
+            if(prefs.getString("analysisState","")=="running")prefs.edit {putString("analysisState","failed");putString("analysisMessage",uiString(R.string.extra_apkanalysispage_timeout))}
         }
     }
     LaunchedEffect(path,state){
         lines=emptyList()
         if(path.isNotBlank())lines=withContext(Dispatchers.IO){
-            if(path in setOf("/jadx.log","/baksmali.log"))return@withContext ws.analysisLog(path=="/baksmali.log").takeIf {it.isFile}?.readLines().orEmpty().ifEmpty {listOf("没有诊断日志")}
+            if(path in setOf("/jadx.log","/baksmali.log"))return@withContext ws.analysisLog(path=="/baksmali.log").takeIf {it.isFile}?.readLines().orEmpty().ifEmpty {listOf(uiString(R.string.extra_apkanalysispage_logs_empty))}
             if(raw)return@withContext runCatching {ws.archivePreview(path)}.getOrElse {listOf(it.message.orEmpty())}
             runCatching {ZipFile(ws.analysisResult(smali)).use {zip->
-                val entry=requireNotNull(zip.getEntry(path));require(entry.size in 0..2_097_152){"文件超过 2 MiB 预览上限"}
+                val entry=requireNotNull(zip.getEntry(path));require(entry.size in 0..2_097_152){uiString(R.string.extra_apkanalysispage_limit)}
                 val bytes=ByteArray(entry.size.toInt())
-                java.io.DataInputStream(zip.getInputStream(entry)).use {it.readFully(bytes);require(it.read()==-1){"文件长度不匹配"}}
+                java.io.DataInputStream(zip.getInputStream(entry)).use {it.readFully(bytes);require(it.read()==-1){uiString(R.string.extra_apkanalysispage_mismatch)}}
                 bytes.toString(Charsets.UTF_8).lineSequence().take(30001).map {it.take(8000)}.toList().let {
-                    if(it.size>30000)it.take(30000)+"… 已显示前 30000 行" else it
+                    if(it.size>30000)it.take(30000)+uiString(R.string.extra_apkanalysispage_truncated) else it
                 }
             }}.getOrElse {listOf(it.message.orEmpty())}
         }
@@ -125,16 +125,22 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal=WorkbenchGutter,vertical=WorkbenchGap),
             verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
-                if(path.isNotEmpty())ActionIcon("back","返回文件列表"){path=""}
-                Text(if(path.isEmpty())"APK 工作区" else path.substringAfterLast('/'),Modifier.weight(1f),maxLines=1,
+                if(path.isNotEmpty())ActionIcon("back",uiString(R.string.extra_apkanalysispage_back)){path=""}
+                Text(if(path.isEmpty())uiString(R.string.extra_apkanalysispage_workspace) else path.substringAfterLast('/'),Modifier.weight(1f),maxLines=1,
                     overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleLarge)
             }
             if(path.isNotEmpty()){
                 Text(path,maxLines=2,style=MaterialTheme.typography.labelSmall)
                 SelectionContainer {LazyColumn {items(lines.size){i->Text(lines[i].ifEmpty {" "},fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)}}}
             }else{
-                OptionRail(listOf(RailOption("包信息","info"),RailOption("反编译文件","code"),RailOption("Smali","term"),RailOption("包内文件","files")),tab){if(tab!=it){query="";exportMessage=""};tab=it}
-                if(preparing || state=="running"){LinearProgressIndicator(Modifier.fillMaxWidth());Text(if(preparing)"正在准备工具链" else if(kind=="smali")"baksmali 正在读取 DEX" else "JADX 正在分析 APK")}
+                val tabs=listOf(RailOption(uiString(R.string.extra_apkanalysispage_info),"info"),RailOption(uiString(R.string.extra_apkanalysispage_sources),"code"),RailOption("Smali","term"),RailOption(uiString(R.string.extra_apkanalysispage_contents),"files"))
+                val ids=listOf("包信息","反编译文件","Smali","包内文件")
+                OptionRail(tabs,tabs[ids.indexOf(tab).coerceAtLeast(0)].label){ label ->
+                    val id=ids[tabs.indexOfFirst {it.label==label}]
+                    if(tab!=id){query="";exportMessage=""}
+                    tab=id
+                }
+                if(preparing || state=="running"){LinearProgressIndicator(Modifier.fillMaxWidth());Text(if(preparing)uiString(R.string.extra_apkanalysispage_preparing) else if(kind=="smali")uiString(R.string.extra_apkanalysispage_dex) else uiString(R.string.extra_apkanalysispage_analyzing))}
                 val feedback=when(tab){
                     "反编译文件"->prefs.getString("javaResultMessage",if(kind=="java")message else "").orEmpty()
                     "Smali"->prefs.getString("smaliResultMessage",if(kind=="smali")message else "").orEmpty()
@@ -144,30 +150,30 @@ internal fun ApkAnalysisPage(ws:Workspace,title:String,foreground:Boolean,
                 if(feedback.isNotBlank() && state!="running")Text(feedback,maxLines=5,style=MaterialTheme.typography.bodySmall)
                 val analysisJob by pref(prefs,"analysisJob","")
                 if(analysisJob.isNotBlank() && state=="running" && !raw){
-                    TaskLog("分析日志",analysisJob,"",true){java.io.File(ws.transferDir(analysisJob),"jadx.log")}
+                    TaskLog(uiString(R.string.extra_apkanalysispage_logs),analysisJob,"",true){java.io.File(ws.transferDir(analysisJob),"jadx.log")}
                 }
                 if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-                if(error.contains("Termux"))WorkbenchButton(settings){Text("前往环境设置")}
+                if(error.contains("Termux"))WorkbenchButton(settings){Text(uiString(R.string.extra_apkanalysispage_settings))}
                 if(tab=="包信息"){
-                    WorkbenchButton(edit,emphasis=WorkbenchEmphasis.Secondary){Text("编辑与回编译")}
+                    WorkbenchButton(edit,emphasis=WorkbenchEmphasis.Secondary){Text(uiString(R.string.extra_apkanalysispage_edit))}
                     if(!preparing && state!="running")Row{
-                        WorkbenchButton({run()}){Text(if(files.isEmpty())"生成反编译文件" else "重新分析")}
-                        if(state in listOf("done","partial","failed"))WorkbenchButton({path=if(kind=="smali")"/baksmali.log" else "/jadx.log"}){Text("分析日志")}
+                        WorkbenchButton({run()}){Text(if(files.isEmpty())uiString(R.string.extra_apkanalysispage_decompile) else uiString(R.string.extra_apkanalysispage_repeat))}
+                        if(state in listOf("done","partial","failed"))WorkbenchButton({path=if(kind=="smali")"/baksmali.log" else "/jadx.log"}){Text(uiString(R.string.extra_apkanalysispage_logs))}
                     }
                     SelectionContainer {Text(report,Modifier.verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodySmall)}
                 }else{
-                    if(smali && files.isEmpty() && !preparing && state!="running")WorkbenchButton({run()},emphasis=WorkbenchEmphasis.Primary){Text("生成 Smali")}
-                    if(!raw && feedback.contains("部分条目"))WorkbenchButton({path=if(smali)"/baksmali.log" else "/jadx.log"}){Text("分析日志")}
-                    Field(query,{query=it},"搜索类名或资源路径")
+                    if(smali && files.isEmpty() && !preparing && state!="running")WorkbenchButton({run()},emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.extra_apkanalysispage_smali))}
+                    if(!raw && feedback.contains(uiString(R.string.extra_apkanalysispage_partial)))WorkbenchButton({path=if(smali)"/baksmali.log" else "/jadx.log"}){Text(uiString(R.string.extra_apkanalysispage_logs))}
+                    Field(query,{query=it},uiString(R.string.extra_apkanalysispage_search))
                     val shown=remember(files,query){files.filter {it.contains(query,true)}}
                     Row(verticalAlignment=Alignment.CenterVertically){
-                        Text("${shown.size} 个文件",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        Text(uiString(R.string.extra_apkanalysispage_files, shown.size),Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
                         if(exportMessage.isNotBlank())Text(exportMessage,style=MaterialTheme.typography.labelSmall)
                         if(!raw && files.isNotEmpty())WorkbenchButton({
                             exportSmali=smali
                             val suffix=if(smali)"smali" else "jadx"
                             export.launch(title.substringBefore(" · APK").replace('/','_')+"-$suffix.zip")
-                        },enabled=!exporting && !preparing && state!="running"){Text("导出 ZIP")}
+                        },enabled=!exporting && !preparing && state!="running"){Text(uiString(R.string.extra_apkanalysispage_export))}
                     }
                     LazyColumn {items(shown,key={it}){name->
                         ListItem(headlineContent={Text(name.substringAfterLast('/'))},

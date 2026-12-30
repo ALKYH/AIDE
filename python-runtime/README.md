@@ -1,24 +1,69 @@
 # AIDE CPython 组件
 
-独立的 Android APK，支持 arm64-v8a 与 x86_64，最低 API 29。AIDE 与组件需使用同一证书签名。没有启动图标。应用内可从系统文件选择器安装组件，也可以使用 Android 安装器直接安装。在「设置 → Python 沙箱」运行自检。
+独立安装的 Android 运行组件，包名 `com.alky.aide.python`，当前为 CPython `3.13.16-3`（versionCode 3）。支持 Android 10 及以上的 arm64-v8a 和 x86_64。安装后没有启动图标。AIDE 的内置 MicroPython 可单独使用。
 
-## 构建与分发
+- 想在对话里处理文件，请看[Python 文件访问、示例与限制](../docs/python-files.md)。
+- 想准备离线安装包，请先确认主应用和组件使用同一签名证书。主应用发布版、开发者自签版、调试版的组件通常不能混用。
 
-需要 JDK 25、Python 3.11+、SDK 37.2、NDK 28.2.13676358。设置 ANDROID_HOME，或为这个独立项目配置 local.properties。可通过 ANDROID_NDK_HOME 指定兼容的 NDK。从仓库根目录执行下列命令。
+## 安装与更新
 
-~~~shell
+1. 在 AIDE「设置 → Python 沙箱 → 扩展管理」检查设备架构和当前组件版本。用「下载并安装 CPython」或「更新至 CPython」在线安装。
+2. 离线时把已签名的对应架构 APK 拷到手机，点「从本地安装组件」或「从本地更新组件」。也可用 Android 系统安装器直接安装。按系统要求允许安装并确认。运行无需 Termux、Root 或在线下载解释器。
+3. 在「Python 沙箱」把运行引擎设为「自动」或「CPython」，执行自检。选择「MicroPython」时应用会忽略已装组件。需要卸载时从「管理组件」打开系统应用信息。
+4. 主应用仍可识别已安装且同签名的 `3.13.16-1` 和 `3.13.16-2`，这两个版本使用旧文件通道。应用内本地导入仅接受当前版本。安装新版组件前先更新主应用。
+
+下载目标为 GitHub 仓库 `ALKYH/AIDE`，标签 `python-3.13.16-3`，文件名为下表中的分发名。下载依次尝试原站和镜像。未安装组件且 v3 获取失败时还会尝试同签名的 v2。升级已有组件只尝试 v3。**构建组件不会自动发布这个标签或附件**。尚未发布时请走本地安装。
+
+应用内安装会检查 APK 签名、与主应用签名证书的一致性、包名、精确版本及设备 ABI，并限制安装文件不超过 16 MiB。启动服务时还会核对签名、版本、隔离进程标记和签名级绑定权限。普通安装包不会改变现有 AIDE 的签名。出现证书不一致时，应获取匹配版本。
+
+## 构建
+
+需要 JDK 25、Python 3.11+、SDK 37.2、NDK 28.2.13676358。设置 `ANDROID_HOME` 或为独立工程配置 `python-runtime/local.properties`。可用 `ANDROID_NDK_HOME` 指定兼容 NDK。以下命令从仓库根目录执行。Windows 可把 `./gradlew` 替换为 `.\gradlew.bat`。
+
+~~~sh
 ./gradlew -p python-runtime -PpythonAbi=arm64-v8a assembleRelease
+# 先复制或签名并保存上一步的 APK，再切换架构
 ./gradlew -p python-runtime -PpythonAbi=x86_64 assembleRelease
 ~~~
 
-构建脚本从 Maven Central 获取 Chaquopy Android 目标文件，从 PyPI 获取 pyfakefs。首次构建下载后校验 SHA-256，缓存位于 python-runtime/build/downloads。输出在 python-runtime/build/outputs/apk/release。两次构建之间先取出对应架构的 APK。调试时用 assembleDebug，主应用也应为同一调试签名。
+| `pythonAbi` | `python-runtime/build/outputs/apk/release/` 下的未签名输出 | 签名后的分发名 |
+| --- | --- | --- |
+| `arm64-v8a` | `AIDE-Python-arm64-v8a-release.apk` | `AIDE-Python-arm64-v8a.apk` |
+| `x86_64` | `AIDE-Python-x86_64-release.apk` | `AIDE-Python-x86_64.apk` |
 
-分发时使用主应用发布密钥签名，按架构命名为 AIDE-Python-arm64-v8a.apk 或 AIDE-Python-x86_64.apk。应用下载入口对应 ALKYH/AIDE 的 GitHub Release 标签 python-3.13.16-2，原站失败时尝试镜像。请先将 AIDE 升级到 3.2.0，再更新组件。AIDE 3.2.0 也能继续使用原有的 3.13.16-1。发布前可直接使用「从本地安装组件」。宿主检查签名证书、包名、版本和 ABI，仍需系统确认安装。未随主应用自动发布。
+一次只打包一个 ABI，两次构建共用输出目录。首次构建时 [prepare.py](prepare.py) 从 Maven Central 取 Chaquopy 目标文件和标准库，从 PyPI 取 pyfakefs 6.3.2，按固定 SHA-256 验证下载和缓存。离线构建需要预先准备 Gradle 插件与依赖、SDK/NDK 和 `python-runtime/build/downloads` 中相应的归档。`--offline` 仅约束 Gradle；缓存缺失时 Python 脚本仍会尝试下载。`clean` 也会清空本工程的下载缓存。
 
-## 运行与扩展边界
+## 签名和核验
 
-- 每次请求使用单独的 Android isolatedProcess，签名级权限保护绑定。私有 socket 传输有长度上限的请求和回执。JNI 从已安装的 APK 导入标准库，装载已签名的原生模块。运行进程没有宿主的存储、Root 或网络权限。超时或取消时断开服务，独立看门狗最长 35 秒。工作线程限制新建进程、线程、外部连接和执行程序。额外虚拟地址空间预算基础为 192 MiB，每个经校验的 wheel 增加 16 MiB，最多 288 MiB。此上限不预分配内存。
-- pyfakefs 为常用 Python 文件 API 提供内存目录。安全隔离依靠 Android UID，文件模拟仅为兼容层。原生扩展直接调用系统文件 API 时无法使用该虚拟目录，例如 SQLite 请用内存数据库。禁止依赖 shell、pip、任意本机 wheel、子进程或多线程。无需把主项目目录暴露给解释器。
-- 共享扩展来自 app/src/main/assets/python/wheels.json 的固定版本与哈希。只向隔离进程提供通过校验并已开启的包。自定义工具的入口是 def run(args)，输入一个字典并返回可 JSON 序列化的值。测试无项目环境变量，不保存文件。每个项目最多 32 个工具。注册接口 aide_register_python_tool 支持 create、update、delete，aide_list_python_tools 和 aide_call_python_tool 负责发现与执行。
-- 存储在主应用中，按项目隔离。试运行失败、审批后源码变化或工具已停用时不会覆盖新版。停用工具不会撤销独立的 run_python 权限，需在 Python 沙箱中单独关闭。
-- 在干净的测试模拟器上运行 CPythonTest。额外传 -e wheelTest online 可联网验证三个共享扩展并在结束时移除测试包。KnowledgeUiTest#pythonRegistrationAndSettings 配合 -e pythonProbe yes 验证对话、审批和设置界面。
+当前 [build.gradle.kts](build.gradle.kts) 没有配置 release 密钥。`assembleRelease` 的产物不能直接安装。用 Android SDK Build Tools 的 `apksigner` 配合**主应用实际使用的应用签名密钥**签发，密钥口令按提示在本机输入。发布前在本地对比两份证书的 SHA-256 摘要。若只有上传密钥而主应用由另一证书签发，两者无法配对。
+
+~~~sh
+# 从仓库根目录执行。设置 ABI、KEYSTORE、KEY_ALIAS、AIDE_APK 这四个变量。
+ABI=arm64-v8a
+src="python-runtime/build/outputs/apk/release/AIDE-Python-$ABI-release.apk"
+out="AIDE-Python-$ABI.apk"
+zipalign -c -P 16 4 "$src" &&
+  apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" --out "$out" "$src"
+apksigner verify --print-certs "$out"
+apksigner verify --print-certs "$AIDE_APK"
+aapt2 dump badging "$out"
+~~~
+
+开发时主应用和组件均使用同一调试证书。以下为已有隔离 x86_64 模拟器的离线安装与回归例子，`SERIAL` 设为该模拟器的 ADB 序列号。模拟器须预先安装本次构建的 AIDE debug 和 androidTest APK。
+
+~~~sh
+./gradlew -p python-runtime -PpythonAbi=x86_64 assembleDebug
+adb -s "$SERIAL" install -r python-runtime/build/outputs/apk/debug/AIDE-Python-x86_64-debug.apk
+adb -s "$SERIAL" shell am instrument -w -e livePython yes \
+  -e class com.alky.aide.CPythonTest#verifyInstaller,com.alky.aide.PythonLiveFilesTest \
+  com.alky.aide.test/androidx.test.runner.AndroidJUnitRunner
+~~~
+
+`verifyInstaller` 验证本地 APK 校验、版本识别和拒绝错误包。`PythonLiveFilesTest` 只在指定的隔离模拟器环境下运行，覆盖工作区读写、3 MiB 二进制文件、附件、动态路径、目录遍历、冲突、审批和撤销。安装器测试不代替用户在系统安装界面中的最终确认。
+
+## 实现边界
+
+- 每次运行使用独立的 Android `isolatedProcess`，使用签名级权限保护服务绑定。JNI 从已安装组件载入标准库和原生模块。Python 进程没有宿主的设备目录授权、Root 或网络权限。文件服务只接受约定的元数据、读取和候选写入请求。
+- v3 沿用 Binder 传入的私有套接字，使用负数标识协商文件协议。旧式单次请求仍可使用。宿主和组件分别限制消息长度、超时与资源。双向通道允许等待审批，最长 5 分钟。传统单次请求保留 35 秒看门狗。工作线程限制新建进程、线程及外部连接，另有 CPU 时间限制。新增虚拟地址空间预算为 192 MiB，每个已校验 wheel 另加 16 MiB，最高 288 MiB，不预分配。
+- pyfakefs 负责常用 Python 文件 API 的兼容，Android 隔离 UID 和宿主的逐次授权检查构成安全边界。原生扩展直接访问系统文件时不会经过该文件服务。SQLite 请使用内存数据库。
+- 支持的共享扩展来自 [wheels.json](../app/src/main/assets/python/wheels.json)。仅载入通过哈希验证并启用的模块。扩展下载需要单独联网或使用已有缓存。没有通用 pip、本机二进制 wheel 安装或 shell 执行能力。

@@ -87,11 +87,7 @@ internal suspend fun readProjectRows(expanded:Set<String>,cached:ProjectRows?=nu
 }
 
 private fun Workspace.readTreeLevel(path:String):List<ProjectEntry> = checkoutLock.read {
-    val folder=if(path.isEmpty())root else file(path)
-    require(path.isEmpty() || folder==File(root.canonicalFile,path)){"目录位置已改变"}
-    val files=folder.listFiles() ?: error("目录已移动或无法读取")
-    val prefix=if(path.isEmpty())"" else "$path/"
-    files.mapNotNull {if(it.isWorkspaceEntry())ProjectEntry(prefix+it.name,it.isDirectory) else null}
+    WorkspaceFiles(this).list(path).map {ProjectEntry(it.path,it.directory)}
 }
 
 internal class ProjectTreeState {

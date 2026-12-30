@@ -100,6 +100,42 @@ class AttachmentUiTest {
         error("Selected document missing in system picker")
     }
 
+    @Test fun sharesCollectStreamsAndClipDataOnce(){
+        val one=android.net.Uri.parse("content://external/a")
+        val two=android.net.Uri.parse("content://external/b")
+        val batch=Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM,arrayListOf(one,two)).apply {
+            clipData=android.content.ClipData.newRawUri("first",one)
+        }
+        assertEquals(listOf(one,two),sharedDocuments(batch))
+        assertEquals(listOf(one),sharedDocuments(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM,one)))
+        assertTrue(runCatching {sharedDocuments(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM,android.net.Uri.parse("file:///private")))}.isFailure)
+        assertTrue(runCatching {sharedDocuments(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM,"invalid"))}.isFailure)
+    }
+
+    @Test fun providerCompatibilityAndMalformedResults(){
+        val primary=chatDocumentIntent()
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,primary.action)
+        assertEquals("*/*",primary.type)
+        assertTrue(primary.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertFalse(primary.hasExtra(Intent.EXTRA_MIME_TYPES))
+        assertTrue(primary.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false))
+        assertEquals(Intent.ACTION_GET_CONTENT,chatDocumentIntent(true).action)
+        val first=android.net.Uri.parse("content://provider/document/one")
+        val second=android.net.Uri.parse("content://provider/document/two")
+        val result=Intent().setData(first).apply {
+            clipData=android.content.ClipData.newRawUri("one",first).apply {
+                addItem(android.content.ClipData.Item(second))
+            }
+        }
+        val ok=android.app.Activity.RESULT_OK
+        assertEquals(listOf(first,second),selectedDocuments(ok,result))
+        assertTrue(selectedDocuments(android.app.Activity.RESULT_CANCELED,result).isEmpty())
+        assertTrue(runCatching {selectedDocuments(ok,Intent().setData(android.net.Uri.parse("file:///tmp")))}.isFailure)
+        assertTrue(runCatching {selectedDocuments(ok,null)}.isFailure)
+        repeat(3){result.clipData!!.addItem(android.content.ClipData.Item(android.net.Uri.parse("content://provider/document/$it")))}
+        assertTrue(runCatching {selectedDocuments(ok,result)}.isFailure)
+    }
+
     @Test fun pickSendReopen(){
         assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("attachmentProbe")=="yes")
         val prefs=context.getSharedPreferences("studio",0)

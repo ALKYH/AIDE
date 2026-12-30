@@ -35,20 +35,20 @@ import java.util.UUID
     PanelSwap(choosingTurn,Modifier.fillMaxSize(),direction={_,forking->if(forking)1 else -1},fixedSize=true){forking->
         LazyColumn(Modifier.fillMaxSize(),state=if(forking)rememberLazyListState() else history){
             if(forking){
-                item {WorkspacePanelHeader("选择分支起点",null){ActionIcon("back","返回最近对话"){choosingTurn=false}}}
+                item {WorkspacePanelHeader(uiString(R.string.chat_fork_point),null){ActionIcon("back",uiString(R.string.chat_recent_back)){choosingTurn=false}}}
                 items(forkTurns,key={it.first}){(id,question)->
                     Box(Modifier.animateItem()){ChatActionRow("graph",question){dismiss();fork(id)}}
                 }
                 return@LazyColumn
             }
-            item {WorkspacePanelHeader("最近对话",null){ActionIcon("plus","新对话"){select(UUID.randomUUID().toString(),"")}}}
+            item {WorkspacePanelHeader(uiString(R.string.chat_recent),null){ActionIcon("plus",uiString(R.string.chat_start)){select(UUID.randomUUID().toString(),"")}}}
 
             items(recent,key={it.key}){(id,body)->
                 val flowName=prefs.getString("workflow.name.$id",null)
-                val title=flowName ?: body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50) ?: "新对话"
+                val title=flowName ?: body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50) ?: uiString(R.string.chat_start)
                 val last=body.lineSequence().filter {it.startsWith("你 · ") || it.startsWith("助手 · ")}.lastOrNull()
                     ?.substringAfter(" · ")?.trim()?.take(70)?.takeUnless {it==title}
-                val summary=listOfNotNull("当前对话".takeIf {id==current},"工作流".takeIf {flowName!=null},last).joinToString(" · ").ifEmpty {null}
+                val summary=listOfNotNull(uiString(R.string.chat_current).takeIf {id==current},uiString(R.string.chat_workflow).takeIf {flowName!=null},last).joinToString(" · ").ifEmpty {null}
                 Column(Modifier.fillMaxWidth().animateItem()){
                     ChatSwap(title to summary){(heading,preview)->
                         top.yukonga.miuix.kmp.basic.BasicComponent(title=heading,summary=preview,onClick={select(id,body)},
@@ -56,14 +56,14 @@ import java.util.UUID
                             endActions={androidx.compose.animation.AnimatedVisibility(id==current){Glyph("check",18)}})
                     }
                     PanelExpansion(id==current && forkTurns.isNotEmpty()){
-                        ChatActionRow("graph","从此轮分支","选择已完成的轮次",opensPage=true){choosingTurn=true}
+                        ChatActionRow("graph",uiString(R.string.chat_fork),uiString(R.string.chat_fork_hint),opensPage=true){choosingTurn=true}
                     }
                     ChatSlot(Unit.takeIf {compact!=null && id==current}){
-                        ChatActionRow("compact","压缩上下文","保留当前对话的原始消息",click=compress)
+                        ChatActionRow("compact",uiString(R.string.chat_compact),uiString(R.string.chat_compact_hint),click=compress)
                     }
                 }
             }
-            if(clearArchive!=null)item {MenuRow("history","清除引擎存档","仅当前项目"){dismiss();clearArchive()}}
+            if(clearArchive!=null)item {MenuRow("history",uiString(R.string.chat_clear_archive),uiString(R.string.chat_project_only)){dismiss();clearArchive()}}
         }
     }
 }
