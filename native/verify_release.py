@@ -1,4 +1,4 @@
-"""Check all split APKs against the universal APK before signing a release."""
+"""Check a universal APK and any optional local split builds before signing."""
 import hashlib
 import json
 import os
@@ -35,7 +35,7 @@ def main():
         assert abi not in variants
         variants[abi] = inspect_apk(out / apk["outputFile"], {abi} if abi else abis)
         versions.add((apk["versionCode"], apk["versionName"]))
-    assert set(variants) == abis | {None} and len(versions) == 1
+    assert set(variants) in ({None}, abis | {None}) and len(versions) == 1
     code, name = versions.pop()
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
         assert os.environ["GITHUB_REF_NAME"] == "v" + name, (name, code)

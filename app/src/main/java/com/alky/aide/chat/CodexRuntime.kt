@@ -272,17 +272,34 @@ internal object CodexRuntime {
     }
 
     private fun download(context: Context, pack: CodexPack) {
-        pack.installIn(root(context)) { archive ->
-            fetchCodexArchive(pack.urls) { url ->
-                val label = "正在下载 · " + URL(url).host
-                status.value = ToolActivity(label, total = pack.archive.size, busy = true)
-                archive.outputStream().buffered().use { out ->
-                    ToolDownloads.download(url, pack.archive.hash, pack.archive.size, out) { received, total ->
-                        status.value = ToolActivity(label, received, total, true)
+        // The bundled goal-capable archive (r2) shares its filename with the
+        // online r1 build. Select its own catalog before verifying or extracting.
+        val offline = offlinePack(context)
+        val bundled = offline?.let { context.offlineExtension(it.archive.name) }
+        val selected = if (bundled == null) pack else checkNotNull(offline)
+        bundled.use { stream ->
+            selected.installIn(root(context)) { archive ->
+                if (stream != null) {
+                    val label = "正在部署随包提供的 Codex"
+                    status.value = ToolActivity(label, total = selected.archive.size, busy = true)
+                    var last = 0L
+                    selected.archive.receive(stream, archive) { bytes ->
+                        if (bytes - last >= 1048576) {
+                            status.value = ToolActivity(label, bytes, selected.archive.size, true)
+                            last = bytes
+                        }
+                    }
+                } else fetchCodexArchive(pack.urls) { url ->
+                    val label = "正在下载 · " + URL(url).host
+                    status.value = ToolActivity(label, total = pack.archive.size, busy = true)
+                    archive.outputStream().buffered().use { out ->
+                        ToolDownloads.download(url, pack.archive.hash, pack.archive.size, out) { received, total ->
+                            status.value = ToolActivity(label, received, total, true)
+                        }
                     }
                 }
+                status.value = ToolActivity("正在校验并安装 Codex", busy = true)
             }
-            status.value = ToolActivity("正在校验并安装 Codex", busy = true)
         }
     }
 

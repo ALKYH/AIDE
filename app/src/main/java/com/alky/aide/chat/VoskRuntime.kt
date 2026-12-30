@@ -102,6 +102,11 @@ internal object VoskRuntime {
                 extract()
                 return
             }
+            ctx.offlineExtension(archive)?.use {
+                copy(it, zip, 16_777_216)
+                extract()
+                return
+            }
             val urls = listOf(
                 "https://github.com/ALKYH/AIDE/releases/download/v3.5.1/$archive",
                 "https://repo.maven.apache.org/maven2/com/alphacephei/vosk-android/$version/vosk-android-$version.aar"

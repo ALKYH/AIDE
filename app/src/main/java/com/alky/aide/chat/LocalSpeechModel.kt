@@ -92,8 +92,9 @@ internal object LocalSpeechModel {
         zip.delete()
         check(base.usableSpace>zipBytes+modelBytes+8_388_608){"请预留至少 120 MB 可用空间。"}
         try {
-            if(source!=null){
-                val input=ctx.contentResolver.openInputStream(source) ?: throw IOException()
+            val input=if(source!=null)ctx.contentResolver.openInputStream(source) ?: throw IOException()
+                else ctx.offlineExtension("$name.zip")
+            if(input!=null){
                 input.use {copyVerified(it,zip,"导入",report)}
             }else{
                 val connection=URL(url).openConnection() as HttpsURLConnection

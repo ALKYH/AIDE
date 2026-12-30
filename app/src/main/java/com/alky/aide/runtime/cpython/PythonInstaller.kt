@@ -57,8 +57,10 @@ internal object PythonInstaller {
             verify(ctx, tmp, expected)
         }
         try {
-            if (local != null) {
-                requireNotNull(ctx.contentResolver.openInputStream(local)).use { stage(it) }
+            val stream = if (local != null) requireNotNull(ctx.contentResolver.openInputStream(local))
+                else ctx.offlineExtension("python-${CPython.version}-$arch.apk")
+            if (stream != null) {
+                stream.use { stage(it) }
             } else {
                 // New protocol versions may ship independently. A fresh install can use
                 // the previous signed ABI while v3 propagates. Never downgrade or replace
