@@ -56,6 +56,7 @@ class GoalControlsUiTest {
         assertEquals(seed,prefs.getString("chat",null))
         node(hasContentDescription("设置对话目标")).assertIsDisplayed()
         node(history and isEnabled()).performClick()
+        node(hasContentDescription("线程选项")).performClick()
         tap("压缩上下文")
         tap("压缩")
         ui.waitUntil(15_000){timeline.compressionInfo(seed)!=null}
@@ -90,7 +91,8 @@ class GoalControlsUiTest {
     }
     private fun switchThreads(){
         node(history and isEnabled()).performClick()
-        node(hasContentDescription("新对话")).performClick()
+        node(hasContentDescription("线程选项")).performClick()
+        node(hasText("新对话")).performClick()
         ui.waitUntil(8000){prefs.getString("chatThread","first")!="first"}
         val other=ChatTimeline(prefs)
         assertNull(other.compressionInfo(seed))

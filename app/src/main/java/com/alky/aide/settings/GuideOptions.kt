@@ -36,6 +36,12 @@ private const val speechPage="语音识别"
             skillsPage -> SkillSettings(knowledge.skills)
             phonePage -> PhoneSettings(settings,open)
             speechPage -> SpeechSettings()
+            codexLibraryPage -> CodexLibrarySettings(open)
+            runtimePackagesPage -> RuntimePackagesSettings(ws,settings,open)
+            "工具链下载" -> ToolMaintenance {open(terminalPage)}
+            reviewPage,reviewOverridesPage,reviewLogPage -> ToolReviewSettings(settings,page,open)
+            "Termux" -> GuideTerminal(ws)
+            toolGrantsPage -> ToolGrantSettings(settings)
             pythonExtensionsPage -> PythonExtensionsPage(settings,ws.projectId)
             terminalPage -> GuideTerminal(ws)
             else -> {
@@ -80,6 +86,7 @@ private const val speechPage="语音识别"
                 bundled -> uiString(R.string.pref_responses_built_in_rust_engine)
                 pack==null -> uiString(R.string.pref_codex_is_unavailable_for_this_architecture)
                 CodexRuntime.installed(context,pack) -> uiString(R.string.pref_responses_rust_engine_installed)
+                context.includesExtensions() -> uiString(R.string.aide_included_codex)
                 else -> uiString(R.string.pref_responses_about_mib_on_first_use, pack.archive.size/1048576)
             }
             RadioButtonPreference(title=option.title,selected=active,
@@ -119,7 +126,8 @@ private const val speechPage="语音识别"
     StorageSettings(ws,canMove=false,newProjectsOnly=true)
     SettingsCard {
         SettingsLink("code",uiString(R.string.pref_editor),uiString(R.string.pref_font_size_indentation_and_inline_completion)) { open("编辑器") }
-        ExecutionAccessPicker(settingsPage=true,persistentOnly=true)
+        ExecutionAccessPicker(settingsPage=true)
+        SettingsLink("lock",prefLabel(reviewPage),uiString(R.string.pref_approval_rules_and_history)){open(reviewPage)}
         SettingsLink("device",uiString(R.string.pref_phone_use),uiString(R.string.pref_main_and_virtual_displays, prefLabel(settings.phoneAccess()))) {
             open(phonePage)
         }
@@ -181,7 +189,13 @@ private const val speechPage="语音识别"
         SettingsSwitch(uiString(R.string.pref_keep_virtual_files_between_runs),persist=="开") {
             persist=if(it)"开" else "关"
         }
+    }
+    SettingsSection(uiString(R.string.aide_components)){
+        SettingsLink("tiles",prefLabel(codexLibraryPage),uiString(R.string.aide_codex_summary)){open(codexLibraryPage)}
+        SettingsLink("mic",prefLabel(speechPage),uiString(R.string.aide_speech_summary)){open(speechPage)}
         SettingsLink("code",uiString(R.string.pref_python_extensions),uiString(R.string.pref_libraries_and_project_tools, runtime)) { open(pythonExtensionsPage) }
+        SettingsLink("release",uiString(R.string.pref_toolchain_downloads),uiString(R.string.pref_get_or_update_termux_jadx_and)){open("工具链下载")}
+        SettingsLink("term",prefLabel(runtimePackagesPage),uiString(R.string.pref_check_and_install_node_js_rust)){open(runtimePackagesPage)}
         SettingsLink("term",prefLabel(terminalPage),uiString(R.string.pref_bash_termux_and_installation_access)) { open(terminalPage) }
     }
     val project=ws.preferences

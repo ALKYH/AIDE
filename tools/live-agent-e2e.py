@@ -74,6 +74,7 @@ def main():
     parser.add_argument("--tool-version", choices=("1","2"), default="2")
     parser.add_argument("--engine", choices=("Native", "Codex"), required=True)
     probes = parser.add_mutually_exclusive_group()
+    probes.add_argument("--learning", action="store_true", help="Probe implicit preferences, repeatable methods, tool reuse and no-save across five cold chats")
     probes.add_argument("--registration", action="store_true", help="Only create knowledge and register, run and verify a Python tool")
     probes.add_argument("--context", action="store_true", help="Only verify the last-request inspector with two paid messages")
     probes.add_argument("--workflow", action="store_true",
@@ -174,7 +175,8 @@ def main():
                 location = re.search(r"LiveContextTest.kt:\d+", result)
                 raise RuntimeError("Context check failed " + (location[0] if location else ""))
             return
-        for step in (("create", "register") if args.registration else STEPS):
+        for step in (("habit", "routine", "make", "repeat", "transient") if args.learning else
+                     ("create", "register") if args.registration else STEPS):
             guard()
             adb("shell", "am", "force-stop", APP)
             result = adb("shell", "am", "instrument", "-w", "-r",
@@ -195,6 +197,9 @@ def main():
                 location = re.search(r"LiveAgentE2eTest.kt:\d+", result)
                 raise RuntimeError(step + " failed " + (location[0] if location else ""))
             print(args.engine, metrics[0], flush=True)
+            if args.learning:
+                for event in re.findall(rf"(?m)^{step} (?:\+\d+ [a-z_]+ ok|skills=\d+ memory=\d+ tools=\d+)", report):
+                    print(event, flush=True)
     finally:
         guard()
         for package in (APP, APP + ".test"):

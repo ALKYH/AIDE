@@ -125,8 +125,10 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
             }
         }
         if (installedVersion != CPython.version) {
-            val label = if (installed) uiString(R.string.pref_update_to_cpython, CPython.version) else uiString(R.string.pref_download_and_install_cpython)
-            SettingsAction(label, uiString(R.string.pref_about_9_mib_github_and_mirrors), !busy && PythonInstaller.abi != null) { prepare(null) }
+            val local=remember(ctx){ctx.includesExtensions()}
+            val label = if (installed) uiString(R.string.pref_update_to_cpython, CPython.version)
+                else uiString(if(local)R.string.aide_install_python else R.string.pref_download_and_install_cpython)
+            SettingsAction(label, uiString(if(local)R.string.aide_local_installer else R.string.pref_about_9_mib_github_and_mirrors), !busy && PythonInstaller.abi != null) { prepare(null) }
             SettingsAction(if (installed) uiString(R.string.pref_update_from_local_apk) else uiString(R.string.pref_install_from_local_apk),
                 uiString(R.string.pref_choose_a_apk_signed_like_aide, CPython.version), !busy) { apk.launch(arrayOf("*/*")) }
         }

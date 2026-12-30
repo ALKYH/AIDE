@@ -28,13 +28,26 @@ import kotlin.math.sin
 
 /** A single 48 dp touch row. The thumb is drawn underneath two real tab
  * targets, so TalkBack and keyboard users don't have to perform a drag. */
-@Composable internal fun WorkspaceModeControl(device:Boolean,enabled:Boolean,change:(Boolean)->Unit,modifier:Modifier,together:Boolean){
+@Composable internal fun WorkspaceModeControl(device:Boolean,enabled:Boolean,change:(Boolean)->Unit,modifier:Modifier,together:Boolean,
+    browser:BrowserSegments?=null){
     val motion=checkNotNull(LocalWorkspaceMotion.current)
-    val reveal=motion.modeCaptions
+    val reveal=if(browser==null)motion.modeCaptions else {
+        val captions=remember {Animatable(0f)}
+        var lastSelection by remember {mutableStateOf(device)}
+        LaunchedEffect(device){
+            if(lastSelection!=device){
+                lastSelection=device
+                captions.animateTo(1f,tween(135))
+                kotlinx.coroutines.delay(850)
+                captions.animateTo(0f,tween(190))
+            }
+        }
+        captions.asState()
+    }
     val haptic=LocalTouch.current
     val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
     val colors=MaterialTheme.colorScheme
-    val active=motion.active
+    val active=browser==null && motion.active
     val allowed=enabled && !motion.locked
     var drag by remember {mutableFloatStateOf(Float.NaN)}
     val latest by rememberUpdatedState(change)
@@ -77,7 +90,7 @@ import kotlin.math.sin
             val at=drag
             drag=Float.NaN
             if(target!=device && !at.isNaN()){
-                motion.grabbed=at
+                if(browser==null)motion.grabbed=at
                 latest(target)
             }
         },onDragCancel={drag=Float.NaN})
@@ -116,17 +129,25 @@ import kotlin.math.sin
         val direction=if(rtl)-1f else 1f
         repeat(2){index->
             val global=index==1
-            val title=uiString(if(global)R.string.aide_global else R.string.aide_project)
+            val title=if(browser!=null)uiString(if(global)R.string.aide_monitor_tab else R.string.work_files_tab)
+                else uiString(if(global)R.string.aide_global else R.string.aide_project)
             Box(Modifier.weight(1f).fillMaxHeight()
                 .selectable(device==global,interactionSource=null,indication=null,enabled=allowed,role=Role.Tab){
                     if(device!=global){
-                        motion.grabbed=null
+                        if(browser==null)motion.grabbed=null
                         haptic?.play(TouchCue.Detent)
                         latest(global)
+                    }else browser?.reselect?.invoke()
+                }.semantics {
+                    contentDescription=when {
+                        browser==null->uiString(if(global)R.string.aide_global_toggle else R.string.aide_project_toggle)
+                        global->uiString(R.string.work_change_monitor)
+                        else->uiString(R.string.work_workspace_browser)
                     }
-                }.semantics {contentDescription=uiString(if(global)R.string.aide_global_toggle else R.string.aide_project_toggle)},contentAlignment=Alignment.Center){
+                    if(global && browser!=null)stateDescription=browser.detail
+                },contentAlignment=Alignment.Center){
                 val side=if(global)-1f else 1f
-                Canvas(Modifier.size(20.dp).graphicsLayer {
+                val iconModifier=Modifier.size(20.dp).graphicsLayer {
                     val p=reveal.value
                     val nudge=side*(4.5f-3f*p)
                     val shift=if(together)(halfLabel.value+2f)*p else 0f
@@ -136,7 +157,16 @@ import kotlin.math.sin
                     scaleX=.94f+.09f*emphasis-shrink*p
                     scaleY=scaleX
                     if(!together)alpha=1f-p.part(0f,.56f)
-                }){
+                }
+                if(global && browser!=null){
+                    Box(iconModifier,contentAlignment=Alignment.Center){
+                        Glyph("diff",18,tint=if(device)ink else colors.onSurfaceVariant)
+                    }
+                    if(browser.count>0)BasicText(if(browser.count>99)"99+" else browser.count.toString(),
+                        Modifier.align(Alignment.TopEnd).padding(top=2.dp,end=2.dp).background(ink,CircleShape)
+                            .padding(horizontal=4.dp,vertical=1.dp).clearAndSetSemantics {},
+                        style=label.copy(fontSize=10.sp,lineHeight=12.sp,color=colors.onPrimary))
+                }else Canvas(iconModifier){
                     drawWorkspaceMark(index.toFloat(),lerp(ink,colors.onSurfaceVariant,abs(progress.value-index)),badge=false)
                 }
                 BasicText(title,Modifier.clearAndSetSemantics {}.graphicsLayer {

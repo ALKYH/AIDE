@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
     AideInput(value,change,modifier,label=title,keyboardType=keyboardType)
 }
 private val settingsParents=mapOf(
+    updatePage to "关于",
     promptPage to contextPage, toolsPage to contextPage, skillsPage to contextPage, memoryPage to contextPage,
     toolGrantsPage to toolsPage,
     reviewOverridesPage to reviewPage,reviewLogPage to reviewPage,pythonExtensionsPage to pythonGroup,
@@ -93,6 +94,7 @@ private val settingsParents=mapOf(
     val ctx=LocalContext.current
     val project=ws.projectId
     when(page){
+        "关于"->{AboutAide(back,go);return}
         languagePage->{LanguagePage(back);return}
         toolCatalogPage->{ToolCatalogPage(ws,back);return}
         taskHistoryPage->{TaskHistoryPage(ws,back);return}
@@ -150,11 +152,7 @@ private val settingsParents=mapOf(
                 SettingsCard{MenuRow("files",uiString(R.string.pref_storage_cleanup)){go("环境空间清理")}}
                 ToolMaintenance {go("Termux")}
             }
-            "关于" -> {
-                val version=remember {ctx.packageManager.getPackageInfo(ctx.packageName,0)}
-                SettingsSection(uiString(R.string.pref_version)){SettingsInfo("AIDE",version.versionName+" ("+version.longVersionCode+")")}
-                SettingsSection(uiString(R.string.pref_app_info)){MenuRow("book",uiString(R.string.pref_open_source)){go("开源组件")};MenuRow("info",uiString(R.string.pref_app_info)){ctx.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+ctx.packageName)))}}
-            }
+            updatePage -> UpdateSettings()
             "开源组件" ->SettingsSection(uiString(R.string.pref_components_and_licenses)) {listOf(
                 Triple("Miuix","Apache 2.0","https://github.com/compose-miuix-ui/miuix/blob/main/LICENSE"),
                 Triple("Jetpack Compose","Apache 2.0","https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt"),

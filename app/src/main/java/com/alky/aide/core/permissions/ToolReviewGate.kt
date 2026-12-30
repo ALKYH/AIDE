@@ -141,7 +141,9 @@ internal fun reviewPreview(args:JSONObject,details:String):String {
 internal class ToolReviewGate(val settings:SharedPreferences){
     private val requests=Mutex()
     private val fallback get()=if(settings.getBoolean("execution.auto",false) && policy().mode==ReviewMode.Standard)ExecutionAccess.Auto else ExecutionAccess.Restricted
-    var access by mutableStateOf(fallback)
+    var defaultAccess by mutableStateOf(fallback)
+        private set
+    var access by mutableStateOf(defaultAccess)
         private set
     var rootVerified by mutableStateOf(false)
         private set
@@ -156,7 +158,17 @@ internal class ToolReviewGate(val settings:SharedPreferences){
         revision++
         rootVerified=next==ExecutionAccess.Full && verified
         access=next
-        if(next!=ExecutionAccess.Full)settings.edit().putBoolean("execution.auto",next==ExecutionAccess.Auto).apply()
+    }
+    fun setDefault(next:ExecutionAccess){
+        require(next!=ExecutionAccess.Full)
+        select(next)
+        defaultAccess=next
+        settings.edit().putBoolean("execution.auto",next==ExecutionAccess.Auto).apply()
+    }
+    fun restoreDefault(){
+        val next=fallback
+        defaultAccess=next
+        if(access!=next)select(next)
     }
     fun leaveFull(){
         if(access==ExecutionAccess.Full)select(ExecutionAccess.Restricted)

@@ -29,7 +29,7 @@ internal const val tokenStyleKey="chatTokenStyle"
 internal val LocalTokenPrefs=staticCompositionLocalOf<SharedPreferences?> {null}
 
 @Composable internal fun TokenAppearance(store:SharedPreferences){
-    var enabled by pref(store,"chatTokenFlow","关")
+    var enabled by pref(store,"chatTokenFlow","开")
     var reveal by remember {mutableStateOf(false)}
     SettingsSection(uiString(R.string.pref_visualization)){
         SettingsSwitch(uiString(R.string.pref_chat_token_flow),enabled=="开",summary=uiString(R.string.pref_brighter_upward_pixels_estimate_uncached_input)){

@@ -75,7 +75,9 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
             hasEngine -> R.string.pref_vosk_mandarin_about_42_mb_apache
             else -> R.string.speech_total_size
         }
-        SettingsAction(uiString(R.string.pref_download_and_install),uiString(download)){model.deploy(ctx)}
+        val local=remember(ctx){ctx.includesExtensions()}
+        SettingsAction(uiString(if(local)R.string.aide_deploy else R.string.pref_download_and_install),
+            uiString(if(local)R.string.aide_offline_speech else download)){model.deploy(ctx)}
         if(!hasEngine)SettingsAction(uiString(R.string.speech_import_engine),VoskRuntime.archive){
             enginePicker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))
         }

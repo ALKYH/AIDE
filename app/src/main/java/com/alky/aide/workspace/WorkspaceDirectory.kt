@@ -32,17 +32,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit) {
+internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit,
+    browser:(@Composable (Modifier,()->Unit)->Unit)?=null) {
     val focus=LocalFocusManager.current
     val keyboard=LocalSoftwareKeyboardController.current
     fun open(){focus.clearFocus();keyboard?.hide();show()}
     val threshold=with(LocalDensity.current){28.dp.toPx()}
     var pull by remember {mutableFloatStateOf(0f)}
     val files=mode!="Git"
-    Box(Modifier.draggable(
+    val pullGesture=Modifier.draggable(
         state=rememberDraggableState {delta->pull=(pull+delta).coerceAtLeast(0f)},
         orientation=Orientation.Vertical,onDragStarted={pull=0f},onDragStopped={if(pull>=threshold*4){focus.clearFocus();keyboard?.hide();expand()} else if(pull>=threshold)open()}
-    )){
+    )
+    if(browser!=null)browser(pullGesture,::open) else Box(pullGesture){
         ActionIcon(if(files)"files" else "graph",uiString(R.string.work_workspace_browser),onClick=::open)
     }
 }

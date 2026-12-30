@@ -104,8 +104,7 @@ internal class FlowShelf(context:Context,val project:String) {
         val transcript=text(id)
         val edit=chat.edit().putString("thread.$current",old)
             .putString("thread.$id",transcript).putString("chatThread",id).putString("chat",transcript)
-            .putLong("seen.$id",System.currentTimeMillis())
-        if(!chat.contains("seen.$current"))edit.putLong("seen.$current",System.currentTimeMillis()-1)
+
         edit.apply()
         return transcript
     }

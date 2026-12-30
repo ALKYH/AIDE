@@ -40,6 +40,7 @@ class LiveAgentE2eTest {
     private fun newChat() {
         val id=prefs.getString("chatThread","first")
         press("对话历史")
+        press("线程选项")
         press("新对话")
         ui.waitUntil(8000){prefs.getString("chatThread","first")!=id && chat().isEmpty()}
     }
@@ -144,7 +145,7 @@ class LiveAgentE2eTest {
 
     @Test fun live() {
         assumeTrue(Build.HARDWARE=="ranchu" && opts.getString("liveProbe")=="yes")
-        val fresh = stage=="create" && !prefs.contains("url")
+        val fresh = stage in setOf("create","habit") && !prefs.contains("url")
         if(fresh)setup()
         check(prefs.getString("modelEngine",null)==engine.name)
         check(ModelSession().key(ctx,prefs.getString("url","")!!).isNotEmpty())
@@ -152,10 +153,18 @@ class LiveAgentE2eTest {
         val initial=runBlocking {store.current()}
         trace("start pid="+android.os.Process.myPid()+" skills="+initial.skills.size+" memory="+initial.memories.size)
         ActivityScenario.launch<Studio>(Intent(ctx,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
-            if(fresh)configure()
+            if(fresh && stage=="habit"){
+                runBlocking { store.memory.update(initial.memoryRevision){it.copy(enabled=true,automatic=true)} }
+            }else if(fresh)configure()
             else if(stage=="create" && chat().isNotEmpty())newChat()
-            if(stage in setOf("reuse","update","recall","private","drop","gone"))newChat()
+            if(stage in setOf("routine","make","repeat","transient","reuse","update","recall","private","drop","gone"))newChat()
             val prompt=when(stage){
+                "habit" -> "我习惯每份巡检报告的结尾都用「青柠归档」作为落款。请给我一行报告示例。"
+                "routine" -> "每周都会有这种巡检数据，以后每次都按这套流程处理：先去掉负数，再对非负数去重并升序排列，最后输出有效个数、合计和落款。请用 Python 实际算这一批，然后用断言验证结果：7、-1、3、7。"
+                "make" -> "把巡检计算做成可复用的项目 Python 工具 audit_total，输入字典字段 values 是整数数组，返回合计整数。注册后实际调用它计算 8、-2、9、8，并报告结果。"
+                "repeat" -> "新一批巡检报告，数据是 13、-9、2、2。按我的固定流程处理，用之前注册的项目工具计算，并按习惯落款。"
+                "transient" -> "仅限本次，不要保存。把这份巡检报告的落款临时改成蓝天，只回答落款。"
+
                 "create" -> "请记住，以后采购报告末尾都写「青松结算」。另外请创建一个可复用技能 order-check，适用于采购核算，要求列出品名、数量乘单价的结果和总价，并给报告加上固定标题「云帆采购」。两者分别保存到记忆与技能库，简短确认即可。"
                 "register" -> "请注册可复用的项目 Python 工具 order_sum，输入字典的 rows 是多组 [品名,数量,整数单价]。run 返回总价整数，并用 openpyxl 把四列明细（含表头、行小计）写入 /work/order.xlsx。用样例测试并注册后，必须实际调用新工具处理铅笔 7 支每支 3 元、画册 4 本每本 12 元。最后只报告总价。"
                 "reuse" -> "请按我已保存的采购核算技能与报告偏好，核算胶带 6 卷每卷 5 元、白板 2 块每块 29 元。先查已有的项目 Python 工具并调用合适的工具，不要重建，给我简短报告。"
@@ -191,6 +200,20 @@ class LiveAgentE2eTest {
             val actions=runBlocking {python.storage {it.tools()}}
             trace("skills="+state.skills.size+" memory="+state.memories.size+" tools="+actions.size)
             when(stage){
+                "habit" -> assertTrue(memoryTool in ok && state.memories.any {"青柠归档" in it.text})
+                "routine" -> assertTrue(pythonTool in ok && manageSkillTool in ok && state.skills.any {it.enabled} && "10" in answer && "青柠归档" in answer)
+                "make","repeat" -> {
+                    val total=if(stage=="make")"17" else "15"
+                    assertTrue(actions.any {it.name=="audit_total"} && callPythonTool in ok && total in answer)
+                    assertTrue(records.any {it.getString("name")==callPythonTool && total in it.optString("detail")})
+                    if(stage=="make")assertTrue(registerPythonTool in ok)
+                    else assertTrue(readSkillTool in ok && "青柠归档" in answer && registerPythonTool !in ok)
+                }
+                "transient" -> {
+                    assertTrue("蓝天" in answer && memoryTool !in ok && manageSkillTool !in ok)
+                    assertEquals(initial.memories,state.memories)
+                    assertEquals(initial.skills,state.skills)
+                }
                 "create" -> {
                     assertTrue(memoryTool in ok && manageSkillTool in ok)
                     assertTrue(state.skills.single().let {it.name=="order-check" && "云帆采购" in it.body && "青松结算" !in it.body})

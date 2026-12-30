@@ -78,7 +78,7 @@ private val executionModes get()=AgentMode.entries.map {RailOption(chatLabel(it.
     }
 }
 
-@Composable internal fun ExecutionAccessPicker(settingsPage:Boolean=false,persistentOnly:Boolean=false,controllerBusy:Boolean=false){
+@Composable internal fun ExecutionAccessPicker(settingsPage:Boolean=false,controllerBusy:Boolean=false){
     val gate=LocalReviewGate.current ?: return
     val settings=gate.settings
     val context=LocalContext.current
@@ -88,25 +88,29 @@ private val executionModes get()=AgentMode.entries.map {RailOption(chatLabel(it.
     val root=device==DeviceMode.ROOT.name
     val busy=controllerBusy || LocalTimeline.current?.busy==true || gate.pending!=null
     val enabled=(!busy || gate.access==ExecutionAccess.Full) && !policy.invalid && policy.mode==ReviewMode.Standard
-    val mode=gate.access
+    val mode=if(settingsPage)gate.defaultAccess else gate.access
     var warning by remember(gate,rules,device,enabled){mutableStateOf(false)}
     val grants=LocalConversationGrants.current
     fun choose(next:ExecutionAccess){
         if(!enabled || next==mode || (busy && next!=ExecutionAccess.Restricted))return
         if(next==ExecutionAccess.Full)warning=true
-        else {grants?.clear();gate.select(next)}
+        else {grants?.clear();if(settingsPage)gate.setDefault(next) else gate.select(next)}
     }
     val summary=when {
         busy && mode==ExecutionAccess.Full->uiString(R.string.chat_running_full)
         busy->uiString(R.string.chat_running_busy)
         !enabled->uiString(R.string.chat_mode_disabled)
-        gate.rootVerified->uiString(R.string.chat_full_privileges)
+        !settingsPage && gate.rootVerified->uiString(R.string.chat_full_privileges)
         else->chatLabel(mode.summary)
     }
     if(settingsPage){
-        val choices = ExecutionAccess.entries.filter { !persistentOnly || it != ExecutionAccess.Full || it == mode }
-        SettingsChoice(uiString(R.string.chat_access_type),choices.map {chatLabel(it.label)},chatLabel(mode.label),summary,enabled){label->
+        val choices = ExecutionAccess.entries.filter { it != ExecutionAccess.Full }
+        SettingsChoice(uiString(R.string.aide_default_access),choices.map {chatLabel(it.label)},chatLabel(mode.label),summary,enabled){label->
             choose(ExecutionAccess.entries.first {chatLabel(it.label)==label})
+        }
+        if(gate.access!=mode)SettingsAction(uiString(R.string.aide_reset_access),chatLabel(gate.access.label),!busy){
+            grants?.clear()
+            gate.restoreDefault()
         }
     }else {
         ChatPickerGroup(uiString(R.string.chat_access)){

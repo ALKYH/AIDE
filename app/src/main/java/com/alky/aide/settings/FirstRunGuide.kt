@@ -77,7 +77,8 @@ internal enum class GuideStep(val label: Int, val title: Int, val intro: Int) {
         guide.edit().remove("step").putString("guideStep",next.name).apply()
     }
     fun open(page: String) {
-        if (details.lastOrNull() != page) details = ArrayList(details + page)
+        if (details.lastOrNull() != page) details = ArrayList(
+            if(page in details)details.take(details.indexOf(page)+1) else details + page)
     }
     fun back() {
         focus.clearFocus()
@@ -112,6 +113,13 @@ internal enum class GuideStep(val label: Int, val title: Int, val intro: Int) {
                                 if(first) AideWordmark(logoModifier.size(86.dp,25.dp))
                                 else Text(uiString(R.string.pref_setup_guide), style=MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.weight(1f))
+                                if(step!=GuideStep.Tools){
+                                    WorkbenchButton({go(GuideStep.Tools)},emphasis=WorkbenchEmphasis.Quiet){
+                                        Glyph("tiles",16)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(uiString(R.string.aide_components_short),maxLines=1)
+                                    }
+                                }
                                 WorkbenchButton({leave()},emphasis=WorkbenchEmphasis.Quiet) {
                                     Text(if(first)uiString(R.string.pref_set_up_later) else uiString(R.string.pref_exit_setup),color=MaterialTheme.colorScheme.primary)
                                 }

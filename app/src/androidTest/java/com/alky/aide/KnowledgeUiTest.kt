@@ -36,7 +36,8 @@ class KnowledgeUiTest {
     private fun newConversation(){
         val old=prefs.getString("chatThread","first")
         node(hasContentDescription("对话历史") and isEnabled()).performClick()
-        node(hasContentDescription("新对话")).performClick()
+        node(hasContentDescription("线程选项")).performClick()
+        node(hasText("新对话")).performClick()
         ui.waitUntil(8000){prefs.getString("chatThread","first")!=old && prefs.getString("chat","").isNullOrEmpty()}
     }
 
@@ -66,6 +67,14 @@ class KnowledgeUiTest {
         return (0 until tools.length()).map {tools.getJSONObject(it).getJSONObject("function").getString("name")}.toSet()
     }
 
+    private fun JSONObject.actions(name:String):Set<String>{
+        val tools=getJSONArray("tools")
+        val tool=(0 until tools.length()).map {tools.getJSONObject(it).getJSONObject("function")}
+            .single {it.getString("name")==name}
+        val actions=tool.getJSONObject("parameters").getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+        return (0 until actions.length()).map(actions::getString).toSet()
+    }
+
     private fun JSONObject.result(id:String):String {
         val history=getJSONArray("messages")
         return (0 until history.length()).map {history.getJSONObject(it)}
@@ -90,15 +99,15 @@ class KnowledgeUiTest {
                 context.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
                 ActivityScenario.launch<Studio>(Intent(context,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
                     val action=PythonAction("double_value","将 n 翻倍","def run(args):\n    return args['n'] * 2","""{"n":3}""")
-                    server.reply("",call("create",registerPythonTool,action.json().put("action","create")))
-                    server.reply("",call("double",callPythonTool,JSONObject().put("name",action.name).put("input","""{"n":21}""")))
+                    server.reply("",call("create","python",action.json().apply { remove("enabled") }.put("action","register")))
+                    server.reply("",call("double","python",JSONObject().put("action","call").put("name",action.name).put("input","""{"n":21}""")))
                     server.reply("翻倍得到 42。")
                     send("创建一个可复用的倍增工具，再计算 21 的两倍")
                     node(hasText("仅允许这次")).performClick()
                     ui.waitUntil(15000){server.requestCount>=2}
                     node(hasText("仅允许这次")).performClick()
                     awaitReply("翻倍得到 42。")
-                    assertTrue(server.request().toolNames().containsAll(pythonActions))
+                    assertTrue(server.request().actions("python").containsAll(setOf("register","update","delete","list","call")))
                     assertTrue("已注册" in server.request().result("create"))
                     assertTrue("42" in server.request().result("double"))
                     node(hasContentDescription("设置") or hasText("设置")).performClick()
@@ -152,12 +161,12 @@ class KnowledgeUiTest {
                 context.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
                 ActivityScenario.launch<Studio>(Intent(context,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {activity->
                     // Two mutations in one model response must not conflict with each other.
-                    server.reply("",call("create","aide_manage_skill",skill),call("save","aide_memory",memory))
+                    server.reply("",call("create","knowledge",skill.put("action","skill_create")),call("save","knowledge",memory))
                     server.reply("周报技能和偏好已保存。")
                     send("请记住以后$preference，并创建整理周报的技能。")
                     node(hasText("仅允许这次")).performClick()
                     awaitReply("周报技能和偏好已保存。")
-                    assertTrue(server.request().toolNames().containsAll(setOf("aide_manage_skill","aide_memory")))
+                    assertTrue(server.request().actions("knowledge").containsAll(setOf("skill_create","remember")))
                     val receipt=server.request()
                     assertTrue(receipt.result("create").isNotBlank() && receipt.result("save").isNotBlank())
                     val saved=store.snapshot()
@@ -167,12 +176,12 @@ class KnowledgeUiTest {
                     // A new conversation cannot learn the preference from its transcript.
                     activity.recreate()
                     newConversation()
-                    server.reply("",call("load","aide_read_skill",JSONObject().put("name",name)))
+                    server.reply("",call("load","knowledge",JSONObject().put("action","skill_read").put("name",name)))
                     server.reply("已读取周报技能。")
                     send("能帮我整理周报吗？")
                     awaitReply("已读取周报技能。")
                     val discover=server.request()
-                    assertTrue("aide_read_skill" in discover.toolNames())
+                    assertTrue("skill_read" in discover.actions("knowledge"))
                     val contextData=discover.getJSONArray("messages").toString()
                     assertTrue(description in contextData && preference in contextData)
                     assertFalse(body in contextData)
@@ -245,8 +254,8 @@ class KnowledgeUiTest {
                     node(hasText("1 条记忆")).assertExists()
                     node(hasText(discover.toolNames().size.toString()+" 个工具")).assertExists()
                     node(hasContentDescription(toolsPage+"占比",substring=true)).performClick()
-                    selectRow(readSkillTool)
-                    node(hasText("aide_read_skill",substring=true) and hasText("parameters",substring=true)).assertExists()
+                    selectRow("knowledge")
+                    node(hasText("skill_read",substring=true) and hasText("parameters",substring=true)).assertExists()
                     node(hasContentDescription("返回")).performClick()
                     selectRow(promptPage)
                     node(hasText("You are AIDE",substring=true)).assertExists()
@@ -265,7 +274,7 @@ class KnowledgeUiTest {
                     back()
                     val skillsOnly=inspect("仅技能已开启。")
                     assertTrue(extra in skillsOnly.getJSONArray("messages").toString())
-                    assertTrue(readSkillTool in skillsOnly.toolNames() && memoryTool !in skillsOnly.toolNames())
+                    assertEquals(setOf("skill_read","skill_create","skill_update","skill_delete"),skillsOnly.actions("knowledge"))
                     assertTrue(description in skillsOnly.toString() && preference !in skillsOnly.toString())
                     settings()
                     openPage(skillsPage)
@@ -278,7 +287,7 @@ class KnowledgeUiTest {
                     ui.waitUntil(5000){store.snapshot().memoryEnabled}
                     back()
                     val memoryOnly=inspect("仅记忆已开启。")
-                    assertEquals(setOf(memoryTool),memoryOnly.toolNames().intersect(knowledgeTools))
+                    assertEquals(setOf("remember","update_memory","forget"),memoryOnly.actions("knowledge"))
                     assertTrue(preference in memoryOnly.toString() && description !in memoryOnly.toString())
                     settings()
                     openPage(memoryPage)
@@ -286,7 +295,7 @@ class KnowledgeUiTest {
                     ui.waitUntil(5000){!store.snapshot().memoryEnabled}
                     back()
                     val disabled=inspect("已检查设置。")
-                    assertTrue(disabled.toolNames().intersect(setOf("aide_read_skill","aide_manage_skill","aide_memory")).isEmpty())
+                    assertTrue(disabled.toolNames().intersect(knowledgeTools+"knowledge").isEmpty())
                     val data=disabled.getJSONArray("messages").toString()
                     assertFalse(description in data || preference in data || body in data)
                     assertEquals(saved.skills,store.snapshot().skills)

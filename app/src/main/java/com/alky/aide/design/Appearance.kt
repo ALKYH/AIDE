@@ -38,7 +38,7 @@ internal enum class VisualStyle(val title:String) {
     val navLabels:Boolean=true,
     val iconHints:Boolean=true,
     val predictiveBack:Boolean=true,
-    val tokenFlow:Boolean=false
+    val tokenFlow:Boolean=true
 )
 internal val LocalDisplay=staticCompositionLocalOf { DisplayOptions() }
 
@@ -125,7 +125,7 @@ internal fun accentScheme(base:ColorScheme,seed:Color,dark:Boolean):ColorScheme 
     val labels by pref(store,"navLabels","开")
     val hints by pref(store,"iconHints","开")
     val back by pref(store,"predictiveBack","开")
-    val tokens by pref(store,"chatTokenFlow","关")
+    val tokens by pref(store,"chatTokenFlow","开")
     val palette by pref(store,"palette","AIDE")
     val hex by pref(store,"accentHex","14674F")
     val style=VisualStyle.entries.firstOrNull {it.name==styleName} ?: VisualStyle.GLASS

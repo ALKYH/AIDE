@@ -63,7 +63,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
         val workflowWidth=with(LocalDensity.current){maxOf(62.dp,16.sp.toDp()*3+10.dp)}
         val left=when(tab){
             0->if(maxWidth<320.dp)65.dp else 80.dp
-            1->if(attribute=="全局")172.dp else 48.dp
+            1->if(attribute=="全局")114.dp else 48.dp
             2->workflowWidth
             else->0.dp
         }
@@ -86,6 +86,10 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
             Row(Modifier.fillMaxSize().padding(start=if(shown==0)6.5.dp else 0.dp),
                 verticalAlignment=Alignment.CenterVertically){leading(shown)}
         }
+        val zen=LocalChatZen.current
+        AnimatedVisibility(!zen,enter=fadeIn()+slideInVertically { -it/3 },
+            exit=fadeOut()+slideOutVertically { -it/3 }){
+            Box(Modifier.fillMaxSize()){
         // Center the title within the bar, clamping to the free space on
         // narrow screens. The navigation hit targets never overlap the switch.
         // The project affordance folds into the rail. Global chat has
@@ -151,6 +155,8 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
         WorkspaceModeControl(attribute=="全局",enabled,changeMode,Modifier.align(Alignment.CenterEnd).headerWidth {
             rail+extension()
         },together)
+            }
+        }
     }
 }
 

@@ -28,7 +28,7 @@ internal const val reviewLogPage="审查记录"
     }
     val gate=LocalReviewGate.current
     fun save(next:ToolReviewPolicy){
-        if(next.mode!=ReviewMode.Standard || policy.invalid)gate?.select(ExecutionAccess.Restricted)
+        if(next.mode!=ReviewMode.Standard || policy.invalid)gate?.setDefault(ExecutionAccess.Restricted)
         raw=next.encode()
     }
     var restore by remember {mutableStateOf(false)}

@@ -4,8 +4,8 @@
 
 **在手机上处理文件、编写代码，把重复任务交给工作流。**
 
-[![Android 10+ 精简版](https://img.shields.io/badge/Android_10%2B-3.5.3_精简版-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-v3.5.3-lite.apk)
-[![Android 10+ 全扩展版](https://img.shields.io/badge/Android_10%2B-3.5.3_全扩展版-215b66?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-v3.5.3-full.apk)
+[![Android 10+ 精简版](https://img.shields.io/badge/Android_10%2B-3.5.4_精简版-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-v3.5.4-lite.apk)
+[![Android 10+ 全扩展版](https://img.shields.io/badge/Android_10%2B-3.5.4_全扩展版-215b66?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-v3.5.4-full.apk)
 [![iOS 16+ 下载需重签的 IPA](https://img.shields.io/badge/iOS_16%2B-3.5.2_IPA_需重签-343941?style=flat-square&logo=apple&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.2/AIDE-v3.5.2-ios-arm64-resign.ipa)
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-6745B9?style=flat-square&logo=kotlin&logoColor=white)](https://github.com/ALKYH/AIDE/tree/port/ios-kmp/shared)
 ![Miuix](https://img.shields.io/badge/UI-Miuix-35628a?style=flat-square)
@@ -15,14 +15,21 @@
 
 </div>
 
-## 3.5.3 有什么新变化
+## 3.5.4 有什么新变化
+
+- 点击对话左上角 **AIDE** 进入 Zen 模式，收起导航、项目切换和时间线。再次点击或使用系统返回退出。Token 流默认开启，保留已保存的开关，Zen 模式下暂停显示。
+- 一轮回复下方的 **⋯** 可以复制原始 Markdown，查看含工具调用和等待时间的本轮用时。历史列表显示距上次互动的时间，新建、分支和压缩收进当前线程菜单。
+- 全局工作区左上角支持点按或横拖切换文件与变更监控。点已选中的文件图标或向下拖动可以打开目录。
+- 引导页提供组件入口。默认执行权限在设置中修改，对话内的临时选择随线程切换重置。完全访问仍需单独确认。
+- 允许助手维护技能后，Native 和 Codex 能从已验证的重复任务中提炼方法。长期偏好由「设置 → 上下文 → 记忆」控制，持久记忆默认关闭。
+- 「设置 → 关于 → 应用更新」可手动检查 GitHub 正式版，或在应用使用期间每天、每周自动检查。可关闭或限制为非计费网络。下载由用户发起，校验摘要和签名后交给系统安装。
 
 Android 提供两个通用 APK。两版使用相同的包名、版本号、代码和发布签名，可以相互覆盖安装，无需先卸载。切换到精简版不会自动清除已部署的扩展。
 
 | 版本 | 适合谁 | 扩展获取方式 |
 | --- | --- | --- |
-| [精简版](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-v3.5.3-lite.apk) | 想节省空间、主要使用 Native 的用户 | Codex、CPython 和离线语音按需下载 |
-| [全扩展版](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-v3.5.3-full.apk) | 希望提前备好组件、网络不稳定的用户 | 随包提供 Codex、CPython、Vosk 引擎与普通话模型。首次使用对应入口从本地部署 |
+| [精简版](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-v3.5.4-lite.apk) | 想节省空间、主要使用 Native 的用户 | Codex、CPython 和离线语音按需下载 |
+| [全扩展版](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-v3.5.4-full.apk) | 希望提前备好组件、网络不稳定的用户 | 随包提供 Codex、CPython、Vosk 引擎与普通话模型。首次使用对应入口从本地部署 |
 
 两个 APK 均适配 ARM64、ARMv7、x86_64 和 x86。Codex 运行库仅支持 ARM64，CPython 支持 ARM64 和 x86_64，安装组件时需要系统确认。离线语音支持全部四种架构。模型对话仍需配置可用的模型服务。外部 Termux、Android SDK 和 Gradle 依赖按项目另行准备。
 
@@ -49,9 +56,9 @@ Native、Codex 和后台工作流共用工具定义与审批规则。执行前�
 <a id="install"></a>
 ## 安装与升级
 
-- **Android 10 及以上**　下载 [精简版](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-v3.5.3-lite.apk) 或 [全扩展版](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-v3.5.3-full.apk)（3.5.3，构建号 23）。无需选择 CPU 架构。
+- **Android 10 及以上**　下载 [精简版](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-v3.5.4-lite.apk) 或 [全扩展版](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-v3.5.4-full.apk)（3.5.4，构建号 24）。无需选择 CPU 架构。
 - **iPhone，iOS 16 及以上**　下载 [ARM64 IPA](https://github.com/ALKYH/AIDE/releases/download/v3.5.2/AIDE-v3.5.2-ios-arm64-resign.ipa)（构建号 14）。**安装前必须用自己的 Apple 开发签名和匹配的描述文件重签**，也可在 Xcode 中直接运行。[iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md)
-- **校验下载**　[Android 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.5.3) · [Android SHA-256](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.5.3/AIDE-Termux-Bash-5.3.20-sources.zip) · [iOS 3.5.2 重签前核验](https://github.com/ALKYH/AIDE/releases/download/v3.5.2/SHA256SUMS.txt)。
+- **校验下载**　[Android 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.5.4) · [Android SHA-256](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/SHA256SUMS.txt) · [Termux Bash 对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.5.4/AIDE-Termux-Bash-5.3.20-sources.zip) · [iOS 3.5.2 重签前核验](https://github.com/ALKYH/AIDE/releases/download/v3.5.2/SHA256SUMS.txt)。
 
 > [!WARNING]
 > **覆盖升级前，核对已安装应用和新 APK 的签名证书。** 早期下载的 2.0.1 至 2.2.0 若使用 `8e9f6a17…cbc36abd` 证书，无法直接覆盖安装。卸载前请备份项目、配置、对话和重要文件。卸载会清除应用数据，设备密钥库中的项目签名密钥可能无法恢复。仍依赖原密钥时请保留原安装。
@@ -62,7 +69,7 @@ Native、Codex 和后台工作流共用工具定义与审批规则。执行前�
 使用 Android SDK Build Tools 中的 `apksigner` 查看证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v3.5.3-lite.apk
+apksigner verify --print-certs AIDE-v3.5.4-lite.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。这个值用于比对签名身份。校验 APK 文件本身时，请对照发布页里的 `SHA256SUMS.txt`。
@@ -103,7 +110,7 @@ apksigner verify --print-certs AIDE-v3.5.3-lite.apk
 - **选择模式**　可先用计划模式讨论，再切到执行。发送 `/goal 核对运行步骤，执行测试并列出失败项` 可设定验收条件和可选 Token 预算。遇到阻塞、重复进度或预算耗尽会暂停，正在处理的请求可能超过预算。
 - **补充或排队**　支持补充的 Codex 轮次可点「补充」。输入新消息后长按发送键，拖到队列中的插入光标再松手。点已有消息编辑，长按排序，左滑删除。队列仅在本次应用进程内保留。
 - **查看结果**　工具开始执行时出现卡片，点开查看参数和输出。合并组超过 5 项时自动收起，保留最新一项。点回复末尾的文件查看本轮红绿差异。
-- **整理长对话**　从顶栏打开历史，发送 `/compact` 压缩上下文。绑定的 Codex 会话优先调用原生压缩，Native 在线摘要可能产生费用。压缩保留本机原消息。
+- **整理长对话**　在当前线程的菜单中选择压缩，或发送 `/compact`。绑定的 Codex 会话优先调用原生压缩，Native 在线摘要可能产生费用。压缩保留本机原消息。
 
 ### 哪些操作要确认
 
@@ -302,7 +309,7 @@ iOS 26 的底栏和终端使用原生 Liquid Glass，早期系统使用磨砂材
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.5.3](https://github.com/ALKYH/AIDE/tree/v3.5.3) | Android 主工程，包含 [engine-core](engine-core)，应用入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.5.4](https://github.com/ALKYH/AIDE/tree/v3.5.4) | Android 主工程，包含 [engine-core](engine-core)，应用入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
 | [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 ### 编译 Android 客户端

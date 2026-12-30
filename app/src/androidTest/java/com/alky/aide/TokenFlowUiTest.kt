@@ -69,7 +69,11 @@ class TokenFlowUiTest {
         }
     }
 
-    @Test fun disabledUntilSelectedAndDetachedWhenHidden(){
+    @Test fun enabledByDefaultHonorsOptOutAndDetachesWhenHidden(){
+        scene().use {
+            ui.waitUntil(3000){flow.inbox!=null}
+        }
+        prefs.edit().putString("chatTokenFlow","关").commit()
         scene().use {
             ui.waitForIdle()
             assertNull(flow.inbox)

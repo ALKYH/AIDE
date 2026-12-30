@@ -70,6 +70,9 @@ import android.content.Context.MODE_PRIVATE
     var liveDeviceTurn by remember(ws){mutableStateOf<String?>(null)}
     val attribute=when {global->"全局"; apkProject->"APK";else->"项目"}
     var tab by rememberSaveable { mutableIntStateOf(landing) }
+    var zen by rememberSaveable(tab){mutableStateOf(false)}
+    val focusedChat=zen && tab==0
+    rememberBackPreview(focusedChat && headerPanel==null){zen=false}
     val flowShelf=remember(ws){FlowShelf(applicationContext,ws.projectId)}
     val assistantState=rememberSaveable {mutableStateOf(false)}
     var assistantOpen by assistantState
@@ -435,6 +438,9 @@ import android.content.Context.MODE_PRIVATE
     val deviceMode=DeviceMode.from(deviceModeName)
     val agentPackages by pref(settings,"execution.packages","off")
     val agentTerminal by pref(settings,"execution.terminal","off")
+    DisposableEffect(toolReview,activeThread){
+        onDispose {toolReview.restoreDefault()}
+    }
     DisposableEffect(toolReview,activeThread,endpoint,chosenModel,engine,deviceMode){
         onDispose {toolReview.leaveFull()}
     }
@@ -1884,7 +1890,10 @@ import android.content.Context.MODE_PRIVATE
                             createdId!=null -> uiString(R.string.wb_workflow_saved)
                             else -> result
                         }
-                        val receipt=msg("tool",payload).put("tool_call_id",call.getString("id"))
+                        val methodHint=if(flowTurn==null && guidance?.changed!=true && manageSkillTool in turnTools)
+                            knowledge?.afterExecution(name,outcome=="ok") else null
+                        val response=if(methodHint!=null)payload+"\n\n"+guidance(methodHint) else payload
+                        val receipt=msg("tool",response).put("tool_call_id",call.getString("id"))
                         if(local || agent is CodexAgent)receipt.put("aideToolSucceeded",outcome=="ok")
                         reads?.record(name,args,receipt,outcome=="ok")
                         history.put(receipt)
@@ -2100,6 +2109,11 @@ import android.content.Context.MODE_PRIVATE
         }
         releaseEditorFocus()
         choosing=WorkspaceSelection(browserDirectory,attachments,touch,purpose){releaseEditorFocus();choosing=null}
+    }
+    UpdateReminder(inForeground,tab==0 && !busy && input.isBlank() && headerPanel==null &&
+        !preparingFiles && !saving && !installing && pendingQuestion==null && toolReview.pending==null){
+        settingsPage=updatePage
+        navigate(3)
     }
     val monitorActions=monitored?.let {store->
         MonitorActions(members,updatingMonitor,add={selectWorkspaceFiles(SelectionPurpose.Monitor)},
@@ -2698,7 +2712,8 @@ import android.content.Context.MODE_PRIVATE
         })
     val suggestions=completions?.takeIf {nextPrompt==null && chatVisible() && !busy && !chatBuilding && !preparingFiles && pendingQuestion==null}
     CompositionLocalProvider(LocalPromptActions provides queueActions.takeIf {schemeGuide.isEmpty()},LocalCompletions provides suggestions,LocalConversationGrants provides grants,LocalChatControls provides controls,LocalWorkspaceListMotion provides listMotion,
-        LocalTokenFlow provides tokenFlow.takeIf {tab==0 && LocalDisplay.current.tokenFlow},
+        LocalChatZen provides focusedChat,
+        LocalTokenFlow provides tokenFlow.takeIf {tab==0 && !focusedChat && LocalDisplay.current.tokenFlow},
         LocalReplyReveal provides reveal?.takeIf {chatVisible() && it.thread==timeline.thread},
         LocalTimeline provides TimelineActions(timeline,busy,undoTurn,liveCall.takeIf {toolReview.pending!=null},"",{},
             {id->withContext(Dispatchers.IO){journal?.summary(timeline.thread,id) ?: snapshots.changes(timeline.thread,id)}},
@@ -2773,26 +2788,41 @@ import android.content.Context.MODE_PRIVATE
             },leading={shown->
                 if(shown==0){
                     DisposableEffect(Unit){onDispose {chatLogoBounds=null}}
-                    AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {alpha=chatLogoAlpha})
+                    val label=uiString(if(focusedChat)R.string.aide_zen_exit else R.string.aide_zen_enter)
+                    val logo=androidx.compose.animation.core.animateFloatAsState(if(focusedChat).8f else 1f,panelSpring(),label="Zen")
+                    Box(Modifier.fillMaxHeight().clickable(onClickLabel=label,role=Role.Button){
+                        touch?.play(TouchCue.Detent)
+                        headerPanel=null
+                        zen=!zen
+                    }.semantics {stateDescription=label},contentAlignment=Alignment.CenterStart){
+                        AideWordmark(Modifier.onGloballyPositioned {chatLogoBounds=it.boundsInWindow()}.graphicsLayer {
+                            alpha=chatLogoAlpha
+                            transformOrigin=androidx.compose.ui.graphics.TransformOrigin(0f,.5f)
+                            scaleX=logo.value;scaleY=logo.value
+                        })
+                    }
                 }else if(shown==1 && !apkProject){
-                    WorkspaceDirectoryButton(previewMode,expand={afterSave{headerPanel=null;directoryState.value=false;expandWorkspace()}}){
+                    WorkspaceDirectoryButton(previewMode,expand={afterSave{headerPanel=null;directoryState.value=false;expandWorkspace()}},show={
                         afterSave{
                             headerPanel=null;assistantOpen=false
+                            if(journal!=null && editorTab!="Git")previewMode="文件"
                             val dismiss=listMotion.dismissSheet
                             if(directoryState.value && dismiss!=null)dismiss() else directoryState.value=!directoryState.value
                         }
-                    }
-                    if(journal!=null){
+                    },browser=if(journal==null)null else {modifier,show->
                         val monitoring=editorTab=="Git" && changePage.value==DeviceChangePage.Monitor
-                        AgentImpactButton(journal,activeThread.orEmpty(),liveDeviceTurn,revision,monitoring){
+                        DeviceBrowserSwitch(journal,activeThread.orEmpty(),liveDeviceTurn,revision,monitoring,modifier,
+                            show={if(!monitoring && editorTab=="Git"){
+                                afterSave{previewMode="文件";directoryState.value=false;expandWorkspace()}
+                            }else show()}){monitor->
                             afterSave{
                                 headerPanel=null;directoryState.value=false;assistantOpen=false
-                                if(!monitoring)changePage.value=DeviceChangePage.Monitor
-                                previewMode=if(monitoring)"文件" else "Git"
+                                if(monitor)changePage.value=DeviceChangePage.Monitor
+                                previewMode=if(monitor)"Git" else "文件"
                                 expandWorkspace()
                             }
                         }
-                    }
+                    })
                 }
             },trailing={shown->
                 if(shown==0)ActionIcon("history",uiString(R.string.wb_history),!busy && (chatBuildState !in listOf("building","ready") || !prefs.getBoolean("chatBuildInstall",true))){
@@ -2850,7 +2880,7 @@ import android.content.Context.MODE_PRIVATE
             }
             return@MainPage
         }
-        if(shownTab==0)TokenBackdrop(tokenFlow)
+        if(shownTab==0 && !focusedChat)TokenBackdrop(tokenFlow)
         val footerInset=if(shownTab==0 || (shownTab==1 && editorAboveDock))LocalDockInset.current else 0.dp
         Column(Modifier.fillMaxSize().padding(horizontal=when(shownTab){0->chatGutter();1->workspaceGutter();else->0.dp}).padding(bottom=if(shownTab==3 || shownTab==2)0.dp else WorkbenchGap+footerInset),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             if(installing && shownTab!=0){

@@ -15,3 +15,8 @@ internal fun Context.offlineExtension(name: String): InputStream? {
         null
     }
 }
+
+// The edition is immutable for this process. No network or payload decompression.
+internal fun Context.includesExtensions(): Boolean = runCatching {
+    assets.openFd("offline/vosk-model-small-cn-0.22.zip").use { it.length > 0 }
+}.getOrDefault(false)

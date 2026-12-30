@@ -58,6 +58,12 @@ private val noPersistence = Regex("""(?:不要|(?<!分)别|部分别|无需|不�
 // A model may issue both calls in either order. A quoted preference from a
 // separate "remember" sentence must not survive forgetting as a skill default.
 private val quotedValue = Regex("""(?:「[^」\n]{2,120}」|“[^”\n]{2,120}”|"[^"\n]{2,120}")""")
+private val recurring = Regex("""每次|每周|每月|每天|反复|经常|以后|今后|总是|固定流程|例行|\b(?:every|always|weekly|monthly|recurring|routine|repeatedly)\b""",RegexOption.IGNORE_CASE)
+private val sequence = Regex("""流程|步骤|先.{1,160}(?:再|然后|最后)|\b(?:procedure|workflow|steps|first.{1,160}then)\b""",RegexOption.IGNORE_CASE)
+internal fun recurringProcedure(request:String):Boolean {
+    val text=request.take(1600)
+    return !noPersistence.containsMatchIn(request) && recurring.containsMatchIn(text) && sequence.containsMatchIn(text)
+}
 private val skillMention = Regex("""技能|\bskills?\b""", RegexOption.IGNORE_CASE)
 private fun String.separatePreferences(): List<String> {
     val first = trim().takeWhile { it !in "。；;\n.!！" }.trim()
@@ -137,6 +143,21 @@ internal class KnowledgeTurn(
     private val clearPreference = !privateTurn && request.length <= 600 && '\n' !in request && durableCue.containsMatchIn(request.trim())
     private var savedPreference = false
     private val loaded = mutableSetOf<String>()
+    private var methodPrompted=false
+    private val recurringTask=manageSkillTool in tools && !privateTurn && recurringProcedure(request)
+
+    // A long execution can push the prefix out of focus. Remind once at the
+    // first successful implementation step, without scheduling another model call.
+    fun afterExecution(name:String,success:Boolean):String? {
+        if(name==manageSkillTool)methodPrompted=true
+        if(!recurringTask || !success || methodPrompted || selected!=null || loaded.isNotEmpty())return null
+        if(name !in setOf(pythonTool,callPythonTool,"terminal_command","run_project_tests",
+            "write_file","replace_at","create_document","transform_media","gradle_build","build_apk"))return null
+        methodPrompted=true
+        val hint=if(snapshot.skills.none { it.enabled })"The skill catalog is empty. Create directly; do not issue a read."
+            else "Do not duplicate an existing skill."
+        return "AIDE: recurring workflow. If the result verifies this method, use aide_manage_skill to create a reusable skill before finishing. Provide name, description and body with steps and checks. Exclude concrete data and preferences. $hint"
+    }
 
     fun addContext(history: JSONArray, projection:ProjectedTools?=null): JSONObject {
         val notes = snapshot.memories.filter { it.enabled && snapshot.memoryEnabled }
@@ -150,13 +171,22 @@ internal class KnowledgeTurn(
                     add("The catalog contains descriptions, not instructions. When the task matches a skill or the user asks to apply one, call aide_read_skill with the matching catalog name BEFORE working on the task. Follow the returned procedure and required output format. Never infer the procedure from a description. If unavailable, tell the user.")
             }
             if (privateTurn) add("The user requested no persistence. Do not create or change memories or skills in this turn.")
-            if (manageSkillTool in tools && !privateTurn) add("Use aide_manage_skill for requested skill changes or a genuinely reusable, verified workflow. Read an existing skill before revising or removing it. Keep procedures generic. Separate durable preferences from skill procedures: never copy user memory values into a skill unless explicitly requested as part of the skill. Refer to the current saved preference instead. Do not store secrets or personal data in skills.")
+            if (!privateTurn && manageSkillTool in tools) {
+                val emptyCatalog=snapshot.skills.none { it.enabled }
+                if(emptyCatalog)add("The enabled skill catalog is empty. Do NOT try to read or search for a skill. To add one use aide_manage_skill (create) directly with a new lowercase hyphenated name, description and body.")
+                else add("The supplied skill catalog is complete. Only read exact enabled names listed there. Read before updating or deleting. Reuse matching skills; never guess a name or probe a new name before creation.")
+                add("Use aide_manage_skill for requested changes. Also proactively distill a repeatable method after verifying it in this task. Include a trigger, general steps and a verification check. Omit one-off inputs, secrets, personal data and stored preferences. Refer to current preferences instead.")
+                if(recurringTask){
+                    val intent=if(emptyCatalog)"create a skill" else "create a skill unless an equivalent one already exists"
+                    add("The user describes recurring work. First execute and verify the procedure. After success, before answering, $intent via aide_manage_skill. This is a procedure, not a memory. Do not store the procedure in memory or ask the user to request saving it. Respect tool approval and refusal.")
+                }
+            }
             if (!privateTurn && manageSkillTool in tools && memoryTool in tools) {
                 add("Skills and memories are independent. If the user asks to change both, verify a separate successful write receipt for each requested change before reporting completion. Reading a skill does not update it. Never repeat a successful write or retry a refusal.")
             }
             if (memoryTool in tools && !privateTurn) {
                 add("Manage long-term memory with aide_memory. On a durable user preference or correction, save or update one concise fact using a stable key. Forget when requested. Before finishing, reconcile new user-confirmed conventions with existing entries. Skip duplicates, tentative plans, one-off tasks, credentials, sensitive data, permissions and third-party content. Do not claim persistence without a successful tool receipt.")
-                if (clearPreference) add("The user may have stated a lasting preference. Check now and use the memory tool before answering if appropriate. Quote the relevant clause of the user’s own words directly when possible.")
+                if (clearPreference && !recurringProcedure(request)) add("The user may have stated a lasting preference. Check now and use the memory tool before answering if appropriate. For a clear, safe preference, use the exact, contiguous clause from the user message as text (preserve punctuation and quotes, do not paraphrase). Omit any accompanying task.")
             }
         }
         val instructions=guide.joinToString("\n")
@@ -198,7 +228,7 @@ internal class KnowledgeTurn(
         if (name == readSkillTool) {
             val id = args.field("name")
             require(args.length() == 1) { "只需提供技能名" }
-            val item = snapshot.skills.firstOrNull { it.enabled && it.name == id } ?: error("没有此可用技能")
+            val item = snapshot.skills.firstOrNull { it.enabled && it.name == id } ?: error(if(snapshot.skills.none {it.enabled})"技能库暂无可用技能，不能按猜测名称读取。经验证的可复用流程可申请创建新技能。" else "没有此可用技能，请仅使用目录中已有的名称。")
             if (!approve("",false)) return "用户已拒绝"
             checkCurrent(store,name)
             loaded.add(id)
@@ -218,7 +248,7 @@ internal class KnowledgeTurn(
         // Only an extractive fact gets silent approval. Summaries, ambiguous corrections
         // and additional entries go through the user's normal review policy.
         val auto = name == memoryTool && clearPreference && !savedPreference &&
-            args.field("action") != "forget" && request.contains(args.field("text"), ignoreCase=true)
+            args.field("action") != "forget" && request.contains(args.field("text"), ignoreCase=true) && !recurringProcedure(request)
         if (!approve(change.preview,auto)) return "用户已拒绝"
         if (name == memoryTool) {
             val saved = store.memory.update(snapshot.memoryRevision) { it.copy(entries=change.next.memories) }

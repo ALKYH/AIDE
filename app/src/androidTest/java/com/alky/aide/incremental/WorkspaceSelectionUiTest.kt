@@ -216,7 +216,7 @@ class WorkspaceSelectionUiTest {
                     assertTrue(second.contains(updated))
                     assertFalse(second.contains(drop.name) || second.contains(privateNote))
                     val denial=JSONObject(checkNotNull(server.takeRequest(2,TimeUnit.SECONDS)).body.readUtf8()).getJSONArray("messages")
-                    assertTrue(denial.getJSONObject(denial.length()-1).getString("content").contains("从工作区选择"))
+                    assertTrue(denial.getJSONObject(denial.length()-1).getString("content").contains(uiString(R.string.wb_select_target)))
                     assertEquals(privateNote,drop.readText())
                     assertEquals(1,journal.recent().size)
                 }

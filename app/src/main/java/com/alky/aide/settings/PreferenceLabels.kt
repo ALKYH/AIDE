@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 /** Display names for stable preference keys and routes. Never use translated labels as stored values. */
 internal fun prefLabel(key:String):String {
     val res=when(key){
+        updatePage -> R.string.aide_updates
         "APK 源码和资源分析" -> R.string.pref_inspect_apk_code_and_resources
         "Codex 引擎" -> R.string.pref_codex_engine
         "Excel 读写" -> R.string.pref_read_and_write_excel

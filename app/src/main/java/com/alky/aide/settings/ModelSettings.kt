@@ -80,6 +80,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     val bundled = remember(context) { codexPackaged(context) }
     val pack = remember(context) { CodexRuntime.downloadPack(context) }
     val offline = remember(context) { CodexRuntime.offlinePack(context) }
+    val localCodex=remember(context){offline!=null && context.includesExtensions()}
     val hasCodex = bundled || pack != null || offline != null
     val download by CodexRuntime.status.collectAsState()
     var engine by remember(savedEngine, endpoint) {
@@ -168,6 +169,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                         ModelEngine.Codex -> when {
                             bundled -> uiString(R.string.pref_responses_built_in_rust_engine)
                             installed != null -> uiString(R.string.pref_responses_rust_engine_installed)
+                            localCodex -> uiString(R.string.aide_included_codex)
                             pack == null && offline != null -> uiString(R.string.pref_responses_import_an_offline_engine)
                             pack == null -> uiString(R.string.pref_no_engine_package_for_this_architecture)
                             else -> uiString(R.string.pref_responses_mib_on_demand, pack.archive.size / (1024 * 1024))
@@ -188,11 +190,11 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     ready != null && ready == offline -> uiString(R.string.pref_native_goals_ready, ready.tag)
                     ready != null -> uiString(R.string.pref_installed, ready.tag)
                     pack == null -> uiString(R.string.pref_select_an_offline_package_for_this)
-                    else -> current?.label ?: uiString(R.string.pref_downloads_on_first_use)
+                    else -> current?.label ?: uiString(if(localCodex)R.string.aide_included_codex else R.string.pref_downloads_on_first_use)
                 }
                 SettingsInfo(uiString(R.string.pref_engine_status), detail)
                 if(ready==null && pack!=null && current?.busy!=true)
-                    SettingsAction(uiString(R.string.pref_download_engine),enabled=!busy){
+                    SettingsAction(uiString(if(localCodex)R.string.aide_deploy else R.string.pref_download_engine),enabled=!busy){
                         scope.launch {
                             try{RuntimeRegistry.manage(context,RuntimeKind.CODEX,RuntimeOperation.Install)}
                             catch(e:CancellationException){throw e}

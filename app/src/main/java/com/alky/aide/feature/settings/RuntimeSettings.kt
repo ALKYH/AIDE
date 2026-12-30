@@ -148,8 +148,10 @@ private val categories=listOf(
         SettingsInfo("Codex",summary,"tiles")
         if(!bundled){
             download?.let {pack->
-                if(state?.health!=RuntimeHealth.Ready)SettingsAction(uiString(R.string.pref_download_engine),
-                    pack.tag+" · "+runtimeSize(pack.archive.size),canChange){perform(RuntimeOperation.Install)}
+                val local=remember(context){context.includesExtensions()}
+                val source=if(local)offline ?: pack else pack
+                if(state?.health!=RuntimeHealth.Ready)SettingsAction(uiString(if(local)R.string.aide_deploy else R.string.pref_download_engine),
+                    source.tag+" · "+runtimeSize(source.archive.size),canChange){perform(RuntimeOperation.Install)}
             }
             offline?.let {pack->SettingsAction(uiString(R.string.pref_import_offline_engine),pack.archive.name,canChange){
                 runCatching {picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}

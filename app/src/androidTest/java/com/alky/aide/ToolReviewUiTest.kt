@@ -22,6 +22,19 @@ class ToolReviewUiTest {
 
     @Before @After fun reset(){settings.edit().clear().commit()}
 
+    @Test fun onlySettingsChangeDefaults(){
+        gate.select(ExecutionAccess.Auto)
+        assertEquals(ExecutionAccess.Restricted,ToolReviewGate(settings).access)
+        gate.setDefault(ExecutionAccess.Auto)
+        gate.select(ExecutionAccess.Restricted)
+        assertEquals(ExecutionAccess.Auto,ToolReviewGate(settings).access)
+        gate.restoreDefault()
+        assertEquals(ExecutionAccess.Auto,gate.access)
+        assertTrue(runCatching {gate.setDefault(ExecutionAccess.Full)}.isFailure)
+        gate.setDefault(ExecutionAccess.Restricted)
+        assertEquals(ExecutionAccess.Restricted,ToolReviewGate(settings).access)
+    }
+
     private fun history()=ReviewEntry.entries(settings.getString(ReviewEntry.key,"").orEmpty())
     private suspend fun pending():ToolReviewPrompt=withTimeout(5000){
         while(gate.pending==null)delay(20)

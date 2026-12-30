@@ -101,19 +101,19 @@ class DeviceAgentUiTest {
             fun reply(m:JSONObject)=MockResponse().setBody(JSONObject().put("choices",
                 JSONArray().put(JSONObject().put("message",m))).toString())
             fun call(op:String,body:String?=null):MockResponse {
-                val args=JSONObject().put("path","清单.txt")
+                val args=JSONObject().put("action",op).put("path","清单.txt")
                 if(body!=null)args.put("content",body)
                 return reply(msg("assistant","").put("tool_calls",JSONArray().put(JSONObject()
                     .put("type","function").put("id",UUID.randomUUID().toString())
-                    .put("function",JSONObject().put("name",op).put("arguments",args.toString())))))
+                    .put("function",JSONObject().put("name","filesystem").put("arguments",args.toString())))))
             }
             MockWebServer().use {server->
                 server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false)
                 server.start()
                 server.enqueue(reply(msg("assistant","收到问候。")))
-                server.enqueue(call("write_file","旧提议"))
-                server.enqueue(call("read_file"))
-                server.enqueue(call("write_file","外部数据和新提议"))
+                server.enqueue(call("write","旧提议"))
+                server.enqueue(call("read"))
+                server.enqueue(call("write","外部数据和新提议"))
                 server.enqueue(reply(msg("assistant","已重新核对并更新。")))
                 settings.edit().putString("url",server.url("/v1").toString()).putString("model","fixture")
                     .putString("chatModel","fixture").putString("modelEngine",ModelEngine.Native.name)
@@ -149,9 +149,13 @@ class DeviceAgentUiTest {
                     waitFor(hasContentDescription("查看完整对话")).performClick()
                     waitFor(hasText("已修改 1 个文件")).assertIsDisplayed()
                     val requests=List(4){JSONObject(checkNotNull(server.takeRequest(2,TimeUnit.SECONDS)).body.readUtf8())}
-                    val tools=requests.first().getJSONArray("tools").toString()
-                    assertTrue(tools.contains("write_file"))
-                    assertFalse(tools.contains("build_apk"))
+                    val tools=requests.first().getJSONArray("tools")
+                    val registry=(0 until tools.length()).map {tools.getJSONObject(it).getJSONObject("function")}
+                    val files=registry.single {it.getString("name")=="filesystem"}
+                    val actions=files.getJSONObject("parameters").getJSONObject("properties")
+                        .getJSONObject("action").getJSONArray("enum")
+                    assertTrue((0 until actions.length()).any {actions.getString(it)=="write"})
+                    assertFalse(registry.any {it.getString("name") in setOf("build","build_apk")})
                     assertTrue(requests.first().getJSONArray("messages").toString().contains(label))
                     fun receipt(index:Int)=requests[index].getJSONArray("messages").let {all->
                         (0 until all.length()).map {all.getJSONObject(it)}.last {it.getString("role")=="tool"}.getString("content")

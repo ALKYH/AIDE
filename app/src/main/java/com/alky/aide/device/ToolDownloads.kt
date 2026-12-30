@@ -78,12 +78,13 @@ internal object ToolDownloads {
     }
     fun local(context:Context,tool:OptionalTool)=active(context,tool)?.let {(r,f)->ToolLocal(r.version,f.length())}
 
-    private fun <T> request(url:String,read:(InputStream,Long)->T):T {
+    private fun <T> request(url:String,head:Boolean=false,read:(InputStream,Long)->T):T {
         var target=URL(url)
         repeat(8){
             require(target.protocol=="https")
             val c=target.openConnection() as HttpsURLConnection
             try {
+                if(head)c.requestMethod="HEAD"
                 c.instanceFollowRedirects=false;c.connectTimeout=18000;c.readTimeout=45000
                 c.setRequestProperty("User-Agent","AIDE-Android/1.0");c.setRequestProperty("Accept-Encoding","identity")
                 val code=c.responseCode
@@ -95,6 +96,12 @@ internal object ToolDownloads {
             }finally {c.disconnect()}
         }
         error("下载地址重定向次数过多")
+    }
+    internal fun latestAide()=JSONObject(metadata("https://api.github.com/repos/ALKYH/AIDE/releases/latest"))
+    internal fun latestAideChecksums()=metadata("$aideRepo/releases/latest/download/SHA256SUMS.txt")
+    internal fun aideSize(release:AppRelease)=request(release.url,head=true){_,size->
+        require(size in 1..maxDownload)
+        size
     }
     private fun metadata(url:String)=request(url){input,_->
         val out=java.io.ByteArrayOutputStream()

@@ -90,7 +90,7 @@ internal data class WorkbenchChoice(val label: String, val enabled: Boolean = tr
     val selected: Boolean = false, val activate: () -> Unit)
 
 @Composable internal fun WorkbenchMenu(
-    expanded: Boolean, dismiss: () -> Unit, choices: List<WorkbenchChoice>, alignEnd: Boolean = false,
+    expanded: Boolean, dismiss: () -> Unit, choices: List<WorkbenchChoice>, alignEnd: Boolean = false, footer:String?=null,
 ) {
     WindowListPopup(show = expanded, onDismissRequest = dismiss,
         alignment = if (alignEnd) PopupPositionProvider.Align.End else PopupPositionProvider.Align.Start) {
@@ -98,6 +98,12 @@ internal data class WorkbenchChoice(val label: String, val enabled: Boolean = tr
             choices.forEachIndexed { index, choice ->
                 DropdownImpl(text = choice.label, optionSize = choices.size, isSelected = choice.selected,
                     index = index, enabled = choice.enabled) { dismiss(); choice.activate() }
+            }
+            if(footer!=null){
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal=16.dp),
+                    color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+                androidx.compose.material3.Text(footer,Modifier.padding(horizontal=16.dp,vertical=10.dp),
+                    style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

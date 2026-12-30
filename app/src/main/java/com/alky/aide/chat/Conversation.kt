@@ -33,6 +33,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.channels.BufferOverflow
 
+internal fun elapsedLabel(ms:Long):String {
+    val seconds=ms/1000
+    return when {
+        seconds>=3600 -> uiString(R.string.aide_time_hours,seconds/3600,seconds/60%60,seconds%60)
+        seconds>=60 -> uiString(R.string.aide_time_minutes,seconds/60,seconds%60)
+        else -> uiString(R.string.aide_time_secs,"%.2f".format(ms.coerceAtMost(59999)/1000.0))
+    }
+}
+
 internal data class ConversationRow(val offset:Int,val role:String,val body:String,val undoOffset:Int?)
 
 // Owned by the current project's timeline. Switching panels can reuse the same immutable rows.
@@ -306,7 +315,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
             }
         }
     }
-    val useRail=!recent && LocalPanelActive.current && visibleRows.isNotEmpty()
+    val useRail=!LocalChatZen.current && !recent && LocalPanelActive.current && visibleRows.isNotEmpty()
     val rail=remember(thread,useRail){RailMotion()}
     val density=LocalDensity.current
     val bounds=remember(columnPx,density,viewport){RailBounds(with(density){columnPx.toDp()},viewport)}
@@ -474,6 +483,8 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             }
                         }
                         var expanded by rememberSaveable(id){mutableStateOf(false)}
+                        HorizontalDivider(Modifier.padding(horizontal=2.dp).padding(top=5.dp,bottom=2.dp),
+                            color=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.13f))
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Box(Modifier.weight(1f)){
                                 PanelExpansion(unavailable){Text(uiString(R.string.chat_snapshot_missing),style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)}
@@ -490,12 +501,27 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                                     }
                                 }
                             }
-                            AnimatedVisibility(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id")){
-                                Box {
-                                    var menu by remember {mutableStateOf(false)}
-                                    ActionIcon("more",uiString(R.string.chat_turn_more)){menu=true}
-                                    WorkbenchMenu(menu,{menu=false},listOf(WorkbenchChoice(uiString(R.string.chat_fork)){actions.fork?.invoke(id)}),alignEnd=true)
+                            Box {
+                                val context=androidx.compose.ui.platform.LocalContext.current
+                                var menu by remember(id){mutableStateOf(false)}
+                                var duration by remember(id){mutableStateOf<Long?>(null)}
+                                val canFork=!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id")
+                                ActionIcon("more",uiString(R.string.chat_turn_more)){menu=true}
+                                if(menu && duration==null)LaunchedEffect(id){
+                                    try {duration=TaskLedger.turnDuration(context.applicationContext,id)}
+                                    catch(_:android.database.SQLException){ /* older conversations still support copy */ }
                                 }
+                                WorkbenchMenu(menu,{menu=false},buildList {
+                                    if(role=="助手" && body.isNotBlank()){
+                                        add(WorkbenchChoice(uiString(R.string.aide_copy_reply)){
+                                            val reply=if(legacyPhone)ResearchFiles.display(body).removePrefix("phone-use · ") else body
+                                            runCatching {copyWorkspaceText(context,"AIDE",reply)}.onFailure {
+                                                android.widget.Toast.makeText(context,uiString(R.string.aide_copy_failed),android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        })
+                                    }else add(WorkbenchChoice(uiString(R.string.aide_copy_reply),enabled=false){})
+                                    if(canFork)add(WorkbenchChoice(uiString(R.string.chat_fork)){actions.fork?.invoke(id)})
+                                },alignEnd=true,footer=duration?.let {uiString(R.string.aide_elapsed,elapsedLabel(it))})
                             }
                             ChatSwap(undone to unavailable,align=Alignment.CenterEnd){(reverted,failed)->
                                 if(reverted)Text(if(phoneTurn)uiString(R.string.chat_undo_files_done) else uiString(R.string.chat_undo_done),style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,

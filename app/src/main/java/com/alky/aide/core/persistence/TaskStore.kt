@@ -87,6 +87,16 @@ internal class TaskStore(app:Context,filename:String="task-ledger.db"):SQLiteOpe
             }
         }
     }
+    // A turn can have more than 40 stage transitions. Read the parent row
+    // directly so pauses, tool calls and permission waits are included once.
+    fun turnDuration(id:String):Long?=readableDatabase.rawQuery(
+        "SELECT started,updated,stage FROM tasks WHERE id=? AND kind=?",
+        arrayOf(id,TaskKind.Conversation.name)).use {row->
+        if(!row.moveToFirst())return null
+        val stage=TaskStage.valueOf(row.getString(2))
+        if(!stage.terminal || stage==TaskStage.Interrupted)return null
+        (row.getLong(1)-row.getLong(0)).takeIf {it>=0L}
+    }
     fun log(task:String)=readableDatabase.rawQuery("SELECT stage,time FROM stages WHERE task=? ORDER BY rowid DESC LIMIT 40",arrayOf(task)).use {c->
         buildList {while(c.moveToNext())add(TaskStage.valueOf(c.getString(0)) to c.getLong(1))}.asReversed()
     }

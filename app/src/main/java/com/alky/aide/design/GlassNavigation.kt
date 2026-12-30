@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 // Scrollable pages consume this inside their scroll container so the last item clears the dock.
+internal val LocalChatZen=compositionLocalOf {false}
 internal val LocalDockInset = compositionLocalOf { 0.dp }
 private val dockGap = 8.dp
 internal val dockLensInset = 5.dp
@@ -118,15 +119,17 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     val inset=dockInset(height)
     // A single progress value keeps the composer and all three dock styles together.
     // Start fully visible on cold launch, reset while the IME covers the dock.
-    val reveal=remember {Animatable(if(keyboard)0f else 1f)}
-    LaunchedEffect(keyboard){
+    val zen=LocalChatZen.current
+    val reveal=remember {Animatable(if(keyboard || zen)0f else 1f)}
+    LaunchedEffect(keyboard,zen){
         if(keyboard)reveal.snapTo(0f)
+        else if(zen)reveal.animateTo(0f,tween(210))
         else if(reveal.value<1f)reveal.animateTo(1f,tween(280,easing=LinearOutSlowInEasing))
     }
     val shared=LocalGlassScene.current
     // Keep the same scene, blur and lens attached throughout a tab switch.
     // A fixed footer simply samples the page surface underneath it.
-    val liveDock=!hideDock && !keyboard
+    val liveDock=!hideDock && !keyboard && (!zen || reveal.value>0f)
     val accelerated=glass && Build.VERSION.SDK_INT>=31 && LocalView.current.isHardwareAccelerated
     // The editor and chat reserve the whole dock inset. A scroll never
     // changes the material behind their lens. Only keep a live page recording
@@ -193,7 +196,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                 // dragging, cache only its base so the lens can move directly.
                 compositingStrategy=if(fixed && resting.value)CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }
-        if (!hideDock && !keyboard && !glass) {
+        if (liveDock && !glass) {
             val bar=dockMotion.fillMaxWidth().height(height)
             if(display.style==VisualStyle.MATERIAL3){
                 CompositionLocalProvider(LocalRippleConfiguration provides null){
@@ -224,7 +227,7 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
                     }
                 }
             }
-        } else if (!hideDock && !keyboard) {
+        } else if (liveDock) {
             Box(dockMotion.padding(horizontal=12.dp, vertical=dockGap)
                 .widthIn(max=520.dp).fillMaxWidth().height(height)
                 .shadow(5.dp, CircleShape).clip(CircleShape)) {
