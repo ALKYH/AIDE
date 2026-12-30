@@ -1,6 +1,7 @@
 """Check all split APKs against the universal APK before signing a release."""
 import hashlib
 import json
+import os
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -35,6 +36,9 @@ def main():
         variants[abi] = inspect_apk(out / apk["outputFile"], {abi} if abi else abis)
         versions.add((apk["versionCode"], apk["versionName"]))
     assert set(variants) == abis | {None} and len(versions) == 1
+    code, name = versions.pop()
+    if os.environ.get("GITHUB_REF_TYPE") == "tag":
+        assert os.environ["GITHUB_REF_NAME"] == "v" + name, (name, code)
     assert all(dex == variants[None] for dex in variants.values())
 
 

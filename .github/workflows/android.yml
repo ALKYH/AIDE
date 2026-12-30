@@ -1,0 +1,41 @@
+name: Android release build
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Install Android SDK
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"'
+      - name: Run JVM tests and build instrumentation tests
+        run: bash gradlew --max-workers=3 :app:testDebugUnitTest :app:assembleDebugAndroidTest
+      - name: Build R8 release APKs
+        run: bash gradlew --max-workers=3 -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8" -PaideAbis=true :app:assembleRelease
+      - name: Verify version, DEX and ABI contents
+        run: python3 native/verify_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-android-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/*-unsigned.apk
+            app/build/outputs/apk/release/output-metadata.json
+          if-no-files-found: error
+          retention-days: 7
