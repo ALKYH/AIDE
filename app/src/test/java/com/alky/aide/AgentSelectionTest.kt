@@ -14,6 +14,7 @@ class AgentSelectionTest {
         val request=ByteArrayOutputStream()
         override fun getOutputStream()=request
         override fun getResponseCode()=status
+        override fun getErrorStream()=if(status>=400)body.byteInputStream() else null
         override fun getInputStream()=body.byteInputStream()
         override fun getCipherSuite()="test"
         override fun getServerCertificates():Array<Certificate>?=null
@@ -117,6 +118,34 @@ class AgentSelectionTest {
             val names=(0 until (tools?.length() ?: 0)).map { tools!!.getJSONObject(it).getJSONObject("function").getString("name") }
             assertEquals(allowed,names.toSet())
             assertEquals("Bearer test",reply.getRequestProperty("Authorization"))
+        }
+    }
+
+    @Test fun onlyRejectedSchemaRetriesOnceWithoutExpandingPermissions(){
+        val history=JSONArray().put(msg("user","read"))
+        val before=history.toString()
+        val scope=ProjectedTools(setOf("list_files","write_file"),denied="write_file")
+        val wires=mutableListOf<Reply>()
+        val agent=Agent("https://example.invalid","test",""){
+            (if(wires.isEmpty())Reply(it,"invalid_function_parameters",422) else Reply(it)).also(wires::add)
+        }
+        agent.step(history,scope)
+        assertEquals(2,wires.size)
+        val names=wires.map {
+            val tools=JSONObject(it.request.toString()).getJSONArray("tools")
+            assertEquals(1,tools.length())
+            tools.getJSONObject(0).getJSONObject("function").getString("name")
+        }
+        assertEquals(listOf("filesystem","list_files"),names)
+        assertEquals(before,history.toString())
+        for(code in listOf(400,429,503)){
+            var count=0
+            val failing=Agent("https://example.invalid","test",""){
+                count++
+                Reply(it,"invalid_function_parameters",code)
+            }
+            assertThrows(IllegalArgumentException::class.java){failing.step(history,scope)}
+            assertEquals(if(code==400)2 else 1,count)
         }
     }
 }

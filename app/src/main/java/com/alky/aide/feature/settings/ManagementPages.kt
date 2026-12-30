@@ -21,6 +21,22 @@ import kotlinx.coroutines.*
 internal class TaskNavigation(val editable:Boolean,val open:(String)->Unit,val workflow:(String)->Unit,val file:(String)->Unit,val reload:suspend ()->Unit)
 internal val LocalTaskNavigation=staticCompositionLocalOf<TaskNavigation?> {null}
 
+private fun ToolFamily.title()=uiString(when(name){
+    "filesystem"->R.string.pref_family_filesystem
+    "media"->R.string.pref_family_media
+    "python"->R.string.pref_family_python
+    "shell"->R.string.pref_family_shell
+    "git"->R.string.pref_family_git
+    "build"->R.string.pref_family_build
+    "artifact"->R.string.pref_family_artifact
+    "sandbox"->R.string.pref_family_sandbox
+    "operate_phone"->R.string.pref_family_operate_phone
+    "knowledge"->R.string.pref_family_knowledge
+    "create_workflow"->R.string.pref_family_create_workflow
+    "interaction"->R.string.pref_family_interaction
+    else->error("Unknown tool family")
+})
+
 @Composable internal fun ToolCatalogPage(ws:Workspace,back:()->Unit){
     var search by remember {mutableStateOf("")}
     var selected by remember {mutableStateOf("")}
@@ -31,42 +47,81 @@ internal val LocalTaskNavigation=staticCompositionLocalOf<TaskNavigation?> {null
     LaunchedEffect(ws,epoch){
         extensions=AgentPython(ws.context,ws.projectId).storage {it.tools()}
     }
-    val filtered=remember(search){
-        ToolRegistry.catalog.values.filter {
-            val meta=it.descriptor
-            listOf(meta.id,chatLabel(meta.label),chatLabel(meta.group)).any {name->name.contains(search,true)}
-        }.groupBy {it.descriptor.group}
+    var expanded by remember {mutableStateOf("")}
+    var legacy by pref(settings,legacyFamiliesKey,"")
+    val fallback=remember(legacy){legacy.split(',').filter(String::isNotBlank).toSet()}
+    fun setLegacy(key:String,use:Boolean){
+        legacy=(if(use)fallback+key else fallback-key).sorted().joinToString(",")
+    }
+    val filtered=remember(search,Locale.getDefault()){
+        ToolFamilies.all.mapNotNull {family->
+            val match=family.title().contains(search,true) || family.name.contains(search,true)
+            val tools=family.ids.map(ToolRegistry.catalog::getValue).filter {
+                val meta=it.descriptor
+                match || meta.id.contains(search,true) || chatLabel(meta.label).contains(search,true) ||
+                    family.branches.any {b->b.legacyId==meta.id && b.label.contains(search,true)}
+            }
+            if(tools.isEmpty())null else family to tools
+        }
     }
     SettingsPageLayout(toolCatalogPage,back){
         SettingsForm {AideInput(search,{search=it},label=uiString(R.string.pref_search_by_name_or_tool_id))}
-        if(search.isBlank())ToolPackageActions(ws){epoch++}
+        if(search.isBlank()){
+            ToolPackageActions(ws){epoch++}
+            SettingsSection(uiString(R.string.pref_family_protocol)){
+                SettingsSwitch(uiString(R.string.pref_family_legacy),"*" in fallback,
+                    summary=uiString(R.string.pref_family_summary)){setLegacy("*",it)}
+            }
+        }
         val custom=extensions.filter {it.name.contains(search,true) || it.description.contains(search,true)}
         if(custom.isNotEmpty())SettingsSection(uiString(R.string.pref_project_tools)){
             custom.forEach {item->SettingsInfo(item.name,(if(item.enabled)uiString(R.string.pref_enabled) else uiString(R.string.pref_disabled))+" · "+item.description)}
         }
         if(filtered.isEmpty() && custom.isEmpty())SettingsInfo(uiString(R.string.pref_no_matching_tools_727),uiString(R.string.pref_try_another_search))
-        filtered.forEach {(group,tools)->
-            SettingsSection(chatLabel(group)){
-                tools.forEach {tool->
-                    val meta=tool.descriptor
-                    val disabled=meta.id in denied.split(',')
-                    val dependency=!disabled && !ToolRegistry.enabled(meta.id,denied)
-                    SettingsAction(chatLabel(meta.label),meta.id+when {disabled->uiString(R.string.pref_disabled_729);dependency->uiString(R.string.pref_dependency_disabled);else->""}){
-                        selected=if(selected==meta.id)"" else meta.id
-                    }
-                    PanelExpansion(selected==meta.id){
-                        Column {
-                            val args=tool.parameters.optJSONObject("properties")?.keys()?.asSequence()?.joinToString().orEmpty()
-                            val runtime=if(tool.id in pythonActions || tool.id==pythonTool)uiString(R.string.pref_python_configured_engine) else prefLabel(RuntimeKind.resolve(tool.id){RuntimeKind.MICRO}.title)
-                            SettingsInfo(uiString(R.string.pref_runtimes),runtime)
-                            SettingsInfo(uiString(R.string.pref_parameters),args.ifBlank {uiString(R.string.pref_no_parameters)})
-                            if(toolDependencies[meta.id]!=null)SettingsInfo(uiString(R.string.pref_dependencies),toolDependencies.getValue(meta.id).joinToString())
-                            SettingsInfo(uiString(R.string.pref_scope_735),tool.policy?.risk?.let(::chatLabel) ?: uiString(R.string.pref_subject_to_current_grants_mode_and))
-                            if(tool.policy!=null)SettingsSwitch(uiString(R.string.pref_allow_assistant_access),!disabled,
-                                summary=uiString(R.string.pref_model_workspace_and_approval_rules_still)){enabled->
-                                val list=settings.getString("agentDeniedTools","").orEmpty().split(',').filter {it.isNotBlank()}.toMutableSet()
-                                if(enabled)list.remove(meta.id)else list.add(meta.id)
-                                settings.edit().putString("agentDeniedTools",list.joinToString(",")).apply()
+        if(filtered.isNotEmpty())SettingsSection(uiString(R.string.pref_tool_permissions)){
+            filtered.forEach {(family,tools)->
+                val count=family.ids.count {ToolRegistry.enabled(it,denied)}
+                val state=uiString(when(count){
+                    0->R.string.pref_family_none
+                    family.ids.size->R.string.pref_family_all
+                    else->R.string.pref_family_some
+                })
+                val open=search.isNotBlank() || expanded==family.name
+                SettingsAction(family.title()+"   "+count+" / "+family.ids.size,family.name+" · "+state,search.isBlank()){
+                    expanded=if(open)"" else family.name
+                    selected=""
+                }
+                PanelExpansion(open){
+                    Column(Modifier.padding(start=12.dp)){
+                        if(!family.single && "*" !in fallback){
+                            SettingsSwitch(uiString(R.string.pref_family_fallback),family.name in fallback){
+                                setLegacy(family.name,it)
+                            }
+                        }
+                        tools.forEach {tool->
+                            val meta=tool.descriptor
+                            val disabled=meta.id in denied.split(',')
+                            val actions=family.branches.filter {it.legacyId==meta.id}.joinToString(" / "){it.label}
+                            val label=if(family.single)meta.id else actions+" · "+meta.id
+                            val dependency=!disabled && !ToolRegistry.enabled(meta.id,denied)
+                            SettingsAction(chatLabel(meta.label),label+when {disabled->uiString(R.string.pref_disabled_729);dependency->uiString(R.string.pref_dependency_disabled);else->""}){
+                                selected=if(selected==meta.id)"" else meta.id
+                            }
+                            PanelExpansion(selected==meta.id){
+                                Column {
+                                    val args=tool.parameters.optJSONObject("properties")?.keys()?.asSequence()?.joinToString().orEmpty()
+                                    val runtime=if(tool.id in pythonActions || tool.id==pythonTool)uiString(R.string.pref_python_configured_engine) else prefLabel(RuntimeKind.resolve(tool.id){RuntimeKind.MICRO}.title)
+                                    SettingsInfo(uiString(R.string.pref_runtimes),runtime)
+                                    SettingsInfo(uiString(R.string.pref_parameters),args.ifBlank {uiString(R.string.pref_no_parameters)})
+                                    if(toolDependencies[meta.id]!=null)SettingsInfo(uiString(R.string.pref_dependencies),toolDependencies.getValue(meta.id).joinToString())
+                                    SettingsInfo(uiString(R.string.pref_scope_735),tool.policy?.risk?.let(::chatLabel) ?: uiString(R.string.pref_subject_to_current_grants_mode_and))
+                                    if(tool.policy!=null)SettingsSwitch(uiString(R.string.pref_allow_assistant_access),!disabled,
+                                        summary=uiString(R.string.pref_model_workspace_and_approval_rules_still)){enabled->
+                                        val list=settings.getString("agentDeniedTools","").orEmpty().split(',').filter {it.isNotBlank()}.toMutableSet()
+                                        if(enabled)list.remove(meta.id)else list.add(meta.id)
+                                        settings.edit().putString("agentDeniedTools",list.joinToString(",")).apply()
+                                    }
+                                }
                             }
                         }
                     }

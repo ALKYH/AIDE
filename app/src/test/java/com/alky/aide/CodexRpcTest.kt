@@ -40,6 +40,32 @@ class CodexRpcTest {
         assertFalse(frames.last().getJSONObject("result").getBoolean("success"))
     }
 
+    @Test fun projectedCallUsesOriginalReceiptAndRejectsUnadvertisedWrite(){
+        val messages="""
+            {"id":1,"result":{}}
+            {"id":2,"result":{"thread":{"id":"t"}}}
+            {"id":3,"result":{"turn":{"id":"u"}}}
+            {"id":10,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","tool":"filesystem","callId":"blocked","arguments":{"action":"write","path":"a.kt","content":"x"}}}
+            {"id":11,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","tool":"filesystem","callId":"ok","arguments":{"action":"read","path":"a.kt"}}}
+            {"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"agentMessage","id":"i","text":"ok"}}}
+            {"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}
+        """.trimIndent()
+        val sent=StringWriter()
+        val rpc=CodexRpc(messages.reader().buffered(),sent.buffered(),"/work","model")
+        val scope=ProjectedTools(setOf("read_file"),codex=true)
+        val history=JSONArray().put(msg("user","read"))
+        val answer=rpc.step(history,scope){}
+        val call=ToolBatchResolver(scope).resolve(answer)!!.single()
+        assertEquals("filesystem",call.wireName)
+        assertEquals("read_file",call.legacyId)
+        assertEquals("ok",call.callId)
+        history.put(answer).put(msg("tool","ok").put("tool_call_id",call.callId).put("aideToolSucceeded",true))
+        rpc.step(history,scope){}
+        val frames=sent.toString().lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
+        assertTrue(frames.any {it.optInt("id")==10 && it.has("error")})
+        assertTrue(frames.single {it.optInt("id")==11}.getJSONObject("result").getBoolean("success"))
+    }
+
     @Test fun pythonVirtualWritesDoNotChangeTheHostSandbox() {
         val messages = """
             {"id":1,"result":{}}
@@ -56,6 +82,15 @@ class CodexRpcTest {
             assertEquals("read-only", options.getString("sandbox"))
             assertEquals("read_file" !in allowed,"writable virtual" in options.getString("developerInstructions"))
         }
+    }
+
+    @Test fun resumedInstructionsOnlyReferenceGrantedPythonNames(){
+        val scope=ProjectedTools(setOf(pythonTool,registerPythonTool),codex=true)
+        val guide=resumedPythonGuide(scope)
+        assertTrue("python(execute)" in guide)
+        assertTrue("python(register|update|delete)" in guide)
+        assertFalse("run_python" in guide || "python(call)" in guide)
+        assertTrue("run_python" in resumedPythonGuide(ProjectedTools(scope,true,"*")))
     }
 
     @Test fun providerAddressKeepsConfiguredHostAndPath() {

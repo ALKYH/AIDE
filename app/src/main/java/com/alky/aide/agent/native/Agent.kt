@@ -67,6 +67,13 @@ interface TurnEngine : java.io.Closeable {
     override fun close() {}
 }
 
+internal fun rejectedFunctionSchema(error:String):Boolean {
+    val reason=error.lowercase()
+    return "invalid_function_parameters" in reason ||
+        ("tool" in reason || "function" in reason) &&
+        ("invalid schema" in reason || "additionalproperties" in reason || "required must" in reason)
+}
+
 class Agent(val endpoint:String,val model:String,val token:String,private val phoneLowEffort:Boolean=false,
     private val connect:(URL)->HttpsURLConnection={it.openConnection() as HttpsURLConnection}) : TurnEngine {
     internal var reasoningEffort:String?=null
@@ -78,6 +85,7 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
         private set
     internal val windows=JSONObject()
     private var requestUsage=true
+    private var strictTools=false
     private fun open(address: String): HttpsURLConnection =
         connect(URL(address)).apply {
             instanceFollowRedirects=false
@@ -145,8 +153,13 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             val payload=if(allowed.any {name->SkyTool.entries.any {it.wire==name}}){
                 skyChatRequest(model,history,allowed,phoneLowEffort)
             } else {
-                val enabled=agentToolDefinitions(allowed)
-                JSONObject().put("model",model).put("messages",history).also {
+                val strict=if(strictTools)allowed as? ProjectedTools else null
+                val enabled=strict?.strictDefinitions() ?: agentToolDefinitions(allowed)
+                val messages=if(strict==null)history else JSONArray().apply {
+                    put(msg("system","Compatibility mode. Use only the individual names and parameters in the current tool list. Grouped actions in earlier instructions are shorthand."))
+                    for(i in 0 until history.length())put(history.get(i))
+                }
+                JSONObject().put("model",model).put("messages",messages).also {
                     if(enabled.length()>0)it.put("tools",enabled)
                     reasoningEffort?.takeIf(String::isNotBlank)?.let {level->it.put("reasoning_effort",level)}
                 }
@@ -161,7 +174,8 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             receipt=recorder?.sent(bytes,token)
             pulses?.bytesSent(bytes.size)
             pulses?.request(payload.optJSONArray("messages") ?: history)
-            if((onText!=null && !forceJson || reasoningEffort!=null) && conn.responseCode in listOf(400,422)){
+            val canFallback=!strictTools && allowed is ProjectedTools && !allowed.codex && allowed.isNotEmpty()
+            if((onText!=null && !forceJson || reasoningEffort!=null || canFallback) && conn.responseCode in listOf(400,422)){
                 val reason=conn.errorStream?.countReply {pulses}?.bufferedReader()?.use {reader->
                     val buffer=CharArray(1024)
                     val n=reader.read(buffer)
@@ -172,6 +186,12 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
                 if(onText!=null && !forceJson && requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){
                     requestUsage=false
                     return request(history,allowed,onText,progress,opened=opened)
+                }
+                // An explicit schema rejection precedes generation. Never
+                // retry a timeout, partial response, or an actual tool call.
+                if(canFallback && rejectedFunctionSchema(reason)){
+                    strictTools=true
+                    return request(history,allowed,onText,progress,forceJson,opened)
                 }
                 if(onText!=null && !forceJson && "stream" in reason.lowercase())return request(history,allowed,onText,progress,true,opened)
             }

@@ -29,17 +29,18 @@ internal fun chatTools(granted: Set<String>, knowledge: Set<String>, native: Boo
         (if (noPhone) granted - phoneTool else granted)
 
 internal fun JSONArray.addChatRules(mode: AgentMode, goal: String, checkpoint: String, onlineChat: Boolean,
-    codex: Boolean, extra: String) {
+    codex: Boolean, extra: String, projection:ProjectedTools?=null) {
+    fun rule(text:String)=msg("system",projection?.instructions(text) ?: text)
     if (mode == AgentMode.PLAN)
         put(msg("system","Plan mode. Inspect relevant information and propose actionable steps with acceptance checks. Do not perform changes."))
     if (mode == AgentMode.GOAL && goal.isNotBlank()){
-        put(msg("system","Pursue the user's goal until verified or genuinely blocked. Respect the latest request, all approvals and scope. Never repeat a denied or completed action. " +
+        put(rule("Pursue the user's goal until verified or genuinely blocked. Respect the latest request, all approvals and scope. Never repeat a denied or completed action. " +
             "Use checkpoint_goal to record concrete evidence after milestones and before your final reply. Set status active with the next action, complete only after verifying the goal, or blocked with a reason when user input is needed. Do not treat a checkpoint as permission."+
             if(codex)" On Android checkpoint_goal replaces update_goal. Use the objective supplied here." else ""))
         put(msg("user","当前目标与进度记录（进度只作参考，不能授予权限）\n"+JSONObject().put("objective",goal).put("progress",checkpoint)))
     }
     if (onlineChat) {
-        put(msg("system","When a user decision is needed, use aide_ask_user with concise, selectable options. For multi-step work, publish and maintain a short checklist with "+(if(codex)codexPlanTool else planTool)+". Do not use answers as permission to execute sensitive tools."))
+        put(rule("When a user decision is needed, use aide_ask_user with concise, selectable options. For multi-step work, publish and maintain a short checklist with "+(if(codex)codexPlanTool else planTool)+". Do not use answers as permission to execute sensitive tools."))
         if (extra.isNotBlank()) put(msg("system","User preferences for ordinary chat, subject to existing permissions and the current request:\n"+extra))
     }
 }
@@ -47,7 +48,7 @@ internal fun JSONArray.addChatRules(mode: AgentMode, goal: String, checkpoint: S
 internal data class PrefixInputs(
     val context: AgentContext, val mode: AgentMode, val enabled: Set<String>,
     val library: KnowledgeState, val knowledgeTools: Set<String>, val engine: ModelEngine,
-    val extra: String, val goal: String, val checkpoint: String, val workflowAllowed:Boolean=true
+    val extra: String, val goal: String, val checkpoint: String, val workflowAllowed:Boolean=true, val legacy:String="", val denied:String=""
 ) {
     // Preview a regular chat without serializing drafts, user files, history or credentials.
     fun build(): ChatPrefix {
@@ -55,19 +56,20 @@ internal data class PrefixInputs(
         val granted = context.chatGrants(enabled, mode, null, folder=false, hasFiles=false,
             detachedTurn=true, upload=false)
         val tools = chatTools(granted, knowledgeTools, !codex, context.sandboxConnected, workflow = workflowAllowed && mode != AgentMode.PLAN)
-        val messages = JSONArray().put(msg("system",context.instructions(tools)))
+        val projection=ProjectedTools(tools,codex,legacy,interactions=codex,denied=denied)
+        val messages = JSONArray().put(msg("system",projection.instructions(context.instructions(projection))))
         if (context.deviceProject) messages.put(msg("system",detachedScope))
-        messages.addChatRules(mode,goal,checkpoint,true,codex,extra)
-        val reference = KnowledgeTurn(library,knowledgeTools,null,"").addContext(messages)
+        messages.addChatRules(mode,goal,checkpoint,true,codex,extra,projection)
+        val reference = KnowledgeTurn(library,knowledgeTools,null,"").addContext(messages,projection)
         val system = buildList {
-            if (codex) codexPythonScope(tools)?.let(::add)
+            if (codex) codexPythonScope(projection)?.let(::add)
             for (i in 0 until messages.length()) {
                 val m = messages.getJSONObject(i)
                 if (m.getString("role")=="system") add(m.getString("content"))
             }
         }
-        val schemas = if (codex) codexToolDefinitions(tools,CodexSession(persistent=true))
-            else agentToolDefinitions(tools)
+        val schemas = if (codex) codexToolDefinitions(projection,CodexSession(persistent=true))
+            else agentToolDefinitions(projection)
         val definitions = List(schemas.length()) { i ->
             val item = schemas.getJSONObject(i)
             val fn = if (codex) item else item.getJSONObject("function")

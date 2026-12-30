@@ -138,7 +138,7 @@ internal class KnowledgeTurn(
     private var savedPreference = false
     private val loaded = mutableSetOf<String>()
 
-    fun addContext(history: JSONArray): JSONObject {
+    fun addContext(history: JSONArray, projection:ProjectedTools?=null): JSONObject {
         val notes = snapshot.memories.filter { it.enabled && snapshot.memoryEnabled }
         if (tools.isEmpty() && notes.isEmpty() && selected == null) return JSONObject()
         val guide = buildList {
@@ -159,7 +159,8 @@ internal class KnowledgeTurn(
                 if (clearPreference) add("The user may have stated a lasting preference. Check now and use the memory tool before answering if appropriate. Quote the relevant clause of the user’s own words directly when possible.")
             }
         }
-        history.put(msg("system",guide.joinToString("\n")))
+        val instructions=guide.joinToString("\n")
+        history.put(msg("system",projection?.instructions(instructions) ?: instructions))
         val reference = JSONObject()
         if (notes.isNotEmpty()) reference.put("memories", JSONArray().also { items ->
             notes.forEach { items.put(JSONObject().put("key",it.key).put("text",it.text)) }

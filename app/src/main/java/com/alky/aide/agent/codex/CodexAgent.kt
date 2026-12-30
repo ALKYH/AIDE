@@ -45,7 +45,7 @@ internal fun codexToolDefinitions(allowed: Set<String>, session: CodexSession): 
             "description" to f.getString("description"), "inputSchema" to f.getJSONObject("parameters")))
     }
     if(session.skydive)SkyTool.entries.filter {it.wire in allowed}.forEach {dynamic.put(it.definition())}
-    if(session.interactions && session.persistent && session.operation==CodexOperation.Chat){
+    if(allowed !is ProjectedTools && session.interactions && session.persistent && session.operation==CodexOperation.Chat){
         for(name in listOf(askUserTool,codexPlanTool)){
             val f=interactionDefinition(name)
             dynamic.put(obj("type" to "function","name" to name,
@@ -57,10 +57,21 @@ internal fun codexToolDefinitions(allowed: Set<String>, session: CodexSession): 
 
 internal fun codexPythonScope(allowed: Set<String>): String? {
     if (allowed.none { it == pythonTool || it in pythonActions }) return null
+    val guide=(allowed as? ProjectedTools)?.instructions(pythonFileGuide) ?: pythonFileGuide
     return "Codex's read-only filesystem is separate from AIDE's isolated Python service. " +
-        pythonFileGuide + " " +
+        guide + " " +
         "Registration tests use a disposable copy without project files. For requested Python operations use the available AIDE tools and their approval flow. " +
         "Report success or denial from their actual receipts. This grants no host filesystem access."
+}
+
+internal fun resumedPythonGuide(allowed:Set<String>):String {
+    val text=buildString {
+        append("AIDE Python runtime. The Codex shell remains read-only. ")
+        if(pythonTool in allowed)append("Approved run_python calls can publish changes to scoped workspace files. ")
+        if(registerPythonTool in allowed)append("For requested project tool registration use aide_register_python_tool and verify the receipt. ")
+        if(callPythonTool in allowed)append("Use aide_call_python_tool for actual execution. Registration samples are isolated tests.")
+    }
+    return (allowed as? ProjectedTools)?.instructions(text) ?: text
 }
 
 internal class CodexAgent(
@@ -277,7 +288,7 @@ internal class CodexRpc(
             instructions.add(pythonScope)
             // Resuming an older thread may retain its original developer message.
             if (session.previous.isNotEmpty() && session.operation == CodexOperation.Chat)
-                input.put(obj("type" to "text", "text" to "AIDE Python runtime: approved run_python calls can publish changes to scoped workspace files. The Codex shell remains read-only."))
+                input.put(obj("type" to "text", "text" to resumedPythonGuide(allowed)))
         }
         for (i in 0 until history.length()) {
             val m = history.getJSONObject(i)
@@ -452,8 +463,16 @@ internal class CodexRpc(
                     val interaction = name in setOf(askUserTool,codexPlanTool) &&
                         session.interactions && session.persistent && session.operation == CodexOperation.Chat
                     if (ours && !awaitingContinuation && session.operation!=CodexOperation.Compact &&
-                        m.optString("method") == "item/tool/call" && (name in allowed || interaction)) {
+                        m.optString("method") == "item/tool/call" && (name in allowed || interaction || allowed is ProjectedTools && allowed.acceptsWire(name))) {
                         val call = p.getString("callId")
+                        if(allowed is ProjectedTools){
+                            try{
+                                allowed.resolve(name,p.getJSONObject("arguments"),call)
+                            }catch(_:IllegalArgumentException){
+                                send(obj("id" to m.get("id"),"error" to obj("code" to -32602,"message" to "Invalid or unavailable AIDE action")))
+                                continue
+                            }
+                        }
                         publish(true)
                         pendingTool = m.get("id") to call
                         val arguments=p.getJSONObject("arguments").toString()

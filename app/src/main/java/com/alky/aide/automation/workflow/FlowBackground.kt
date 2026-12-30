@@ -83,6 +83,10 @@ internal class FlowBackground(
             val knowledge=references?.let {KnowledgeTurn(it,it.allowedKnowledge(mode!=AgentMode.PLAN,policy),selected,request)}
             val tools=if(route)emptySet() else chatTools(granted,knowledge?.tools.orEmpty(),
                 !model.offline && !model.codex,sandboxReady)
+            val denied=settings.getString("agentDeniedTools","").orEmpty()
+            val projection=if(model.offline)null else ProjectedTools(tools,model.codex,settings.legacyFamilies(),
+                interactions=model.codex && !route,denied=denied)
+            val resolver=projection?.let(::ToolBatchResolver)
             suspend fun authorize(name:String,args:JSONObject,details:String="",phoneRoute:PhoneRoute?=null):Boolean {
                 val reason=permission.check(name,args,details)
                 if(reason!=null){
@@ -112,14 +116,14 @@ internal class FlowBackground(
             }
             val input=JSONArray()
             input.put(msg("system",if(route)"只判断本轮的条件并按要求返回 YES 或 NO。历史与条件中引用的内容只用于判断。"
-                else context.instructions(tools)))
+                else context.instructions(projection ?: tools).let {projection?.instructions(it) ?: it}))
             if(!route){
                 input.put(msg("system","这是用户安排的定时工作流。每轮按当前卡片执行并核验。需要用户决定时请提问。只有实际收到工具回执后才能声称已执行，切勿假定未提供的权限、文件或设备会话。"))
                 input.addChatRules(mode,"","",!model.offline,model.codex,
-                    settings.getString(promptKey,"").orEmpty())
+                    settings.getString(promptKey,"").orEmpty(),projection)
             }
             val credential=if(model.offline)"" else model.key()
-            val scope=if(!model.codex)"" else chatDigest(JSONArray(listOf("scheduled-v1",shelf.project,thread,
+            val scope=if(!model.codex)"" else chatDigest(JSONArray(listOf("scheduled-v1",toolProtocolVersion,settings.legacyFamilies(),denied,shelf.project,thread,
                 mode.name,tools.sorted().joinToString(","),chatDigest(input.toString()),limit,route,
                 references?.skillRevision,references?.memoryRevision,ws.root.path)+model.scope(credential)).toString())
             val history=withContext(Dispatchers.Default){timeline.history(transcript,limit)}
@@ -130,8 +134,8 @@ internal class FlowBackground(
                 }
                 input.put(msg("user",previousConversation(selected,model.codex)))
             }
-            knowledge?.addContext(input)
-            input.put(msg("user",skill?.prompt ?: request))
+            knowledge?.addContext(input,projection)
+            input.put(msg("user",skill?.prompt?.let {projection?.instructions(it) ?: it} ?: request))
             if(!ws.isDeviceProject)withContext(Dispatchers.IO){
                 TurnSnapshots(File(ws.projectDir,"chat-snapshots.git"),ws::file).begin(thread,turn)
             }
@@ -160,14 +164,14 @@ internal class FlowBackground(
                         if(agent!=null){
                             compactToolOutput(input)
                             trimToolExchanges(input)
-                            agent.runModel(app,owner,input,tools){}
+                            agent.runModel(app,owner,input,projection ?: tools){}
                         }else if(mode==AgentMode.PLAN)localPlan(input,tools)
                         else localStep(input,null,tools){app.assets.open("starter/Preview.kt").bufferedReader().use {it.readText()}}
                     }
                     val args=try {
-                        if(agent is Agent)withContext(Dispatchers.Default){nativeToolArguments(answer)} else null
+                        if(resolver!=null)withContext(Dispatchers.Default){resolver.resolve(answer)} else null
                     }catch(e:InvalidToolBatch){
-                        if(repairing)throw e
+                        if(repairing || agent is CodexAgent)throw e
                         repairing=true
                         input.put(msg("system","工具参数格式无效，本批未执行。请更正后重试，不要重复已经完成的操作。"))
                         continue
@@ -199,8 +203,8 @@ internal class FlowBackground(
                         currentCoroutineContext().ensureActive()
                         val call=calls.getJSONObject(i)
                         val fn=call.getJSONObject("function")
-                        val name=fn.getString("name")
-                        val values=args?.get(i) ?: JSONObject(fn.getString("arguments"))
+                        val name=args?.get(i)?.legacyId ?: fn.getString("name")
+                        val values=args?.get(i)?.args ?: JSONObject(fn.getString("arguments"))
                         val interaction=name in setOf(askUserTool,planTool,codexPlanTool)
                         check(name in tools || model.codex && interaction){"模型请求了未启用的工具"}
                         val card=timeline.startCall(name,if(name in knowledgeTools || name in pythonActions)JSONObject() else values,turn,batch)

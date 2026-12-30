@@ -33,6 +33,8 @@ class LiveExecutionTest {
     private var grants=0
     private var lastId=""
     private fun ask(turn:Int,prompt:String):SentRequest {
+        val start=SystemClock.elapsedRealtime()
+        var firstAction=0L
         val previous=prefs.getString("chat","").orEmpty()
         val before=prefs.all.keys.toSet()
         node(hasContentDescription(uiString(R.string.chat_message))).performTextReplacement(prompt)
@@ -41,6 +43,7 @@ class LiveExecutionTest {
         val stop=ui.onAllNodesWithContentDescription(uiString(R.string.chat_stop))
         fun calls()=prefs.all.filterKeys { it.startsWith("call.") && it !in before }.values.map { JSONObject(it.toString()) }
         ui.waitUntil(185000) {
+            if(firstAction==0L && calls().isNotEmpty())firstAction=SystemClock.elapsedRealtime()-start
             // Querying semantics can advance the UI clock. Re-read the ledger
             // afterwards so the grant never targets the previous call.
             if(approvals.fetchSemanticsNodes().isNotEmpty()){
@@ -75,8 +78,8 @@ class LiveExecutionTest {
                 val tools=sent.optJSONArray("tools")?.toString().orEmpty()
                 log("stage="+if(prompt in sent.toString())"prompt-present" else "prompt-absent")
                 log("stage="+if("End of prior conversation." in sent.toString())"history-replay" else "history-none")
-                log("stage="+if("list_files" in tools)"catalog-list" else "catalog-no-list")
-                log("stage="+if(pythonTool in tools)"catalog-python" else "catalog-no-python")
+                log("stage="+if("list_files" in tools || "\"filesystem\"" in tools)"catalog-list" else "catalog-no-list")
+                log("stage="+if(pythonTool in tools || "\"python\"" in tools)"catalog-python" else "catalog-no-python")
                 log("stage="+if(latest.usage!=null)"metered" else "no-usage")
             }
             val text=prefs.getString("chat","").orEmpty().substringAfterLast("助手 · ")
@@ -97,6 +100,11 @@ class LiveExecutionTest {
         if(turn==2)check(calls().none{it.optString("name") in setOf(pythonTool,"write_file")})
         val slot=requestSlot("default",prefs.getString("chatThread","first")!!)
         val req=checkNotNull(runBlocking { LastRequests.load(ctx,slot) })
+        val tools=JSONObject(req.bytes.decodeToString()).getJSONArray("tools")
+        val usage=checkNotNull(req.usage)
+        val parts=usage.parts
+        val cached=if(usage.cacheReported && parts!=null)parts.prompt-parts.input else -1
+        log("sample=$turn bytes="+tools.toString().toByteArray().size+" first=$firstAction prompt="+(parts?.prompt ?: -1)+" cached=$cached calls="+calls().size)
         lastId=req.id
         check(!checkNotNull(req.usage).estimated)
         check(prefs.all.keys.any {it.startsWith("tokens.") && it !in before})
@@ -105,6 +113,7 @@ class LiveExecutionTest {
 
     @Test fun writeRevokeAndUndo(){
         assumeTrue(Build.HARDWARE=="ranchu" && args.getString("executionProbe")=="yes")
+        val legacy=args.getString("toolVersion")=="1"
         val engine=ModelEngine.valueOf(args.getString("engine")!!)
         log("stage=setup")
         check(!prefs.contains("url") && !prefs.contains("chat"))
@@ -114,7 +123,7 @@ class LiveExecutionTest {
         val model=conf.getString("model")
         check(url.startsWith("https://") && CPython.installed(ctx))
         ModelSession().update(ctx,url,conf.getString("key"),true)
-        prefs.edit().putString("url",url).putString("model",model).putString("chatModel",model)
+        prefs.edit().putString(legacyFamiliesKey,if(legacy)"*" else "").putString("url",url).putString("model",model).putString("chatModel",model)
             .putString("modelEngine",engine.name).putString("toolGroups","文件读取,文件修改,$pythonGroup")
             .putString("agentDeniedTools","replace_at,search_source,read_lines")
             .putString("chatSuggestions","关").putString("taskAlerts","关").commit()
@@ -132,7 +141,7 @@ class LiveExecutionTest {
         val start=SystemClock.elapsedRealtime()
         ActivityScenario.launch<Studio>(Intent(ctx,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario->
             log("stage=writing")
-            val first=ask(1,"Use run_python once in the current project. Use pathlib.Path('data').glob('*.txt') to find all input integers, sum them and write only the decimal result to totals.txt in the current directory. Read back that file in the same script and reply with the result. No other tools.")
+            val first=ask(1,"Use the isolated Python execution tool once in the current project. Use pathlib.Path('data').glob('*.txt') to find all input integers, sum them and write only the decimal result to totals.txt in the current directory. Read back that file in the same script and reply with the result. No other tools.")
             check(first.engine==engine && ws.readSource(target).trim()==(n+17).toString())
             val record=runBlocking {TaskLedger.history(ctx,"default",target)}.single {it.kind==TaskKind.Tool && it.bytes>0 && it.stage==TaskStage.Completed}
             check(record.context.toolCallId.isNotBlank() && record.context.conversationId==prefs.getString("chatThread","first"))
@@ -141,13 +150,14 @@ class LiveExecutionTest {
             val marker="probe-"+(10000..99999).random()+".txt"
             ws.write(marker,"unrelated")
             scenario.recreate()
-            val next=ask(2,"I added a file to the project root. Call list_files once to identify the new filename beginning with probe-. Reply with its complete filename, whether totals.txt exists, and the sum from your previous reply. No other tools.")
+            val next=ask(2,"I added a file to the project root. List workspace files once to identify the new filename beginning with probe-. Reply with its complete filename, whether totals.txt exists, and the sum from your previous reply. No other tools.")
             val tools=JSONObject(next.bytes.decodeToString()).getJSONArray("tools")
             val ids=(0 until tools.length()).map { i ->
                 val tool=tools.getJSONObject(i)
                 (tool.optJSONObject("function") ?: tool).optString("name")
             }
-            check(first.id!=next.id && "list_files" in ids && pythonTool !in ids && "write_file" !in ids)
+            check(first.id!=next.id && (if(legacy)"list_files" else "filesystem") in ids)
+            check(pythonTool !in ids && "python" !in ids && "write_file" !in ids && "\"write\"" !in tools.toString())
             check(marker in prefs.getString("chat","").orEmpty().substringAfterLast("助手 · "))
             check((n+17).toString() in prefs.getString("chat","").orEmpty().substringAfterLast("助手 · "))
             log("stage=undo")

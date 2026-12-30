@@ -98,4 +98,4 @@ internal val toolSchemas by lazy {
     }
 }
 
-internal fun agentToolDefinitions(allowed:Set<String>)=ToolRegistry.schema(allowed)
+internal fun agentToolDefinitions(allowed:Set<String>)=if(allowed is ProjectedTools)allowed.definitions() else ToolRegistry.schema(allowed)

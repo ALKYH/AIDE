@@ -58,9 +58,12 @@ class LiveAgentE2eTest {
         val model=conf.getString("model")
         check(url.startsWith("https://") && CPython.installed(ctx))
         ModelSession().update(ctx,url,conf.getString("key"),true)
-        prefs.edit().putString("url",url).putString("model",model).putString("chatModel",model)
+        prefs.edit().putString(legacyFamiliesKey,if(opts.getString("toolVersion")=="1")"*" else "").putString("url",url).putString("model",model).putString("chatModel",model)
             .putString("modelEngine",engine.name).putString("toolGroups","文件读取,文件修改,$pythonGroup")
             .putString("agentDeniedTools","replace_at,search_source,read_lines")
+            // Cold imports under the disposable x86 emulator's ARM translation
+            // can exceed 10s. Use the existing 30s option only for this fixture.
+            .putString("pythonTimeout","30")
             .putString("chatSuggestions","关").putString("taskAlerts","关").commit()
         ctx.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
         if (engine==ModelEngine.Codex) runBlocking { prepareLiveCodex(ctx) }
@@ -166,6 +169,14 @@ class LiveAgentE2eTest {
                 else -> error("unknown stage")
             }
             val (answer,records)=ask(prompt)
+            trace("outcome="+when {
+                records.any {it.optString("state")=="failed"}->"failed-tool"
+                records.isNotEmpty()->"has-tools"
+                "HTTP" in answer->"provider-error"
+                "超时" in answer->"timeout"
+                "Codex" in answer->"engine-notice"
+                else->"no-tools"
+            })
             // Require the real file publication to be attributed to the model call.
             if(stage in setOf("register","reuse","files")){
                 val path=if(stage=="files")"order.pdf" else "order.xlsx"

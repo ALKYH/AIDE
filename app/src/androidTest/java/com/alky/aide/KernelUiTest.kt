@@ -39,6 +39,14 @@ class KernelUiTest {
             tap(extensionToolsPage)
             tap(toolCatalogPage)
             locate(hasText("搜索名称或工具 ID",substring=true))
+            val initial=prefs.getString("agentDeniedTools","")
+            locate(hasText("filesystem · ",substring=true) and hasClickAction()).performScrollTo().performClick()
+            val toggle=locate(hasText(uiString(R.string.pref_family_fallback)) and hasClickAction())
+            toggle.performScrollTo().performClick()
+            ui.waitUntil(3000){prefs.legacyFamilies()=="filesystem"}
+            toggle.performClick()
+            ui.waitUntil(3000){prefs.legacyFamilies().isEmpty()}
+            assertEquals(initial,prefs.getString("agentDeniedTools",""))
             back()
             back()
             val ws=Workspace(app)

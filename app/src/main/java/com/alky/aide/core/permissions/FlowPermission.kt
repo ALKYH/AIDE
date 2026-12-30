@@ -31,6 +31,7 @@ internal val toolDependencies by lazy {
         pythonActions.forEach {put(it,setOf(pythonTool))}
         put("inspect_asset",setOf("read_file"))
         put(inspectApkTool,setOf("read_file"))
+        put("replace_at",setOf("read_file","write_file"))
         put("transform_media",setOf("read_file","write_file"))
         put("create_document",setOf("write_file"))
     }

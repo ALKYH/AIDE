@@ -71,8 +71,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--disposable-avd", required=True, help="Exact AVD name. Clears test app data on exit.")
+    parser.add_argument("--tool-version", choices=("1","2"), default="2")
     parser.add_argument("--engine", choices=("Native", "Codex"), required=True)
     probes = parser.add_mutually_exclusive_group()
+    probes.add_argument("--registration", action="store_true", help="Only create knowledge and register, run and verify a Python tool")
     probes.add_argument("--context", action="store_true", help="Only verify the last-request inspector with two paid messages")
     probes.add_argument("--workflow", action="store_true",
                         help="Paid workflow generation and two six-turn runs, including a scheduled job without an Activity")
@@ -84,6 +86,8 @@ def main():
                         help="UI language. English is available for the execution probe.")
     probes.add_argument("--execution", action="store_true", help="Real model, dynamic workspace, permission revocation and undo")
     args = parser.parse_args()
+    if args.tool_version=="1" and (args.context or args.workflow):
+        parser.error("--tool-version 1 is unavailable for context and workflow probes")
     if args.language=="en" and not args.execution:
         parser.error("The older UI drivers use Chinese labels")
     if args.codex_pack and args.engine!="Codex":
@@ -143,11 +147,11 @@ def main():
             guard()
             result = adb("shell", "am", "instrument", "-w", "-r",
                          "-e", "class", APP + ".LiveExecutionTest", "-e", "executionProbe", "yes",
-                         "-e", "engine", args.engine, "-e", "language", args.language,
+                         "-e", "engine", args.engine, "-e", "language", args.language, "-e", "toolVersion", args.tool_version,
                          APP + ".test/androidx.test.runner.AndroidJUnitRunner", timeout=780)
             report = adb("shell", "run-as", APP, "cat", "cache/live-execution")
             for row in report.splitlines():
-                if re.fullmatch(r"(?:stage=[a-z-]+|ms=\d+ turns=\d+ writes=\d+ approvals=\d+ codex=\d+)",row):
+                if re.fullmatch(r"(?:sample=\d+ bytes=\d+ first=\d+ prompt=-?\d+ cached=-?\d+ calls=\d+|stage=[a-z-]+|ms=\d+ turns=\d+ writes=\d+ approvals=\d+ codex=\d+)",row):
                     print(args.engine,row,flush=True)
             if "OK (1 test)" not in result or "stage=verified" not in report.splitlines():
                 location=re.search(r"LiveExecutionTest.kt:\d+",result)
@@ -170,11 +174,12 @@ def main():
                 location = re.search(r"LiveContextTest.kt:\d+", result)
                 raise RuntimeError("Context check failed " + (location[0] if location else ""))
             return
-        for step in STEPS:
+        for step in (("create", "register") if args.registration else STEPS):
             guard()
             adb("shell", "am", "force-stop", APP)
             result = adb("shell", "am", "instrument", "-w", "-r",
                          "-e", "class", APP + ".LiveAgentE2eTest", "-e", "liveProbe", "yes",
+                         "-e", "toolVersion", args.tool_version,
                          "-e", "engine", args.engine, "-e", "stage", step,
                          APP + ".test/androidx.test.runner.AndroidJUnitRunner", timeout=620)
             # Print structured metrics only. Neither model text nor provider errors go to stdout.
@@ -184,7 +189,7 @@ def main():
                 # Keep enough non-content evidence to identify a missed operation
                 # even though the disposable app data is cleared below.
                 for event in re.findall(
-                        rf"(?m)^{step} (?:\+\d+ [a-z_]+ (?:running|ok|failed)|skills=\d+ memory=\d+ tools=\d+)",
+                        rf"(?m)^{step} (?:outcome=[a-z-]+|\+\d+ [a-z_]+ (?:running|ok|failed)|skills=\d+ memory=\d+ tools=\d+)",
                         report):
                     print(event, flush=True)
                 location = re.search(r"LiveAgentE2eTest.kt:\d+", result)

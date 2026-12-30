@@ -338,6 +338,8 @@ Rust 构建脚本使用锁定的上游版本。已有 Codex 仓库可通过 `-Pc
 
 ## 参与开发
 
+Android 的[模型工具协议与验证记录](docs/tool-families.md)列出了工具分组、授权边界和兼容开关。
+
 - **报告问题**　请附平台、系统版本、AIDE 版本、工程类型、操作步骤和预期结果。涉及构建时附上任务名和首条错误，提交前删去密钥、令牌与私有仓库凭据。
 - **界面与性能**　[开发约定](AGENTS.md) · [界面性能记录](docs/ui-performance-audit.md) · [Codex 性能分析](docs/codex-android-performance.md) · [对话验收记录](docs/codex-chat-acceptance.md)
 - **许可**　AIDE 原创代码采用 [Apache License 2.0](LICENSE)。署名及第三方组件见 [NOTICE](NOTICE)。随包提供的 Bash 遵循其[独立许可](app/src/main/assets/third-party/bash/COPYING)。

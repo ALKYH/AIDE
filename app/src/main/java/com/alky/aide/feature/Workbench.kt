@@ -430,6 +430,7 @@ import android.content.Context.MODE_PRIVATE
     }
     var groupSetting by pref(settings,"toolGroups",toolGroups.keys.joinToString(","))
     var deniedSetting by pref(settings,"agentDeniedTools","")
+    val legacyFamilies by pref(settings,legacyFamiliesKey,"")
     val deviceModeName by pref(settings,"deviceMode",DeviceMode.STANDARD.name)
     val deviceMode=DeviceMode.from(deviceModeName)
     val agentPackages by pref(settings,"execution.packages","off")
@@ -742,7 +743,7 @@ import android.content.Context.MODE_PRIVATE
     fun currentView()=if(apkProject)apkView else if(editorTab=="编辑器")WorkspaceView(editorTab,path,dirty,source.take(3200)) else if(editorTab=="差异")WorkspaceView(editorTab,diffRequest?.path.orEmpty(),excerpt=diffRequest?.let {it.commit ?: it.layer}.orEmpty()) else WorkspaceView(editorTab,if(editorTab=="文件")browserDirectory else "")
     val projectKey=remember(ws){chatDigest(ws.projectId)}
     fun bindingScope(tools:Set<String>,key:String,location:String="",turnMode:AgentMode=mode)=chatDigest(JSONArray(listOf(
-        "project-session-v1",ws.projectId,endpoint,chosenModel,chatDigest(key),turnMode.name,tools.sorted().joinToString(",")
+        "project-session-v1",toolProtocolVersion,legacyFamilies,deniedSetting,ws.projectId,endpoint,chosenModel,chatDigest(key),turnMode.name,tools.sorted().joinToString(",")
     )).apply {
         if(global)put(deviceWorkDirectory(location))
         if(customPrompt.isNotBlank())put("prompt/"+chatDigest(customPrompt))
@@ -1129,6 +1130,11 @@ import android.content.Context.MODE_PRIVATE
             sandbox.ready || turnFiles.isNotEmpty() || turnDevices.isNotEmpty() || operation!=CodexOperation.Chat,
             workflow=onlineChat && mode!=AgentMode.PLAN && !designing && !clarify && flowTurn==null &&
                 skill==null && operation==CodexOperation.Chat && workflowAllowed)
+        val projection=if(sky==null && chosenModel!=offlineModel && shortcut==null)
+            ProjectedTools(turnTools,usesCodex,legacyFamilies,interactions=usesCodex &&
+                operation==CodexOperation.Chat && flowTurn?.route!=true,denied=deniedSetting) else null
+        val resolver=projection?.let(::ToolBatchResolver)
+        val modelScope=projection ?: turnTools
         if(mode!=AgentMode.PLAN && skill!=null && !agentContext.supports(skill,enabledTools)){
             status=if(skill.localAction=="create_run_kotlin")uiString(R.string.wb_kotlin_require)
                 else uiString(R.string.wb_incompatible)
@@ -1184,7 +1190,7 @@ import android.content.Context.MODE_PRIVATE
             }
             return
         }
-        val history=JSONArray().put(msg("system",if(sky!=null)skyInstructions else agentContext.instructions(turnTools)))
+        val history=JSONArray().put(msg("system",if(sky!=null)skyInstructions else agentContext.instructions(modelScope).let {projection?.instructions(it) ?: it}))
         val deviceTurn=journal?.let {DeviceTurn(it,selectedDirectory,turnFiles.map {file->file.path}+
             listOfNotNull(if(workspaceTurn)queued?.workspace?.path ?: path else null),folder)}
         if(deviceTurn!=null && sky==null){
@@ -1237,9 +1243,10 @@ import android.content.Context.MODE_PRIVATE
             if(goalCheckpointTool !in turnTools){status=uiString(R.string.wb_goal_progress);return}
             GoalRun(if(usesCodex)next else next.copy(nativeThread=""),goals::save)
         }else null
-        history.addChatRules(mode,goalRun?.current?.objective.orEmpty(),goalRun?.current?.progress.orEmpty(),onlineChat,usesCodex,if(designing)"" else customPrompt)
-        if(clarify)history.put(msg("system","Clarify the requested scope before implementing. Use aide_ask_user for a decision when available. Summarize the agreed requirements. This turn is read-only."))
-        if(attached!=null)history.put(msg("system","User-selected file path (data): "+JSONObject.quote(attached)+if("search_source" in turnTools && "replace_at" in turnTools)". Use search_source and replace_at for precise edits." else "."))
+        history.addChatRules(mode,goalRun?.current?.objective.orEmpty(),goalRun?.current?.progress.orEmpty(),onlineChat,usesCodex,if(designing)"" else customPrompt,projection)
+        fun guidance(rule:String)=projection?.instructions(rule) ?: rule
+        if(clarify)history.put(msg("system",guidance("Clarify the requested scope before implementing. Use aide_ask_user for a decision when available. Summarize the agreed requirements. This turn is read-only.")))
+        if(attached!=null)history.put(msg("system","User-selected file path (data): "+JSONObject.quote(attached)+if("search_source" in turnTools && "replace_at" in turnTools)guidance(". Use search_source and replace_at for precise edits.") else "."))
         val localThread=timeline.thread
         val binding=ChatBinding(prefs,localThread)
         val credential=if(usesCodex)modelSession.key(this@Home,endpoint) else ""
@@ -1260,7 +1267,7 @@ import android.content.Context.MODE_PRIVATE
             history.put(msg("user",""))
             history.length()-1
         }else -1
-        if(operation==CodexOperation.Chat)knowledge?.addContext(history)
+        if(operation==CodexOperation.Chat)knowledge?.addContext(history,projection)
         if(phoneIntent!=null && directTask==null && phoneTool in turnTools){
             history.put(msg("system","手机操作请求。通过 operate_phone 委派设备步骤，然后根据回执继续完成本轮其他要求。纯手机任务可原样委派。根据当前对话明确指代，不要重复已执行的操作。"))
         }
@@ -1278,7 +1285,7 @@ import android.content.Context.MODE_PRIVATE
         receipt?.save(prefs,thread,offset)
         if(tab==0 && flowTurn==null && !fromWorkspace && !resumeGoal && queued==null)
             timeline.sendMotion.begin(offset,input)
-        history.put(msg("user",question));append("你 · "+(if(sky!=null)request else skill?.let {it.command+"  "+it.name} ?: question)+receipt?.suffix.orEmpty())
+        history.put(msg("user",if(skill==null)question else guidance(question)));append("你 · "+(if(sky!=null)request else skill?.let {it.command+"  "+it.name} ?: question)+receipt?.suffix.orEmpty())
         if(queued!=null)queue.accepted(queued)
         else if(flowTurn==null){
             if(!deviceCommand || guideIntro==null || input.trim()==commandText || input.trim().startsWith("/device"))input=""
@@ -1442,13 +1449,13 @@ import android.content.Context.MODE_PRIVATE
                     val answer=if(directTask!=null)call(phoneTool,phoneArgs(directTask))
                     else if(guidance!=null && agent is Agent){
                         guidance.infer(history){messages->
-                            agent.runModel(applicationContext,ownerTask,messages,turnTools){
+                            agent.runModel(applicationContext,ownerTask,messages,modelScope){
                                 if(summaryStream?.waiting?.value==true && it.isNotBlank())summaryStream.flush()
                                 marker.partial.value=it
                             }
                         } ?: continue
                     }else withContext(Dispatchers.IO){when {
-                        agent!=null -> agent.runModel(applicationContext,ownerTask,history,turnTools){
+                        agent!=null -> agent.runModel(applicationContext,ownerTask,history,modelScope){
                             if(summaryStream?.waiting?.value==true && it.isNotBlank())summaryStream.flush()
                             marker.partial.value=it
                         }
@@ -1468,13 +1475,13 @@ import android.content.Context.MODE_PRIVATE
                         else -> localStep(history,attached,turnTools){assets.open("starter/Preview.kt").bufferedReader().use{it.readText()}}
                     }}
                     if(agent is Agent)usage=agent.lastUsage
-                    val nativeArgs=if(agent is Agent && sky==null){
+                    val resolved=if(agent!=null && resolver!=null){
                         try {
-                            withContext(Dispatchers.Default){nativeToolArguments(answer)}
+                            withContext(Dispatchers.Default){resolver.resolve(answer)}
                         }catch(e:InvalidToolBatch){
                             if(guidance?.changed==true)continue
                             reveal=null
-                            if(retryingBatch)error(uiString(R.string.wb_invalid_call)+e.message)
+                            if(retryingBatch || agent is CodexAgent)error(uiString(R.string.wb_invalid_call)+e.message)
                             retryingBatch=true
                             phase=uiString(R.string.wb_fix_call)
                             // No call in this malformed batch has run. Keep the
@@ -1520,15 +1527,15 @@ import android.content.Context.MODE_PRIVATE
                     }
                     var frame:String?=null
                     val families=if(calls.length()>1)List(calls.length()){
-                        toolFamily(calls.optJSONObject(it)?.optJSONObject("function")?.optString("name").orEmpty())
+                        toolFamily(resolved?.get(it)?.legacyId ?: calls.optJSONObject(it)?.optJSONObject("function")?.optString("name").orEmpty())
                     } else emptyList()
                     val nested=families.isNotEmpty() && "" !in families
                     val batch=if(nested && families.any {it!=families.first()})java.util.UUID.randomUUID().toString() else null
                     for(i in 0 until calls.length()){
                         ensureActive()
-                        val call=calls.getJSONObject(i);val fn=call.getJSONObject("function");val name=fn.getString("name")
+                        val call=calls.getJSONObject(i);val fn=call.getJSONObject("function");val name=resolved?.get(i)?.legacyId ?: fn.getString("name")
                         check(flowTurn?.route!=true){uiString(R.string.wb_condition)}
-                        val args=nativeArgs?.get(i) ?: JSONObject(fn.getString("arguments"))
+                        val args=resolved?.get(i)?.args ?: JSONObject(fn.getString("arguments"))
                         if(guidance?.changed==true || (agent is CodexAgent && controlling && name==publishSchemeTool)){
                             reads?.clear()
                             history.put(msg("tool","收到用户补充，此操作未执行。请按最新要求重新判断。")
@@ -3063,7 +3070,7 @@ import android.content.Context.MODE_PRIVATE
                     })){
                     PrefsPage(settings,ws,settingsPage,settingsScreens,knowledgeStore,
                     PrefixInputs(agentContext,mode,enabledTools,knowledgeState,defaultKnowledgeTools,engine,
-                        customPrompt,goal,checkpoint,workflowAllowed),measured,requestSlot(ws.projectId,activeThread ?: "first"),{next->
+                        customPrompt,goal,checkpoint,workflowAllowed,legacyFamilies,deniedSetting),measured,requestSlot(ws.projectId,activeThread ?: "first"),{next->
                     when {
                         next==backgroundFlowsRoute->navigate(2)
                         next.isEmpty() && phoneSubpage->{phoneSubpage=false;settingsPage=phonePage}

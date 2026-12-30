@@ -1211,4 +1211,23 @@
     <string name="pref_memory_name">记忆名称</string>
     <string name="pref_cleanup_confirm">清理%1$s？</string>
     <string name="pref_terminal_download_notice">首次下载约 %1$s MiB，无需外部应用。</string>
+    <string name="pref_family_filesystem">文件</string>
+    <string name="pref_family_media">媒体与文档</string>
+    <string name="pref_family_python">Python</string>
+    <string name="pref_family_shell">终端</string>
+    <string name="pref_family_git">Git</string>
+    <string name="pref_family_build">构建与测试</string>
+    <string name="pref_family_artifact">产物</string>
+    <string name="pref_family_sandbox">沙箱</string>
+    <string name="pref_family_operate_phone">手机操作</string>
+    <string name="pref_family_knowledge">技能与记忆</string>
+    <string name="pref_family_create_workflow">工作流</string>
+    <string name="pref_family_interaction">对话交互</string>
+    <string name="pref_family_legacy">使用旧版工具协议</string>
+    <string name="pref_family_summary">从下一轮起对所有分组生效，保留现有权限。</string>
+    <string name="pref_family_fallback">此组使用旧版工具名</string>
+    <string name="pref_family_all">全部启用</string>
+    <string name="pref_family_some">部分启用</string>
+    <string name="pref_family_none">全部停用</string>
+    <string name="pref_family_protocol">兼容性</string>
 </resources>

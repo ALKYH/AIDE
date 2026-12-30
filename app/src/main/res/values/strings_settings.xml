@@ -1211,4 +1211,23 @@
     <string name="pref_memory_name">Memory name</string>
     <string name="pref_cleanup_confirm">Clear %1$s?</string>
     <string name="pref_terminal_download_notice">First run downloads about %1$s MiB. No external app required.</string>
+    <string name="pref_family_filesystem">Files</string>
+    <string name="pref_family_media">Media and documents</string>
+    <string name="pref_family_python">Python</string>
+    <string name="pref_family_shell">Terminal</string>
+    <string name="pref_family_git">Git</string>
+    <string name="pref_family_build">Build and tests</string>
+    <string name="pref_family_artifact">Artifacts</string>
+    <string name="pref_family_sandbox">Sandbox</string>
+    <string name="pref_family_operate_phone">Phone control</string>
+    <string name="pref_family_knowledge">Skills and memory</string>
+    <string name="pref_family_create_workflow">Workflows</string>
+    <string name="pref_family_interaction">Conversation</string>
+    <string name="pref_family_legacy">Use legacy tools</string>
+    <string name="pref_family_summary">Applies to all groups from the next turn. Permissions stay unchanged.</string>
+    <string name="pref_family_fallback">Use legacy names for this group</string>
+    <string name="pref_family_all">All enabled</string>
+    <string name="pref_family_some">Partially enabled</string>
+    <string name="pref_family_none">All disabled</string>
+    <string name="pref_family_protocol">Compatibility</string>
 </resources>
