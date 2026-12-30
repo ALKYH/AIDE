@@ -15,17 +15,26 @@ class LocalSpeechTest {
         while(withContext(Dispatchers.Main){model.progress!=null})delay(100)
     }
 
-    // Opt in on an empty emulator with cache/asr-model.zip and a 16 kHz mono PCM16 Mandarin fixture.
+    // Opt in on an empty emulator with cache/asr-engine.zip, cache/asr-model.zip and a 16 kHz mono PCM16 Mandarin fixture.
     @Test fun verifyAndTranscribeOffline()=runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("offlineAsr")=="1")
         assumeTrue(!model.installed(ctx))
+        val engine=File(ctx.cacheDir,"asr-engine.zip")
         val archive=File(ctx.cacheDir,"asr-model.zip")
         val pcm=File(ctx.cacheDir,"asr-test.pcm")
-        check(pcm.isFile && archive.isFile)
+        check(pcm.isFile && archive.isFile && engine.isFile)
         val mode=model.mode(ctx)
         try {
             model.select(ctx,SpeechMode.Offline)
             assertNull(SpeechOptions(ctx).preferred)
+            // A language model ZIP is not a valid native runtime. Reject before extraction.
+            withContext(Dispatchers.Main){model.importEngine(ctx,Uri.fromFile(archive))}
+            awaitTransfer()
+            assertFalse(VoskRuntime.installed(ctx))
+            withContext(Dispatchers.Main){model.importEngine(ctx,Uri.fromFile(engine))}
+            awaitTransfer()
+            assertTrue(model.notice,VoskRuntime.installed(ctx))
+            assertFalse(model.installed(ctx))
             withContext(Dispatchers.Main){model.deploy(ctx,Uri.fromFile(pcm))}
             awaitTransfer()
             assertTrue(model.notice,model.notice.contains("校验失败"))
@@ -55,6 +64,7 @@ class LocalSpeechTest {
             withContext(Dispatchers.Main){model.remove(ctx)}
             awaitTransfer()
             assertFalse(model.installed(ctx))
+            assertFalse(VoskRuntime.installed(ctx))
         }
     }
 }

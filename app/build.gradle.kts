@@ -11,8 +11,24 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 20
-        versionName = "3.5.0"
+        versionCode = 21
+        versionName = "3.5.1"
+    }
+    buildTypes.named("release") {
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+    }
+    packaging.dex.useLegacyPackaging = true
+    // JNA ships pre-Android-10 targets too. Keep the universal APK on the same four ABIs.
+    packaging.jniLibs.excludes += setOf("**/libvosk.so", "lib/armeabi/libjnidispatch.so", "lib/mips/libjnidispatch.so", "lib/mips64/libjnidispatch.so")
+    if (providers.gradleProperty("aideAbis").orNull == "true") {
+        splits.abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+            isUniversalApk = true
+        }
     }
     packaging.jniLibs.keepDebugSymbols += "**/libaidebash.so"
     packaging.jniLibs.useLegacyPackaging = true
@@ -34,7 +50,9 @@ val prepareTermuxShell = tasks.register<Exec>("prepareTermuxShell") {
 tasks.named("preBuild").configure { dependsOn(prepareTermuxShell) }
 
 androidComponents.onVariants { variant ->
-    variant.outputs.forEach { output -> output.outputFileName.set("AIDE-${variant.name}.apk") }
+    if (variant.outputs.size == 1) {
+        variant.outputs.single().outputFileName.set("AIDE-${variant.name}.apk")
+    }
 }
 
 // Explicit opt-in for an offline APK with the Rust backend bundled.

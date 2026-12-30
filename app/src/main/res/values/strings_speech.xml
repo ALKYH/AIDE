@@ -1,0 +1,9 @@
+<resources>
+    <string name="speech_total_size">Engine + Mandarin model · About 45 MB · Reserve 140 MB</string>
+    <string name="speech_ready_size">Engine and model installed · About 75 MB</string>
+    <string name="speech_runtime_invalid">Invalid speech engine. Import the ZIP for this device.</string>
+    <string name="speech_runtime_failed">Could not download the engine. Retry or import its ZIP.</string>
+    <string name="speech_runtime_installing">Installing speech engine…</string>
+    <string name="speech_runtime_missing">Model retained · Only the engine is needed (about 3 MB)</string>
+    <string name="speech_import_engine">Import offline engine</string>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="speech_total_size">引擎和普通话模型 · 约 45 MB · 请预留 140 MB</string>
+    <string name="speech_ready_size">已安装引擎和模型 · 占用约 75 MB</string>
+    <string name="speech_runtime_invalid">引擎校验失败，请导入与设备架构匹配的语音引擎 ZIP。</string>
+    <string name="speech_runtime_failed">语音引擎下载失败，请重试或导入引擎 ZIP。</string>
+    <string name="speech_runtime_installing">正在安装语音引擎…</string>
+    <string name="speech_runtime_missing">模型已保留 · 仅需补装约 3 MB 的引擎</string>
+    <string name="speech_import_engine">导入离线引擎</string>
+</resources>

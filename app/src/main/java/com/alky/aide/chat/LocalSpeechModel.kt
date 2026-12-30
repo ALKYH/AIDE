@@ -27,7 +27,8 @@ internal object LocalSpeechModel {
     private const val sha256="3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"
     private fun root(ctx:Context)=File(ctx.noBackupFilesDir,"speech")
     private fun prefs(ctx:Context)=ctx.getSharedPreferences("speech",Context.MODE_PRIVATE)
-    fun installed(ctx:Context)=File(root(ctx),"$name/.ready").isFile
+    fun installed(ctx:Context)=hasModel(ctx) && VoskRuntime.installed(ctx)
+    fun hasModel(ctx:Context)=File(root(ctx),"$name/.ready").isFile
     fun mode(ctx:Context)=SpeechMode.entries.firstOrNull {it.name==prefs(ctx).getString("mode",null)} ?: SpeechMode.Auto
     fun select(ctx:Context,choice:SpeechMode)=prefs(ctx).edit().putString("mode",choice.name).apply()
 
@@ -43,8 +44,9 @@ internal object LocalSpeechModel {
 
     fun cancel(){transfer?.cancel()}
     fun deploy(context:Context,source:Uri?=null)=manage(context,false,source)
+    fun importEngine(context:Context,source:Uri)=manage(context,false,null,source)
     fun remove(context:Context)=manage(context,true,null)
-    private fun manage(context:Context,remove:Boolean,source:Uri?){
+    private fun manage(context:Context,remove:Boolean,source:Uri?,engine:Uri?=null){
         if(transfer?.isActive==true || progress!=null)return
         val ctx=context.applicationContext
         notice=""
@@ -55,7 +57,19 @@ internal object LocalSpeechModel {
                     if(remove)lock.withLock {
                         release()
                         check(root(ctx).deleteRecursively()){"无法移除语音模型，请重试。"}
-                    } else install(ctx,source){progress=it}
+                    } else {
+                        if(!VoskRuntime.installed(ctx) || engine!=null){
+                            withContext(Dispatchers.Main){progress=ctx.getString(R.string.speech_runtime_installing)}
+                        }
+                        VoskRuntime.ensure(ctx,engine)
+                        if(hasModel(ctx)){
+                            // Upgrade from a bundled engine without redownloading the language model.
+                            lock.withLock {
+                                VoskRuntime.load(ctx)
+                                Model(File(root(ctx),name).absolutePath).use {}
+                            }
+                        } else if(engine==null)install(ctx,source){progress=it}
+                    }
                 }
                 notice=if(remove)"已移除模型" else ""
             }catch(_:CancellationException){notice="部署已取消"}
@@ -115,6 +129,7 @@ internal object LocalSpeechModel {
             }
             check(size==modelBytes){"模型不完整，请重新下载。"}
             withContext(Dispatchers.Main){report("正在验证识别引擎…")}
+            VoskRuntime.load(ctx)
             Model(stage.absolutePath).use {}
             lock.withLock {
                 currentCoroutineContext().ensureActive()
@@ -161,6 +176,7 @@ internal object LocalSpeechModel {
     suspend fun <T> useModel(ctx:Context,run:suspend (Model)->T):T=lock.withLock {
         eviction?.cancel()
         check(installed(ctx)){"请先部署本地语音模型。"}
+        VoskRuntime.load(ctx)
         val model=cached ?: Model(File(root(ctx),name).absolutePath).also {cached=it}
         try {run(model)}
         finally {

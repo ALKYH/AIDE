@@ -28,13 +28,15 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
     }
     SettingsSection(uiString(R.string.pref_on_device_speech_asr)){
         val info=when {
-            options.installed -> uiString(R.string.pref_installed_about_65_mb)
-            else -> uiString(R.string.pref_42_mb_download_120_mb_free)
+            options.installed -> uiString(R.string.speech_ready_size)
+            model.hasModel(ctx) -> uiString(R.string.speech_runtime_missing)
+            VoskRuntime.installed(ctx) -> uiString(R.string.pref_42_mb_download_120_mb_free)
+            else -> uiString(R.string.speech_total_size)
         }
         SettingsInfo(uiString(R.string.pref_mandarin_vosk_0_22),listOf(info,model.notice).filter(String::isNotBlank).joinToString("\n"))
         if(!options.installed || model.progress!=null)SpeechDeployment()
-        else {
-            if(mode==SpeechMode.System)SettingsAction(uiString(R.string.pref_enable_local_recognition)){
+        if(model.progress==null && (model.hasModel(ctx) || VoskRuntime.installed(ctx))){
+            if(options.installed && mode==SpeechMode.System)SettingsAction(uiString(R.string.pref_enable_local_recognition)){
                 mode=SpeechMode.Offline
                 model.select(ctx,mode)
             }
@@ -58,12 +60,25 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)model.deploy(ctx,uri)
     }
+    val enginePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)model.importEngine(ctx,uri)
+    }
     val progress=model.progress
     if(progress!=null){
         SettingsForm {LinearProgressIndicator(Modifier.fillMaxWidth())}
         SettingsAction(progress,uiString(R.string.pref_tap_to_cancel),enabled=progress!="正在移除…"){model.cancel()}
     }else{
-        SettingsAction(uiString(R.string.pref_download_and_install),uiString(R.string.pref_vosk_mandarin_about_42_mb_apache)){model.deploy(ctx)}
-        SettingsAction(uiString(R.string.pref_import_from_zip),model.name+".zip"){picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}
+        val hasEngine=VoskRuntime.installed(ctx)
+        val hasModel=model.hasModel(ctx)
+        val download=when {
+            hasModel -> R.string.speech_runtime_missing
+            hasEngine -> R.string.pref_vosk_mandarin_about_42_mb_apache
+            else -> R.string.speech_total_size
+        }
+        SettingsAction(uiString(R.string.pref_download_and_install),uiString(download)){model.deploy(ctx)}
+        if(!hasEngine)SettingsAction(uiString(R.string.speech_import_engine),VoskRuntime.archive){
+            enginePicker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))
+        }
+        if(!hasModel)SettingsAction(uiString(R.string.pref_import_from_zip),model.name+".zip"){picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}
     }
 }
