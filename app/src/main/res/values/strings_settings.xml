@@ -355,12 +355,12 @@
     <string name="pref_control_method">Control method</string>
     <string name="pref_accessibility_alone_cannot_create_a_virtual">Accessibility alone cannot create a virtual display. Choose Automatic, Shizuku, or Root.</string>
     <string name="pref_first_use_may_require_root_manager">First use may require root manager approval.</string>
-    <string name="pref_shizuku_is_running_as_root_select">Shizuku is running as root. Select Root manually.</string>
+    <string name="pref_shizuku_is_running_as_root_select">Shizuku is running as root. Select Shizuku or Root explicitly.</string>
     <string name="pref_requires_shizuku_or_root_automatic_never">Requires Shizuku or Root. Automatic never requests root.</string>
     <string name="pref_prefers_root_shizuku_or_sui_using">Prefers root Shizuku or Sui. Using su is slower and requires approval.</string>
     <string name="pref_shizuku_sui_ready">Shizuku / Sui ready</string>
     <string name="pref_accessibility_ready">Accessibility ready</string>
-    <string name="pref_choose_one_method_automatic_prefers_shizuku">Choose one method. Automatic prefers Shizuku.</string>
+    <string name="pref_choose_one_method_automatic_prefers_shizuku">Automatic uses Accessibility first, then Shizuku.</string>
     <string name="pref_authorize_shizuku">Authorize Shizuku</string>
     <string name="pref_start_shizuku_or_sui">Start Shizuku or Sui</string>
     <string name="pref_start_shizuku_or_sui_and_authorize">Start Shizuku or Sui and authorize AIDE</string>

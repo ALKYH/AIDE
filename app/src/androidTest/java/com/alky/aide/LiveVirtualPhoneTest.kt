@@ -242,7 +242,7 @@ class LiveVirtualPhoneTest {
                                         for(i in 0 until n.childCount)n.getChild(i)?.let(::visit)
                                     }
                                     visit(root.findAccessibilityNodeInfosByViewId(clock+":id/tabs").single())
-                                    return rows.toList().sortedBy {it.first.left}
+                                    return rows.toList().filter {(r,_)->rows.keys.none {it!=r && it.contains(r)}}.sortedBy {it.first.left}
                                 }
                                 val before=tabs()
                                 check(before.size==4 && before.count {it.second}==1)

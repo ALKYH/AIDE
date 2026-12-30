@@ -46,7 +46,9 @@ class SkydiveTest {
     }
 
     @Test fun channelChoiceDoesNotSilentlyChangePrivileges(){
-        assertEquals("Shizuku",phoneChannel("自动",true,true))
+        assertEquals("无障碍",phoneChannel("自动",true,true))
+        assertEquals("Shizuku",phoneChannel("自动",true,false))
+        assertEquals("Shizuku",phoneChannel("Shizuku",true,true))
         assertEquals("无障碍",phoneChannel("自动",false,true))
         assertNull(phoneChannel("自动",false,false))
         assertNull(phoneChannel("Shizuku",false,true))

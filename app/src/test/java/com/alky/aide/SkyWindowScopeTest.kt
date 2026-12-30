@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SkyWindowScopeTest {
+    @Test fun explicitBrokerPinsItsIdentityWithoutAnAutomaticRootFallback(){
+        assertEquals("ShizukuRoot",virtualChannel("Shizuku",0,true,34))
+        assertEquals("Shizuku",virtualChannel("自动",2000,true,34))
+        assertEquals("Root",virtualChannel("Root",null,true,34))
+        assertNull(virtualChannel("自动",0,true,34))
+        assertNull(virtualChannel("Shizuku",null,true,34))
+        assertNull(virtualChannel("Shizuku",1234,true,34))
+        assertNull(virtualChannel("Shizuku",2000,false,34))
+        assertNull(virtualChannel("Root",0,true,33))
+    }
+
+    @Test fun aScrollableContainerIsNotAnEmptyWindow(){
+        assertTrue(hasPhoneControls("Scrollable [0,120,480,768]#list#down"))
+        assertTrue(hasPhoneControls("Popup\nScrollable [0,0,400,700]#panel#up"))
+        assertTrue(hasPhoneControls("button [0,100,100,200] OK"))
+        assertFalse(hasPhoneControls("Popup\nWeb content\nFocused search field"))
+    }
+
     @Test fun privateFocusDoesNotRequireGlobalActivation(){
         val virtual=SkyWindowScope(3)
         assertTrue(virtual.accepts(3,focused=true,active=false))

@@ -355,12 +355,12 @@
     <string name="pref_control_method">操作通道</string>
     <string name="pref_accessibility_alone_cannot_create_a_virtual">无障碍无法单独创建虚拟屏。请选择自动、Shizuku 或 Root。</string>
     <string name="pref_first_use_may_require_root_manager">首次运行可能需 Root 管理器授权。</string>
-    <string name="pref_shizuku_is_running_as_root_select">Shizuku 以 Root 运行，请改选 Root。</string>
+    <string name="pref_shizuku_is_running_as_root_select">Shizuku 以 Root 运行，请明确选择 Shizuku 或 Root。</string>
     <string name="pref_requires_shizuku_or_root_automatic_never">需要 Shizuku 或 Root。自动模式不会主动申请 Root。</string>
     <string name="pref_prefers_root_shizuku_or_sui_using">优先使用 Root Shizuku 或 Sui。su 较慢，需管理器授权。</string>
     <string name="pref_shizuku_sui_ready">Shizuku / Sui 已就绪</string>
     <string name="pref_accessibility_ready">无障碍已就绪</string>
-    <string name="pref_choose_one_method_automatic_prefers_shizuku">任选一种通道，自动模式优先使用 Shizuku。</string>
+    <string name="pref_choose_one_method_automatic_prefers_shizuku">主屏自动模式优先使用无障碍，未连接时使用 Shizuku。</string>
     <string name="pref_authorize_shizuku">授权 Shizuku</string>
     <string name="pref_start_shizuku_or_sui">请先启动 Shizuku 或 Sui</string>
     <string name="pref_start_shizuku_or_sui_and_authorize">请先启动 Shizuku 或 Sui，并授权 AIDE</string>

@@ -42,7 +42,9 @@ internal object SkyDeviceRules {
         pkg !in setOf("com.alky.aide","moe.shizuku.privileged.api","com.android.settings","com.android.systemui") &&
         !sensitive.containsMatchIn(pkg)
 
-    private fun focused(dump:String,uid:Int):Pair<String,String> {
+    private fun primary(dump:String)=checkNotNull(VirtualScreenRules.windowSection(dump,0)){"无法确定唯一前台窗口"}
+    private fun focused(displays:String,uid:Int):Pair<String,String> {
+        val dump=primary(displays)
         val m=Regex("""mCurrentFocus\s*=\s*Window\{(\S+)\s+u(\d+)\s+([^/\s}]+)/[^\n}]+\}""")
             .findAll(dump).singleOrNull() ?: error("无法确定唯一前台窗口")
         val pkg=m.groupValues[3]
@@ -105,12 +107,13 @@ internal object SkyDeviceRules {
     // Coordinates in image space. A stationary, focused Activity can still be covered by an IME.
     private val imeType=Regex("""\b(?:mType|type)=(?:ITYPE_IME|ime)\b""",RegexOption.IGNORE_CASE)
     fun keyboardTop(displays:String,windows:String,height:Int):Int {
-        val sources=displays.lineSequence().filter {
+        val sources=primary(displays).lineSequence().filter {
             it.contains(imeType) &&
                 it.contains("visible=true",ignoreCase=true)
         }.toList()
         val shown=windows.split("Window #").any {
-            it.contains("ty=INPUT_METHOD ") && it.contains("mViewVisibility=0x0") &&
+            !Regex("""\bmDisplayId=[1-9]\d*\b""").containsMatchIn(it) &&
+                it.contains("ty=INPUT_METHOD ") && it.contains("mViewVisibility=0x0") &&
                 it.contains("isVisible=true") && it.contains("mHasSurface=true")
         }
         if(!shown && sources.isEmpty())return 800
@@ -126,7 +129,7 @@ internal object SkyDeviceRules {
     fun visibleArea(displays:String,geo:Geometry,ime:Int):SkyArea {
         var area=SkyArea(top=geo.top,bottom=minOf(geo.bottom,ime))
         var recognized=false
-        for(line in displays.lineSequence()){
+        for(line in primary(displays).lineSequence()){
             if(!barType.containsMatchIn(line))continue
             if(line.contains("visible=false",true)){recognized=true;continue}
             if(!line.contains("visible=true",true))continue
@@ -203,7 +206,10 @@ internal class SkyDeviceBridge(preferLive:Boolean=true,private val viaSu:Boolean
             reader
         }
         if(live!=null)return live.read(pkg,w,h)
-        return run(listOf("/system/bin/uiautomator","dump","--compressed","/dev/stdout"),10)
+        val command=listOf("/system/bin/uiautomator","dump")
+        val raw=run(command+listOf("--compressed","/dev/stdout"),10)
+        if("<node " in raw || cancelled || generation!=epoch.get())return raw
+        return run(command+"/dev/stdout",10)
     }
 
     private data class Snapshot(val caller:Int,val pkg:String,val uid:Int,val window:String,val w:Int,val h:Int,

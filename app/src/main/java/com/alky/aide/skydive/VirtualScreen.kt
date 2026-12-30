@@ -50,7 +50,7 @@ private val screenInUse=AtomicBoolean()
 
 internal suspend fun <T> withVirtualScreen(context:Context,channel:String,block:suspend (VirtualScreen)->T):T {
     check(Build.VERSION.SDK_INT>=34){"虚拟屏幕需要 Android 14 或更高版本"}
-    require(channel=="Shizuku" || channel=="Root"){"请选择 Shizuku 或 Root"}
+    require(channel in setOf("Shizuku","ShizukuRoot","Root")){"请选择 Shizuku 或 Root"}
     check(screenInUse.compareAndSet(false,true)){"已有虚拟屏幕在运行"}
     try {
         val app=context.applicationContext
@@ -61,7 +61,7 @@ internal suspend fun <T> withVirtualScreen(context:Context,channel:String,block:
                     ensureActive()
                     block(screen)
                 }
-            }else brokerScreen(app,if(channel=="Root")0 else 2000,block)
+            }else brokerScreen(app,if(channel=="Shizuku")2000 else 0,block)
         }
     }finally {screenInUse.set(false)}
 }
@@ -69,8 +69,9 @@ internal suspend fun <T> withVirtualScreen(context:Context,channel:String,block:
 private suspend fun <T> brokerScreen(app:Context,expected:Int,block:suspend (VirtualScreen)->T):T {
     check(DeviceAccess.brokerReady()){DeviceAccess.brokerStatus()}
     check(Shizuku.getUid()==expected){"Shizuku 身份已更改，请重新选择授权通道"}
+    val server=Shizuku.getBinder()
     val args=Shizuku.UserServiceArgs(ComponentName(app,VirtualScreenService::class.java))
-        .processNameSuffix("phone_display").daemon(false).version(1)
+        .processNameSuffix("phone_display").daemon(false).version(2)
     var connection:ServiceConnection?=null
     val connected=AtomicBoolean()
     try {
@@ -96,7 +97,7 @@ private suspend fun <T> brokerScreen(app:Context,expected:Int,block:suspend (Vir
         val remote=IVirtualScreen.Stub.asInterface(binder)
         val owner=Binder()
         val transport=object:VirtualScreenTransport {
-            override val alive get()=connected.get() && binder.isBinderAlive && runCatching {
+            override val alive get()=connected.get() && Shizuku.getBinder()===server && binder.isBinderAlive && runCatching {
                 DeviceAccess.brokerReady() && Shizuku.getUid()==expected
             }.getOrDefault(false)
             override fun open()=remote.open(owner,expected)
@@ -114,7 +115,12 @@ private suspend fun <T> brokerScreen(app:Context,expected:Int,block:suspend (Vir
         }
     } finally {
         withContext(NonCancellable+Dispatchers.Main.immediate){
-            connection?.let {runCatching {Shizuku.unbindUserService(args,it,true)}}
+            connection?.let {
+                // Detach the callback before requesting removal. A subsequent task may
+                // bind before Shizuku delivers the old service death notification.
+                runCatching {Shizuku.unbindUserService(args,it,false)}
+                if(Shizuku.getBinder()===server)runCatching {Shizuku.unbindUserService(args,it,true)}
+            }
         }
     }
 }

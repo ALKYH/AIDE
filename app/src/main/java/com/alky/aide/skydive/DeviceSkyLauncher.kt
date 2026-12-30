@@ -205,8 +205,8 @@ internal fun SharedPreferences.setPhoneAccess(value:String){
 
 internal fun phoneChannel(channel:String,broker:Boolean,accessibility:Boolean):String?=when {
     channel=="Root" -> "Root"
-    (channel=="自动" || channel=="Shizuku") && broker -> "Shizuku"
     (channel=="自动" || channel=="无障碍") && accessibility -> "无障碍"
+    (channel=="自动" || channel=="Shizuku") && broker -> "Shizuku"
     else -> null
 }
 
@@ -217,14 +217,17 @@ internal const val phoneDisplayKey="phone.display"
 internal fun SharedPreferences.usePhoneDisplay()=getString(phoneDisplayKey,"主屏")=="虚拟屏"
 internal fun SharedPreferences.controlsOnly()=usePhoneDisplay() || getString("phone.share","off")!="on"
 internal fun SharedPreferences.canStartVirtualPhone():Boolean = phoneAccess()==phoneControl &&
-    virtualChannel(getString("phone.channel","自动").orEmpty(),
-        runCatching {DeviceAccess.brokerReady() && !DeviceAccess.rootBroker()}.getOrDefault(false),
-        SkyAccessibility.connected!=null,Build.VERSION.SDK_INT)!=null
+    virtualChannel(getString("phone.channel","自动").orEmpty())!=null
 
-internal fun virtualChannel(request:String,broker:Boolean,accessibility:Boolean,sdk:Int):String? =
+// A root-backed Shizuku is usable when explicitly selected. Keep it distinct
+// from Root: losing this binder must never start su or switch to display 0.
+internal fun virtualChannel(request:String,brokerUid:Int?=runCatching {
+    if(DeviceAccess.brokerReady())rikka.shizuku.Shizuku.getUid() else null
+}.getOrNull(),accessibility:Boolean=SkyAccessibility.connected!=null,sdk:Int=Build.VERSION.SDK_INT):String? =
     if(!accessibility || sdk<34)null else when(request){
         "Root"->"Root"
-        "自动","Shizuku"->"Shizuku".takeIf {broker}
+        "Shizuku"->when(brokerUid){0->"ShizukuRoot";2000->"Shizuku";else->null}
+        "自动"->"Shizuku".takeIf {brokerUid==2000}
         else->null
     }
 
@@ -318,12 +321,17 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
         try {
             val access=settings.phoneAccess()
             val virtual=handoff?.screen?.let {it==PhoneScreen.Virtual} ?: settings.usePhoneDisplay()
-            val channel=if(virtual)virtualChannel(settings.getString("phone.channel","自动").orEmpty(),
-                runCatching {DeviceAccess.brokerReady() && !DeviceAccess.rootBroker()}.getOrDefault(false),SkyAccessibility.connected!=null,Build.VERSION.SDK_INT)
+            val channel=if(virtual)virtualChannel(settings.getString("phone.channel","自动").orEmpty())
                 else settings.activePhoneChannel()
             if(virtual){
                 if(access!=phoneControl || channel==null){
-                    fail("虚拟屏不可用，未操作主屏。需要 Android 14+、允许操作、无障碍和 Shizuku 或 Root。可在工具安全审查中为操作手机设为每次询问，审批时选择主屏。")
+                    fail(when {
+                        access!=phoneControl->"请在 phone-use 设置中选择允许操作"
+                        Build.VERSION.SDK_INT<34->"虚拟屏需要 Android 14 或更高版本"
+                        SkyAccessibility.connected==null->"请在系统无障碍设置中启用 AIDE，再重试虚拟屏任务"
+                        DeviceAccess.rootBroker()->"Shizuku 以 Root 运行，请在 phone-use 中明确选择 Shizuku 或 Root"
+                        else->"虚拟屏需要已授权的 Shizuku 或 Root，未操作主屏"
+                    })
                     if(handoff==null)configure(phonePage)
                     return@LaunchedEffect
                 }
@@ -380,7 +388,9 @@ internal fun SkyLaunch.validFor(prefs:SharedPreferences):Boolean {
             val share=settings.getString("phone.share","off")=="on"
             val windowVision=settings.getString("phone.windowVision","off")=="on"
             val windowReady=Build.VERSION.SDK_INT>=34 && SkyAccessibility.connected!=null
-            val pixels=phonePixels(virtual,share,channel.orEmpty(),windowReady)
+            // Do not introduce a projection prompt on Android 10–13 when a broker is ready.
+            val pixels=phonePixels(virtual,share && !(channel=="无障碍" && !windowReady &&
+                settings.getString("phone.channel","自动")=="自动" && DeviceAccess.brokerReady()),channel.orEmpty(),windowReady)
             val policy=PhoneCapturePolicy(settings.usePhoneDisplay(),share,windowVision,pixels)
             val direct=pixels!=PhonePixels.Projection
             val config=SkyLaunch(voice,selected,endpoint,if(configured)key() else "",readOnly,engine,

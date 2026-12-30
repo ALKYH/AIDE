@@ -61,8 +61,9 @@ class VirtualScreenTest {
             for(i in 0 until node.childCount)node.getChild(i)?.let(::visit)
         }
         visit(group)
-        val cells=values.keys.sortedBy {it.left}
-        if(cells.size!=4 || cells.zipWithNext().any {(a,b)->a.right>b.left})return null
+        // A selected tab can expose a second, selected text child. Count the outer hit area once.
+        val cells=values.keys.filter {r->values.keys.none {it!=r && it.contains(r)}}.sortedBy {it.left}
+        if(cells.size!=4 || cells.any {it.left<0 || it.right>720} || cells.zipWithNext().any {(a,b)->a.right>b.left})return null
         val selected=cells.indices.singleOrNull {values[cells[it]]==true} ?: return null
         return Tabs(cells,selected)
     }
@@ -119,30 +120,89 @@ class VirtualScreenTest {
             fun unchanged(){
                 assertEquals("The user's main window changed",primaryId,window(ui,0,calculator)?.id)
             }
-            val closed=withVirtualScreen(app,channel){screen->
+            val controls=args.getString("displayControls")=="1"
+            val service=if(controls)await("AIDE accessibility service"){SkyAccessibility.connected} else null
+            suspend fun snapshot(input:AccessibilityInput,target:SkyTarget):org.json.JSONObject {
+                repeat(10){
+                    try{
+                        val key=input.skyWindow(target.pkg,target.uid)
+                        return org.json.JSONObject(input.skyObserve(target.pkg,target.uid,key))
+                    }catch(e:IllegalStateException){
+                        if(e.message!=skyStaleFrame)throw e
+                        delay(100)
+                    }
+                }
+                error("Window did not settle")
+            }
+            suspend fun observe(target:SkyTarget,display:PhoneDisplay?=null){
+                if(service==null)return
+                val size=if(display==null)android.graphics.Point(
+                    app.resources.displayMetrics.widthPixels,app.resources.displayMetrics.heightPixels)
+                    else android.graphics.Point(720,1280)
+                val input=AccessibilityInput(service,size,display)
+                try {
+                    val snapshot=snapshot(input,target)
+                    val rows=snapshot.getString("controls").lines().count {"] " in it}
+                    android.util.Log.i("DisplayProbe","display=${display?.id ?: 0} size=$size rows=$rows")
+                    assertTrue("Expected named controls in ${target.pkg}",rows>0)
+                }finally{input.skyCancel()}
+            }
+            if(controls){
+                val prefs=app.getSharedPreferences("studio",0)
+                prefs.setPhoneAccess(phoneControl)
+                prefs.edit().putString("phone.channel",channel).putString(phoneDisplayKey,"虚拟屏").commit()
+            }
+            observe(primary)
+            val closed=withVirtualScreen(app,checkNotNull(virtualChannel(channel,accessibility=true))){screen->
                 assertTrue(screen.ready)
                 assertTrue(screen.id>0)
-                screen.launch(secondary)
-                val before=await("clock tabs on private display"){tabs(ui,screen.id)}
-                unchanged()
-                screen.confirm(secondary.pkg,secondary.uid)
-                val target=(before.selected+1)%before.boxes.size
-                val box=before.boxes[target]
-                screen.inject(secondary.pkg,secondary.uid,1,box.centerX(),box.centerY(),0,0)
-                await("selected tab on private display"){tabs(ui,screen.id)?.takeIf {it.selected==target}}
-                unchanged()
-                await("non-blank private preview"){
-                    Unit.takeIf {visibleFrame(screen.preview(secondary.pkg,secondary.uid))}
+                val display=service?.let {
+                    val config=SkyLaunch(false,offlineModel,"","",false,ModelEngine.Native,channel=channel,
+                        accessibility=true,virtual=true,binding=SkyBinding.current(app))
+                    PhoneDisplay(app,config,screen,it)
                 }
-                assertTrue("Refuse input authority for a mismatched UID",
-                    runCatching {screen.confirm(secondary.pkg,secondary.uid+1)}.isFailure)
-                screen.confirm(secondary.pkg,secondary.uid)
-                assertTrue("Do not move the user's current task to the private display",
-                    runCatching {screen.launch(primary)}.isFailure)
-                delay(450)
-                unchanged()
-                screen.confirm(secondary.pkg,secondary.uid)
-                screen
+                val session=display?.let {PhoneDisplaySession("probe",it,this,{},{})}
+                session?.attach()
+                try {
+                    if(display!=null)display.launch(secondary) else screen.launch(secondary)
+                    var last:Tabs?=null
+                    val before=await("stable clock tabs on private display"){
+                        val now=tabs(ui,screen.id)
+                        val stable=now?.takeIf {it==last}
+                        last=now
+                        stable
+                    }
+                    unchanged()
+                    screen.confirm(secondary.pkg,secondary.uid)
+                    val target=(before.selected+1)%before.boxes.size
+                    val box=before.boxes[target]
+                    val dump=ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys window displays"))
+                        .bufferedReader().use {it.readText()}
+                    assertEquals(primary.pkg,SkyDeviceRules.foreground(dump,primary.uid))
+                    assertTrue(VirtualScreenRules.focus(dump,screen.id,secondary.pkg).isNotEmpty())
+                    observe(secondary,display)
+                    if(service!=null && display!=null){
+                        val input=AccessibilityInput(service,android.graphics.Point(720,1280),display)
+                        try {
+                            val frame=snapshot(input,secondary)
+                            input.skyAct(frame.getString("frame"),1,box.centerX()*480/720,box.centerY()*800/1280,0,0,"")
+                        }finally{input.skyCancel()}
+                    }else screen.inject(secondary.pkg,secondary.uid,1,box.centerX(),box.centerY(),0,0)
+                    await("selected tab on private display"){tabs(ui,screen.id)?.takeIf {it.selected==target}}
+                    unchanged()
+                    await("non-blank private preview"){
+                        Unit.takeIf {visibleFrame(screen.preview(secondary.pkg,secondary.uid))}
+                    }
+                    assertTrue("Refuse input authority for a mismatched UID",
+                        runCatching {screen.confirm(secondary.pkg,secondary.uid+1)}.isFailure)
+                    screen.confirm(secondary.pkg,secondary.uid)
+                    assertTrue("Do not move the user's current task to the private display",
+                        runCatching {screen.launch(primary)}.isFailure)
+                    delay(450)
+                    unchanged()
+                    screen.confirm(secondary.pkg,secondary.uid)
+                    screen
+                }finally{session?.close()}
             }
             assertFalse(closed.ready)
             assertTrue(runCatching {closed.preview(secondary.pkg,secondary.uid)}.isFailure)

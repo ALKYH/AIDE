@@ -309,7 +309,7 @@ private class PrivateDisplayPolicy private constructor(private val display:Displ
 
 internal object VirtualScreenRules {
     private val header=Regex("""(?m)^[ \t]*Display #(\d+)\s+\(activities from top to bottom\):""")
-    private val display=Regex("""(?m)^[ \t]*Display: mDisplayId=(\d+)\b""")
+    private val display=Regex("""(?m)^[ \t]*Display:[ \t]*mDisplayId[ \t]*=[ \t]*(\d+)\b""")
     private val focus=Regex("""(?m)^[ \t]*mCurrentFocus=Window\{(\S+)\s+u0\s+([^/\s}]+)/[^\n}]+\}""")
     private val activity=Regex("""(?:ActivityRecord\{\S+\s+u\d+ |(?:realActivity|origActivity|cmp)=)([\w.]+)/""")
 
@@ -324,12 +324,18 @@ internal object VirtualScreenRules {
         return true
     }
 
+    // WindowManager reports one focus per display, including cast and private screens.
+    fun windowSection(dump:String,id:Int):String? {
+        if("DUMP TIMEOUT" in dump)return null
+        val sections=display.findAll(dump).toList()
+        if(sections.isEmpty())return dump.takeIf {id==0 && "mDisplayId" !in dump}
+        val index=sections.indices.singleOrNull {sections[it].groupValues[1]==id.toString()} ?: return null
+        return dump.substring(sections[index].range.last+1,sections.getOrNull(index+1)?.range?.first ?: dump.length)
+    }
+
     fun focus(dump:String,id:Int,pkg:String):String {
         if(id<=0)return ""
-        val sections=display.findAll(dump).toList()
-        val index=sections.indexOfFirst {it.groupValues[1]==id.toString()}
-        if(index<0)return ""
-        val block=dump.substring(sections[index].range.last+1,sections.getOrNull(index+1)?.range?.first ?: dump.length)
+        val block=windowSection(dump,id) ?: return ""
         val win=focus.findAll(block).singleOrNull() ?: return ""
         return if(win.groupValues[2]==pkg)pkg+"/"+win.groupValues[1] else ""
     }

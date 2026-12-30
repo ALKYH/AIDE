@@ -146,7 +146,7 @@ internal fun openPhoneOverlaySettings(context:Context,launch:(Intent)->Unit):Boo
             if(virtual)when {
                 channel=="无障碍"->uiString(R.string.pref_accessibility_alone_cannot_create_a_virtual)
                 channel=="Root"->uiString(R.string.pref_first_use_may_require_root_manager)
-                rootBroker->uiString(R.string.pref_shizuku_is_running_as_root_select)
+                rootBroker && channel=="自动"->uiString(R.string.pref_shizuku_is_running_as_root_select)
                 broker->DeviceAccess.brokerStatus()
                 else->uiString(R.string.pref_requires_shizuku_or_root_automatic_never)
             }else when(active){
@@ -165,7 +165,7 @@ internal fun openPhoneOverlaySettings(context:Context,launch:(Intent)->Unit):Boo
                 else Shizuku.requestPermission(4271)
             }.onFailure {note=uiString(R.string.pref_start_shizuku_or_sui_and_authorize)}
         }
-        if(virtual || (channel!="Shizuku" && active==null))SettingsLink("device",
+        SettingsLink("device",
             if(accessReady)uiString(R.string.pref_accessibility_service) else uiString(R.string.pref_enable_accessibility),
             if(virtual){
                 if(accessReady)uiString(R.string.pref_connected_reads_and_controls_the_virtual) else uiString(R.string.pref_enable_aide_accessibility_for_the_virtual)

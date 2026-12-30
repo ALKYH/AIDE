@@ -40,7 +40,18 @@ class SkySessionTest {
             runBlocking {withTimeout(90000){while(SkyAccessibility.connected==null)delay(150)}}
         }
         val target=checkNotNull(context.skyTarget("dev.aide.skytest"))
-        val handoff=PhoneHandoff(target.pkg)
+        // Dedicated, disposable emulator only. The local fixture emits Count taps only.
+        val virtual=InstrumentationRegistry.getArguments().getString("skyVirtual")=="1"
+        val settings=context.getSharedPreferences("studio",0)
+        val binding=if(virtual){
+            check(Build.HARDWARE=="ranchu" && mode=="http" && access && direct)
+            check(settings.phoneAccess()==phoneControl && settings.usePhoneDisplay() &&
+                settings.getString("phone.channel","")=="Shizuku" && DeviceAccess.brokerReady())
+            check(!settings.contains("url") && !settings.contains("chatModel"))
+            SkyBinding.current(context)
+        }else null
+        val handoff=if(binding==null)PhoneHandoff(target.pkg) else
+            PhoneHandoff(target.pkg,PhoneParent(binding,""),card="virtual-fixture",screen=PhoneScreen.Virtual)
         val goal=when(mode){"long"->24;"visualFallback"->1;else->3}
         val rejectedImage=java.util.concurrent.atomic.AtomicBoolean()
         val calls=AtomicInteger()
@@ -155,6 +166,7 @@ class SkySessionTest {
         }
         val request=SkyRequest(if(mode=="refresh")"计数到三" else "点击 Count $goal 次",handoff)
         val config=SkyLaunch(interrupt,"fixture",base,"",false,ModelEngine.Native,accessibility=access,controlsOnly=direct,realtime=live,quickTap=mode=="local",bargeIn=interrupt,
+            virtual=virtual,binding=binding,channel=if(virtual)"Shizuku" else "自动",
             speechSource={ctx,ready,onset,partial->
                 withContext(Dispatchers.IO){
                     LocalSpeechModel.useModel(ctx){model->
@@ -182,6 +194,7 @@ class SkySessionTest {
                 }
             })
         try {
+            if(virtual)settings.edit().putString("url",base).putString("chatModel","fixture").commit()
             val start=CompletableDeferred<Long>()
             ActivityScenario.launch<Studio>(Intent(context,Studio::class.java).setAction(Intent.ACTION_SEND)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
@@ -208,7 +221,24 @@ class SkySessionTest {
                         Log.i("SkyQA","paused before false success")
                         return@runBlocking
                     }
-                    val answer=withTimeout(100000){handoff.result.await()}
+                    val approvals=if(virtual)launch {
+                        var last=""
+                        var approved=0
+                        while(isActive){
+                            val display=PhoneDisplayControl.session.value
+                            val prompt=display?.prompt?.value
+                            if(display!=null && prompt!=null && last!=prompt){
+                                check(display.card=="virtual-fixture" && ++approved<=3)
+                                check(prompt.substringBefore('\n').endsWith(target.pkg) &&
+                                    prompt.substringAfter('\n').matches(Regex("""点击 \d+, \d+""")))
+                                display.approve(true,prompt)
+                                last=prompt
+                            }
+                            delay(50)
+                        }
+                    }else null
+                    val answer=try {withTimeout(100000){handoff.result.await()}}finally{approvals?.cancel()}
+                    if(virtual)assertTrue(answer,"Count = 3" in answer)
                     Log.i("SkyQA","e2e $mode ms="+(SystemClock.elapsedRealtime()-begin)+" calls="+calls+" answer="+answer)
                     if(mode=="foreign"){
                         assertTrue(answer,answer.contains("前台已切换"))
@@ -246,6 +276,7 @@ class SkySessionTest {
             }
         }finally {
             context.stopService(Intent(context,SkyDeviceService::class.java))
+            if(virtual)settings.edit().remove("url").remove("chatModel").commit()
             server.shutdown()
         }
     }

@@ -21,6 +21,18 @@ class SkyDeviceRulesTest {
         mFrame=[0,0][1080,2400]
         Window #3 Window{fff u0 other.pkg/.Secure}: fl=SECURE
     """
+    @Test fun primaryFocusAndInsetsIgnoreOtherDisplays(){
+        val other="Display: mDisplayId=8\n"+focus.replace("abcd","abcd2").replace(pkg,"other.pkg")+
+            "\nmType=ime frame=[0,400][1080,2400] visible=true\n"
+        val main="Display: mDisplayId=0 (organized)\n"+focus
+        for(dump in listOf(main+other,other+main)){
+            assertEquals("abcd",SkyDeviceRules.focus(dump,pkg,uid))
+            assertEquals(800,SkyDeviceRules.keyboardTop(dump,"",2400))
+        }
+        for(bad in listOf(other,main+main,main+"DUMP TIMEOUT")){
+            assertThrows(IllegalStateException::class.java){SkyDeviceRules.focus(bad,pkg,uid)}
+        }
+    }
     @Test fun candidatesAreLocalApps(){
         assertTrue(SkyDeviceRules.candidate(pkg,uid,10154))
         for(forbidden in listOf("com.alky.aide","android","com.android.settings","a.payment","bad /pkg","moe.shizuku.privileged.api"))

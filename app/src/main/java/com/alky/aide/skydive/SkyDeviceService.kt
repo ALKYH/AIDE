@@ -23,9 +23,13 @@ import java.util.concurrent.atomic.AtomicReference
 // explicit refusals never enter the replan path.
 internal class SkyUnsent:IllegalStateException("当前控件无法接收该操作")
 private class SkyChanged:IllegalStateException("画面持续变化，请在稳定后重试")
+internal fun hasPhoneControls(raw:String)=raw.lineSequence().any {
+    "] " in it || it.startsWith("Scrollable [") && ("]#list" in it || "]#panel" in it)
+}
+
 private class SkyEmptyWindow:IllegalStateException()
 private val transientWindowErrors=setOf(skyStaleFrame,"窗口在观察时发生变化","无法确认键盘位置，请先关闭键盘",
-    "无法读取当前窗口","前台窗口已改变","请打开单个全屏应用","找不到当前应用窗口","无法确定唯一前台窗口","前台应用不一致")
+    "无法读取当前窗口","控件发生变化，请重新观察","暂时无法读取控件，请关闭其他自动化工具","前台窗口已改变","请打开单个全屏应用","找不到当前应用窗口","无法确定唯一前台窗口","前台应用不一致")
 private class SkySwitch:IllegalStateException("前台窗口已切换")
 
 private class DevicePort(
@@ -319,7 +323,7 @@ private class DevicePort(
         val controls="Foreground package: "+selected.pkg+"\n"+
             (if(area==SkyArea())"" else "Visible app bounds [${area.left},${area.top},${area.right},${area.bottom})\n")+
             (if(frame.optBoolean("editor"))"Focused editable field\n" else "")+frame.getString("controls")
-        if(image.isEmpty() && raw.lineSequence().none {"] " in it})throw SkyEmptyWindow()
+        if(image.isEmpty() && !hasPhoneControls(raw))throw SkyEmptyWindow()
         return SkyFrame(frame.getString("frame"),image,controls,image.isEmpty(),fallback && image.isNotEmpty(),windowKey=window,ime=frame.optBoolean("ime"),area=area)
     }
     override suspend fun apply(action:SkyAction) {
@@ -1578,8 +1582,7 @@ class SkyDeviceService:Service(){
                     }
                     if(config.virtual){
                         val service=checkNotNull(SkyAccessibility.connected){"请开启无障碍"}
-                        val channel=checkNotNull(virtualChannel(config.channel,runCatching {DeviceAccess.brokerReady() && !DeviceAccess.rootBroker()}.getOrDefault(false),
-                            true,Build.VERSION.SDK_INT)){"请检查虚拟屏幕的授权通道"}
+                        val channel=checkNotNull(virtualChannel(config.channel)){"请检查虚拟屏幕的授权通道"}
                         check(config.controlsOnly && frames==null && config.accessibility && !config.voice && !config.readOnly)
                         withVirtualScreen(applicationContext,channel){screen->
                             val display=PhoneDisplay(applicationContext,config,screen,service)

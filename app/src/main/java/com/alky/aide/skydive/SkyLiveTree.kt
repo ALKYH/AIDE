@@ -36,7 +36,7 @@ internal class SkyLiveTree private constructor(
             input()
             if(signal!=null){
                 signal.latch.await(125,TimeUnit.MILLISECONDS)
-                Thread.sleep(50)
+                Thread.sleep(if(op==1)105 else 150)
             }else Thread.sleep(175)
         } finally {changed=null}
     }
@@ -79,9 +79,17 @@ internal class SkyLiveTree private constructor(
         finally {thread.quitSafely()}
     }
 
+    private fun mainRoot():AccessibilityNodeInfo? {
+        val windows=ui.windowsOnAllDisplays[android.view.Display.DEFAULT_DISPLAY].orEmpty()
+        return windows.singleOrNull {
+            it.displayId==android.view.Display.DEFAULT_DISPLAY && it.isFocused && it.isActive &&
+                it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+        }?.let {window->window.root?.takeIf {it.windowId==window.id}}
+    }
+
     fun insert(pkg:String,text:String){
         check(target==pkg && ui.clearCache()){skyStaleFrame}
-        val root=checkNotNull(ui.rootInActiveWindow){skyStaleFrame}
+        val root=checkNotNull(mainRoot()){skyStaleFrame}
         val field=checkNotNull(root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)){"输入框已失焦"}
         check(root.packageName?.toString()==pkg && field.windowId==root.windowId &&
             field.packageName?.toString()==pkg){skyStaleFrame}
@@ -92,7 +100,7 @@ internal class SkyLiveTree private constructor(
         val info=checkNotNull(ui.serviceInfo)
         info.packageNames=arrayOf(pkg)
         info.flags=(info.flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()) or
-            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         ui.serviceInfo=info
         target=pkg
     }
@@ -101,16 +109,18 @@ internal class SkyLiveTree private constructor(
     @Suppress("DEPRECATION")
     fun read(pkg:String,w:Int,h:Int):String {
         if(target!=pkg)selectTarget(pkg)
-        ui.waitForIdle(90,10000)
+        // An animated page may never report idle. Bound the wait, then obtain a
+        // fresh tree. Identity, secure-window and digest checks still apply.
+        try {ui.waitForIdle(90,450)}catch(_:java.util.concurrent.TimeoutException){}
         check(ui.clearCache()){"无法刷新控件"}
         // Window focus can precede publication of the first accessibility root.
         // Retry only a missing root, never an action or a rejected window.
-        var active=ui.rootInActiveWindow
+        var active=mainRoot()
         for(wait in listOf(40L,80L,160L,240L)){
             if(active!=null)break
             Thread.sleep(wait)
             check(ui.clearCache()){"无法刷新控件"}
-            active=ui.rootInActiveWindow
+            active=mainRoot()
         }
         val root=checkNotNull(active){"无法读取当前窗口"}
         val writer=StringWriter()

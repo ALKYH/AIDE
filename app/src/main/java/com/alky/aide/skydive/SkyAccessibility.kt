@@ -168,6 +168,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     // Android flattens non-actionable layout containers by default. Only a
     // modal picker needs those parent IDs to distinguish the two numeric fields.
     private var timeWindow:String?=null
+    private var expandedWindow:String?=null
     private fun includeLayouts(enabled:Boolean){
         val info=service.serviceInfo ?: return
         val flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
@@ -175,7 +176,7 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         info.flags=if(enabled)info.flags or flag else info.flags and flag.inv()
         service.serviceInfo=info
     }
-    override fun skyInterrupt(){expireTicket();assignments.clear();host=null;timeWindow=null;runCatching {includeLayouts(false)}}
+    override fun skyInterrupt(){expireTicket();assignments.clear();host=null;timeWindow=null;expandedWindow=null;runCatching {includeLayouts(false)}}
     override fun skyCancel(){stopped=true;skyInterrupt()}
     private fun active(windows:List<Window> = scope.windows(service)):Window {
         check(ready && !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
@@ -258,10 +259,16 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     private fun inspectTree(pkg:String,uid:Int,key:String,scroll:ScrollHits?,collect:(Node,Rect)->Unit,prefetch:Boolean):Screen {
         val windows=scope.windows(service)
         val win=active(windows)
-        includeLayouts(key==timeWindow && !full(bounds(win)))
+        includeLayouts(key==expandedWindow || key==timeWindow && !full(bounds(win)))
         val flags=Node.FLAG_PREFETCH_DESCENDANTS_HYBRID or Node.FLAG_PREFETCH_UNINTERRUPTIBLE
         val root=checkNotNull(if(prefetch && android.os.Build.VERSION.SDK_INT>=33)win.getRoot(flags) else win.root){skyStaleFrame}
         check(key==scope.key(pkg,uid,win.id) && root.packageName?.toString()==pkg){skyStaleFrame}
+        if(virtual!=null && full(bounds(win))){
+            // During a task transition the window can already have focus while its
+            // root is still translated. Never issue a ticket for that partial frame.
+            val rootBox=Rect().also {root.getBoundsInScreen(it)}
+            check(rootBox.left==0 && rootBox.right==size.x){skyStaleFrame}
+        }
         val w=size.x
         val h=size.y
         val viewport=skyWindowArea(win,windows,size)
@@ -395,6 +402,12 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
     override suspend fun skyObserve(pkg:String,uid:Int,key:String):String {
         val before=epoch
         var frame=inspect(pkg,uid,key)
+        if(!hasPhoneControls(frame.controls) && expandedWindow!=key){
+            // Some custom views expose their children only in the uncompressed tree.
+            // Use the same tree for the action preflight until this window changes.
+            expandedWindow=key
+            frame=inspect(pkg,uid,key)
+        }
         if(timeWindow!=key && frame.controls.startsWith("Popup\n") &&
             " material_timepicker_mode_button" in frame.controls && " material_timepicker_ok_button" in frame.controls){
             timeWindow=key
@@ -407,12 +420,18 @@ internal class AccessibilityInput(private val service:SkyAccessibility,private v
         // does not immediately expire. The actual dispatch still requires equality.
         val focusing=frame.editor && (observedWindow!=key || !editorFocused)
         if(observedWindow!=key || focusing){
-            for(attempt in 0..2){
+            val last=if(virtual!=null)6 else 2
+            for(attempt in 0..last){
                 delay(48)
                 val next=inspect(pkg,uid,key)
-                val stable=next==frame && next.controls.isNotBlank()
+                val stable=next==frame && hasPhoneControls(next.controls)
+                val previousBounds=frame.bounds
                 frame=next
                 if(stable && (!focusing || next.bottom<740 || attempt>0))break
+                if(attempt==last && virtual!=null && !stable && hasPhoneControls(next.controls)){
+                    // Dynamic text is fine. Reject a launch that is still moving.
+                    check(next.bounds==previousBounds){skyStaleFrame}
+                }
             }
             observedWindow=key
         }
