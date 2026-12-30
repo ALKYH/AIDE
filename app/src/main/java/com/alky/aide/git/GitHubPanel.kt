@@ -123,7 +123,7 @@ fun GitHubPanel(ws:Workspace, directory:String, incoming:String?, consumed:()->U
         if(busy)return
         busy=true;error=""
         scope.launch {
-            try {block()} catch(e:Exception){if(e is CancellationException) throw e;error=e.localizedMessage.orEmpty()} finally{busy=false}
+            try {block()} catch(e:Exception){if(e is CancellationException) throw e;error=e.localizedMessage?.let(::workError).orEmpty()} finally{busy=false}
         }
     }
     fun browse(input:String,dir:String) = load {
@@ -161,42 +161,42 @@ fun GitHubPanel(ws:Workspace, directory:String, incoming:String?, consumed:()->U
     LaunchedEffect(incoming){
         if(incoming!=null){address=incoming;browse(incoming,"");consumed()}
     }
-    SettingsSection("仓库"){
+    SettingsSection(uiString(R.string.work_repository)){
         SettingsForm {
-            AideInput(address,{address=it},label="仓库链接或 owner/repo",icon="graph",keyboardType=androidx.compose.ui.text.input.KeyboardType.Uri)
-            Field(branch,{branch=it},"分支（留空使用默认分支）")
+            AideInput(address,{address=it},label=uiString(R.string.work_repository_url_or_owner_repo),icon="graph",keyboardType=androidx.compose.ui.text.input.KeyboardType.Uri)
+            Field(branch,{branch=it},uiString(R.string.work_branch_blank_for_default))
         }
-        SettingsAction("克隆并打开 Gradle 工程",enabled=!busy && address.isNotBlank()){load {
+        SettingsAction(uiString(R.string.work_clone_and_open_gradle_project),enabled=!busy && address.isNotBlank()){load {
             val slug=repoName(address)
-            cloneStatus="正在克隆 "+slug
+            cloneStatus=uiString(R.string.work_cloning)+slug
             val id=withContext(Dispatchers.IO){cloneGradleProject(ws.context,slug,branch.trim(),token){cloneStatus=it}}
             openProject(id)
         }}
-        if(remember(ws){!global && ws.hasOrigin()})SettingsAction("拉取当前分支更新",enabled=!busy){load {
+        if(remember(ws){!global && ws.hasOrigin()})SettingsAction(uiString(R.string.work_pull_current_branch),enabled=!busy){load {
             cloneStatus=withContext(Dispatchers.IO){ws.pullOrigin(token)}
             updated()
         }}
-        if(cloneStatus.isNotEmpty() && error.isBlank())SettingsInfo("克隆状态",cloneStatus)
-        SettingsAction("浏览源码",enabled=!busy && address.isNotBlank()){browse(address,"")}
-        if(address.isNotBlank())SettingsLink("graph","在 GitHub 打开"){
+        if(cloneStatus.isNotEmpty() && error.isBlank())SettingsInfo(uiString(R.string.work_clone_status),cloneStatus)
+        SettingsAction(uiString(R.string.work_browse_source),enabled=!busy && address.isNotBlank()){browse(address,"")}
+        if(address.isNotBlank())SettingsLink("graph",uiString(R.string.work_open_on_github)){
             runCatching {repoName(address)}.onSuccess {slug->
                 ws.context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/"+slug)))
-            }.onFailure {error=it.localizedMessage.orEmpty()}
+            }.onFailure {error=it.localizedMessage?.let(::workError).orEmpty()}
         }
     }
-    SettingsSection("账号"){
-        top.yukonga.miuix.kmp.basic.BasicComponent(title=if(account.isEmpty())"连接账号" else account,
-            summary=if(account.isEmpty())"私有仓库需要 Contents 只读权限" else null,onClick={login=!login},
+    SettingsSection(uiString(R.string.work_account)){
+        top.yukonga.miuix.kmp.basic.BasicComponent(title=if(account.isEmpty())uiString(R.string.work_connect_account) else account,
+            summary=if(account.isEmpty())uiString(R.string.work_private_repositories_require_read_access_to) else null,onClick={login=!login},
             endActions={Glyph(if(login)"up" else "down",18)})
         PanelExpansion(login){Column {
             SettingsForm {
-            top.yukonga.miuix.kmp.basic.TextField(token,{token=it;account=""},Modifier.fillMaxWidth(),label="GitHub 只读令牌",keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password),singleLine=true,visualTransformation=PasswordVisualTransformation())
+            top.yukonga.miuix.kmp.basic.TextField(token,{token=it;account=""},Modifier.fillMaxWidth(),label=uiString(R.string.work_read_only_github_token),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password),singleLine=true,visualTransformation=PasswordVisualTransformation())
             }
-            ToggleRow("在此设备记住连接",rememberLogin){rememberLogin=it;if(!it)connection.clear()}
-            if(account.isNotEmpty())SettingsAction("断开账号"){connection.clear();account="";token="";login=false;archive=null}
+            ToggleRow(uiString(R.string.work_remember_on_this_device),rememberLogin){rememberLogin=it;if(!it)connection.clear()}
+            if(account.isNotEmpty())SettingsAction(uiString(R.string.work_disconnect)){connection.clear();account="";token="";login=false;archive=null}
             Column {
-                SettingsLink("lock","创建令牌"){ws.context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/settings/personal-access-tokens/new")))}
-                SettingsAction("我的仓库",enabled=token.isNotBlank() && !busy){load {
+                SettingsLink("lock",uiString(R.string.work_create_token)){ws.context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/settings/personal-access-tokens/new")))}
+                SettingsAction(uiString(R.string.work_my_repositories),enabled=token.isNotBlank() && !busy){load {
                     val result=withContext(Dispatchers.IO){
                         val who=JSONObject(api("user",token)).getString("login")
                         who to JSONArray(api("user/repos?sort=pushed&per_page=100",token))
@@ -210,18 +210,18 @@ fun GitHubPanel(ws:Workspace, directory:String, incoming:String?, consumed:()->U
         }}
     }
     if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(error.isNotEmpty() && !viewing)SettingsCard {SettingsInfo("操作失败",error)}
+    if(error.isNotEmpty() && !viewing)SettingsCard {SettingsInfo(uiString(R.string.work_operation_failed),error)}
     val page=if(viewing || path.isNotEmpty())remember(repo,folder,path,text,entries){
         BrowserPage(repo,folder,path,text.take(1500),entries)
     }else null
     DialogRequest(page){current->
         val dialog=LocalDialogVisibility.current
         fun back(){if(current.file.isNotEmpty())path="" else viewing=false}
-        WorkspaceDialog(onDismissRequest=::back,title=current.file.ifBlank {current.repository.ifBlank {"我的仓库"}},text={
+        WorkspaceDialog(onDismissRequest=::back,title=current.file.ifBlank {current.repository.ifBlank {uiString(R.string.work_my_repositories)}},text={
             PanelSwap(current,direction={from,to->to.depth.compareTo(from.depth)}){shown->
                 Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(shown.file.isEmpty()){
-                        if(shown.folder.isNotEmpty())WorkbenchButton({browse(shown.repository,shown.folder.substringBeforeLast('/',""))},enabled=!busy){Text("上一级 · "+shown.folder)}
+                        if(shown.folder.isNotEmpty())WorkbenchButton({browse(shown.repository,shown.folder.substringBeforeLast('/',""))},enabled=!busy){Text(uiString(R.string.work_up)+shown.folder)}
                         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                         LazyColumn(Modifier.heightIn(max=360.dp)){
                             items(shown.entries,key={it.path}){entry->
@@ -233,16 +233,16 @@ fun GitHubPanel(ws:Workspace, directory:String, incoming:String?, consumed:()->U
                         }
                     }else{
                         Text(shown.preview,maxLines=7,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
-                        Field(local,{local=it},if(global)"保存文件名" else "项目内保存路径")
-                        if(global)Text(if(directory.isEmpty())"请先在工作区打开要保存到的目录" else
-                            "保存到 "+directory.substringAfterLast('/')+" · 记录变更，不覆盖同名文件",style=MaterialTheme.typography.bodySmall)
-                        else if(runCatching {ws.file(local).exists()}.getOrDefault(false))Text("确认后将覆盖此文件。")
+                        Field(local,{local=it},if(global)uiString(R.string.work_save_as) else uiString(R.string.work_save_path_in_project))
+                        if(global)Text(if(directory.isEmpty())uiString(R.string.work_open_a_destination_folder_in_the) else
+                            uiString(R.string.work_save_to)+directory.substringAfterLast('/')+uiString(R.string.work_track_changes_and_keep_existing_files),style=MaterialTheme.typography.bodySmall)
+                        else if(runCatching {ws.file(local).exists()}.getOrDefault(false))Text(uiString(R.string.work_this_will_overwrite_the_file))
                     }
                     if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
                 }
             }
         },confirmButton={
-            if(current.file.isEmpty())WorkbenchButton({viewing=false}){Text("关闭")}
+            if(current.file.isEmpty())WorkbenchButton({viewing=false}){Text(uiString(R.string.work_close))}
             else WorkbenchButton({
                 val name=local
                 val contents=text
@@ -254,7 +254,7 @@ fun GitHubPanel(ws:Workspace, directory:String, incoming:String?, consumed:()->U
                     dialog?.afterExit {openFile(destination)}
                     path="";viewing=false
                 }
-            },enabled=!busy && (!global || directory.isNotEmpty())){Text("导入并编辑")}
-        },dismissButton={if(current.file.isNotEmpty())WorkbenchButton(::back){Text("返回")}})
+            },enabled=!busy && (!global || directory.isNotEmpty())){Text(uiString(R.string.work_import_and_edit))}
+        },dismissButton={if(current.file.isNotEmpty())WorkbenchButton(::back){Text(uiString(R.string.work_back))}})
     }
 }

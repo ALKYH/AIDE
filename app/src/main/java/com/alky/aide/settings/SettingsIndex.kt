@@ -2,33 +2,77 @@ package com.alky.aide
 
 import androidx.compose.runtime.Composable
 
-private data class SettingsEntry(val icon:String,val title:String,val summary:String="")
-private data class PreferenceGroup(val title:String,val entries:List<SettingsEntry>)
+internal const val runtimePage = "运行环境"
+internal const val toolCatalogPage = "工具目录"
+internal const val taskHistoryPage = "任务记录"
+internal const val codexLibraryPage = "Codex 引擎"
+internal const val remoteRuntimePage = "远程工作区"
+internal const val localShellPage = "内置终端"
+internal const val extensionToolsPage = "工具与扩展"
+internal const val runtimePackagesPage = "Termux 软件包"
+
+private data class SettingsEntry(val icon:String,val title:String,val summary:Int=0)
+private data class PreferenceGroup(val title:Int,val entries:List<SettingsEntry>)
 
 private val mainGroups=listOf(
-    PreferenceGroup("界面与交互",listOf(SettingsEntry("sun","个性化","主题、配色与触感"),SettingsEntry("code","编辑器"),
-        SettingsEntry("flowClock",backgroundPage,"任务通知、悬浮窗与电池限制"))),
-    PreferenceGroup("项目与构建",listOf(SettingsEntry("files","工作区目录","项目存储、Shizuku 与 Root 目录访问"),SettingsEntry("tiles","开发环境","工具链、仓库连接与设备调试"))),
-    PreferenceGroup("对话与助手",listOf(SettingsEntry("model","模型服务"),SettingsEntry("chat","对话偏好"),
-        SettingsEntry("book",contextPage,"系统提示词、工具、技能与记忆"),
-        SettingsEntry("code",pythonGroup,"解释器、扩展管理与虚拟文件"),
-        SettingsEntry("mic","语音识别","本地 ASR 下载、部署与试用"),SettingsEntry("device",phonePage,"手机操作与设备授权"),SettingsEntry("settings","助手权限"),
-        SettingsEntry("lock",reviewPage,"审批、工具限制与审查记录"))),
-    PreferenceGroup("应用信息",listOf(SettingsEntry("info","关于")))
+    PreferenceGroup(R.string.pref_preferences,listOf(
+        SettingsEntry("sun","个性化",R.string.pref_theme_colors_motion_and_haptics),
+        SettingsEntry("book",languagePage),
+        SettingsEntry("code","编辑器"),
+        SettingsEntry("chat","对话偏好"))),
+    PreferenceGroup(R.string.pref_models_and_context,listOf(
+        SettingsEntry("model","模型服务",R.string.pref_native_codex_and_connections),
+        SettingsEntry("book",contextPage,R.string.pref_system_prompt_skills_memory_and_usage),
+        SettingsEntry("mic","语音识别"))),
+    PreferenceGroup(R.string.pref_execution,listOf(
+        SettingsEntry("tiles",runtimePage,R.string.pref_interpreters_terminals_builds_and_remote_hosts),
+        SettingsEntry("release",extensionToolsPage,R.string.pref_catalog_libraries_and_custom_tools),
+        SettingsEntry("device",phonePage,R.string.pref_displays_and_device_permissions))),
+    PreferenceGroup(R.string.pref_files_and_storage,listOf(
+        SettingsEntry("files","工作区目录",R.string.pref_project_location_access_shizuku_and_root),
+        SettingsEntry("code",pythonGroup,R.string.pref_scripts_environment_and_sandbox_storage),
+        SettingsEntry("files","环境空间清理"))),
+    PreferenceGroup(R.string.pref_permissions_and_security,listOf(
+        SettingsEntry("settings","助手权限"),
+        SettingsEntry("lock",reviewPage,R.string.pref_approvals_restrictions_and_history))),
+    PreferenceGroup(R.string.pref_background_and_automation,listOf(
+        SettingsEntry("workflow",taskHistoryPage),
+        SettingsEntry("flowClock",backgroundPage,R.string.pref_notifications_overlay_and_battery_limits))),
+    PreferenceGroup(R.string.pref_more,listOf(
+        SettingsEntry("term","开发环境",R.string.pref_setup_version_control_and_debugging),
+        SettingsEntry("info","关于")))
 )
 private val environmentGroups=listOf(
-    PreferenceGroup("配置环境",listOf(SettingsEntry("settings","设置引导","外观、模型、助手、工作区与工具"),SettingsEntry("term","Termux"))),
-    PreferenceGroup("工具与存储",listOf(SettingsEntry("release","工具链下载"),SettingsEntry("files","环境空间清理"))),
-    PreferenceGroup("版本管理",listOf(SettingsEntry("graph","GitHub"),SettingsEntry("file","Git 身份"))),
-    PreferenceGroup("运行与调试",listOf(SettingsEntry("play","设备增强")))
+    PreferenceGroup(R.string.pref_quick_start,listOf(
+        SettingsEntry("settings","设置引导",R.string.pref_appearance_models_tools_and_workspace),
+        SettingsEntry("tiles",runtimePage,R.string.pref_check_configure_and_maintain_runtimes))),
+    PreferenceGroup(R.string.pref_version_control,listOf(SettingsEntry("graph","GitHub"),SettingsEntry("file","Git 身份"))),
+    PreferenceGroup(R.string.pref_run_and_debug,listOf(
+        SettingsEntry("term","Termux"),
+        SettingsEntry("release","工具链下载"),
+        SettingsEntry("play","设备增强")))
 )
 
 @Composable internal fun SettingsIndex(home:Boolean,back:(()->Unit)?,go:(String)->Unit){
-    SettingsPageLayout(if(home)"设置" else "开发环境",back){
+    SettingsPageLayout(if(home)uiString(R.string.pref_settings) else uiString(R.string.pref_developer_tools),back){
         for(group in if(home)mainGroups else environmentGroups){
-            SettingsSection(group.title){
-                group.entries.forEach {entry->SettingsLink(entry.icon,entry.title,entry.summary){go(entry.title)}}
+            SettingsSection(uiString(group.title)){
+                group.entries.forEach {entry->SettingsLink(entry.icon,prefLabel(entry.title),if(entry.summary==0)"" else uiString(entry.summary)){go(entry.title)}}
             }
         }
+    }
+}
+
+@Composable internal fun ExtensionToolSettings(go:(String)->Unit){
+    SettingsSection(uiString(R.string.pref_tools_592)){
+        SettingsLink("tiles",prefLabel(toolCatalogPage),uiString(R.string.pref_available_tools_and_runtimes)){go(toolCatalogPage)}
+        SettingsLink("code",prefLabel(pythonExtensionsPage),uiString(R.string.pref_cpython_libraries_tools_and_modules)){go(pythonExtensionsPage)}
+        SettingsLink("term",prefLabel(runtimePackagesPage),uiString(R.string.pref_check_and_install_node_js_rust)){go(runtimePackagesPage)}
+        SettingsLink("release",uiString(R.string.pref_toolchain_downloads),uiString(R.string.pref_get_or_update_termux_jadx_and)){go("工具链下载")}
+    }
+    SettingsSection(uiString(R.string.pref_access_scope)){
+        SettingsLink("settings",prefLabel(toolGrantsPage),uiString(R.string.pref_manage_groups_and_tool_permissions)){go(toolGrantsPage)}
+        SettingsLink("lock",prefLabel(reviewPage),uiString(R.string.pref_approval_rules_and_history)){go(reviewPage)}
+        SettingsLink("book",prefLabel(contextPage),uiString(R.string.pref_tools_skills_and_memory_in_the)){go(contextPage)}
     }
 }

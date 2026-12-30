@@ -405,7 +405,7 @@ private class MarkdownPalette(colors:androidx.compose.material3.ColorScheme){
                                 uri.scheme.equals("mailto",true) -> {
                                 val intent=Intent(if(uri.scheme.equals("mailto",true))Intent.ACTION_SENDTO else Intent.ACTION_VIEW,uri)
                                 runCatching {view.context.startActivity(intent)}.onFailure {
-                                    android.widget.Toast.makeText(view.context,"没有可打开此链接的应用",android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(view.context,uiString(R.string.chat_no_link_app),android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }

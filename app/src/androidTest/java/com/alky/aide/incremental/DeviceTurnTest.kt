@@ -30,6 +30,27 @@ class DeviceTurnTest {
         }
     }
 
+    @Test fun pythonUsesTheSameGlobalDirectoryJournalAndUndo()=project {j->
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("filesystem")=="yes")
+        val ws=j.files.ws
+        val path="home/input.txt"
+        j.files.replace(path,null,"original".toByteArray())
+        val engine=AgentPython(ws.context,ws.projectId)
+        val author=action.copy(tool=pythonTool)
+        val access=PythonWorkspace(ws,device=DeviceTurn(j,"home",emptyList()),author=author){_,_,_->true}
+        kotlinx.coroutines.runBlocking {
+            access.run(engine,"value=open('input.txt').read()\nwith open('output.txt','w') as f: f.write(value+' copy')")
+            assertEquals("original copy",j.text("home/output.txt"))
+            assertEquals(author,j.turn(author.thread,author.turn).single().author)
+            assertEquals(1,j.undoTurn(author.thread,author.turn))
+            assertNull(j.files.read("home/output.txt"))
+            val narrow=PythonWorkspace(ws,references=listOf(path),device=DeviceTurn(j,"",listOf(path)),author=author){_,_,_->true}
+            assertTrue(narrow.run(engine,"print(open('home/input.txt').read())").contains("original"))
+            assertTrue(runCatching {narrow.run(engine,"open('home/other.txt','w').write('x')")}.isFailure)
+            assertNull(j.files.read("home/other.txt"))
+        }
+    }
+
     @Test fun fileSetHasNoImplicitSiblingsOrParent()=project {j->
         val allowed="home/one/notes.txt"
         val secret="home/one/other.txt"

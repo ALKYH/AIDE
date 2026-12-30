@@ -43,7 +43,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
         state=rememberDraggableState {delta->pull=(pull+delta).coerceAtLeast(0f)},
         orientation=Orientation.Vertical,onDragStarted={pull=0f},onDragStopped={if(pull>=threshold*4){focus.clearFocus();keyboard?.hide();expand()} else if(pull>=threshold)open()}
     )){
-        ActionIcon(if(files)"files" else "graph","工作区目录",onClick=::open)
+        ActionIcon(if(files)"files" else "graph",uiString(R.string.work_workspace_browser),onClick=::open)
     }
 }
 
@@ -178,7 +178,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
             val veil=MaterialTheme.colorScheme.scrim
             Box(Modifier.fillMaxSize().graphicsLayer {compositingStrategy=androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha; alpha=handoffAlpha()*backdrop.floatValue*(1f-kotlin.math.abs(backProgress.floatValue))}.background(veil.copy(alpha=.32f))
                 .clickable(interactionSource=remember { MutableInteractionSource() },indication=null,onClick=close)
-                .semantics {contentDescription="关闭目录"})
+                .semantics {contentDescription=uiString(R.string.work_close_browser)})
             val settled by remember(backdrop,backProgress){derivedStateOf {extra==0f && backdrop.floatValue==1f && backProgress.floatValue==0f}}
             // Read drag distance during measure and draw. The list retains its half-sheet
             // viewport throughout the hand-off, so no row is added or clipped mid-flight.
@@ -194,7 +194,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                     transformOrigin=androidx.compose.ui.graphics.TransformOrigin(.5f,0f)
                     scaleX=.995f+.005f*slide
                 }
-                .semantics {paneTitle=if(files)"项目目录" else "工作区变更"},settled=settled,cacheContent=false,
+                .semantics {paneTitle=if(files)uiString(R.string.work_project_tree) else uiString(R.string.work_working_tree_changes)},settled=settled,cacheContent=false,
                 shape=RoundedCornerShape(bottomStart=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius,
                     bottomEnd=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius)) {
                 Column(Modifier.focusRequester(focus).focusable().fillMaxSize()
@@ -206,24 +206,24 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                         }
                     }
                     Box(dragArea.then(headingExit)){
-                        val detail=if(deviceContent!=null)null else if(files)directory.ifEmpty {"项目根目录"} else tree?.let {it.branch+" · "+it.changes.size+" 个文件"}
-                        val title=if(deviceContent!=null){if(files)"设备文件" else "项目变更"}else if(files)"项目目录" else "工作区变更"
+                        val detail=if(deviceContent!=null)null else if(files)directory.ifEmpty {uiString(R.string.work_project_root)} else tree?.let {it.branch+" · "+uiString(R.string.work_file_count, it.changes.size)}
+                        val title=if(deviceContent!=null){if(files)uiString(R.string.work_device_files) else uiString(R.string.work_project_changes)}else if(files)uiString(R.string.work_project_tree) else uiString(R.string.work_working_tree_changes)
                         WorkspacePanelHeader(title,detail.takeUnless {compact}){
                             if(deviceContent==null && files){
-                                ActionIcon(if(searching)"back" else "search",if(searching)"结束文件搜索" else "搜索项目文件"){
+                                ActionIcon(if(searching)"back" else "search",if(searching)uiString(R.string.work_end_search) else uiString(R.string.work_search_project_files)){
                                     if(searching)stopSearch() else searching=true
                                 }
-                                ActionIcon("plus","新建文件"){close();create()}
-                            }else if(deviceContent==null)ActionIcon("refresh","刷新变更"){project.changed(null,null)}
-                            ActionIcon("expand",if(files)"展开文件页面" else "展开 Git 页面"){enter()}
+                                ActionIcon("plus",uiString(R.string.work_new_file)){close();create()}
+                            }else if(deviceContent==null)ActionIcon("refresh",uiString(R.string.work_refresh_changes)){project.changed(null,null)}
+                            ActionIcon("expand",if(files)uiString(R.string.work_open_files_page) else uiString(R.string.work_open_git_page)){enter()}
                         }
                     }
                     PanelSwap(searching,Modifier.fillMaxWidth().then(headingExit).padding(horizontal=WorkbenchGutter)){showSearch->
                         if(showSearch){
                             AideInput(query,{query=it},Modifier.fillMaxWidth().focusRequester(searchFocus),
-                                hint="搜索项目文件",icon="search",clearable=true)
+                                hint=uiString(R.string.work_search_project_files),icon="search",clearable=true)
                             LaunchedEffect(Unit){searchFocus.requestFocus();keyboard?.show()}
-                        }else top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf("文件",if(deviceContent!=null)"变更" else "Git"),if(files)0 else 1,
+                        }else top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf(uiString(R.string.work_files_tab),if(deviceContent!=null)uiString(R.string.work_changes) else "Git"),if(files)0 else 1,
                             onTabSelected={selectMode(if(it==0)"文件" else "Git")},
                             modifier=Modifier.fillMaxWidth(),height=42.dp)
                     }
@@ -241,7 +241,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit)
                     if(listMotion?.active==true)Spacer(Modifier.layout {_,constraints->
                         layout(0,extra.roundToInt().coerceAtMost(constraints.maxHeight)){}
                     })
-                    PanelHandle("收起目录",dragArea,close)
+                    PanelHandle(uiString(R.string.work_collapse_browser),dragArea,close)
 
                 }
             }

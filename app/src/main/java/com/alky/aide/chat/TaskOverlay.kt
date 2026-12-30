@@ -70,7 +70,7 @@ internal object TaskOverlay {
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT).apply {
                 gravity=Gravity.TOP or Gravity.LEFT
-                title="AIDE · 后台任务"
+                title=uiString(R.string.chat_task_background)
             }
         private val root=object:LinearLayout(ctx){
             override fun onConfigurationChanged(newConfig:Configuration){
@@ -124,8 +124,8 @@ internal object TaskOverlay {
             }
             drag()
             root.addView(summary,LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1f))
-            action("stop","停止任务"){task.job.cancel()}
-            action("close","隐藏本次悬浮窗"){task.dismissed=true;hide()}
+            action("stop",uiString(R.string.chat_task_stop)){task.job.cancel()}
+            action("close",uiString(R.string.chat_task_hide)){task.dismissed=true;hide()}
             move(Int.MAX_VALUE,ctx.resources.displayMetrics.heightPixels/5,attach=true)
             root.alpha=0f
             root.translationY=dp(-5).toFloat()
@@ -136,7 +136,7 @@ internal object TaskOverlay {
             title.text="AIDE · "+task.title
             title.setTextColor(if(task.prompt==null)accent else if(night)Color.rgb(255,198,119) else Color.rgb(142,85,8))
             stage.text=task.body
-            summary.contentDescription=task.title+"，"+task.body+"，返回对话"
+            summary.contentDescription=uiString(R.string.chat_overlay_chat, task.title, task.body)
         }
 
         private fun move(x:Int,y:Int,attach:Boolean=false){

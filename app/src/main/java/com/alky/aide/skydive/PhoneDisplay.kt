@@ -175,7 +175,7 @@ internal class PhoneDisplaySession(val card:String,private val display:PhoneDisp
             }
         }.onFailure {
             hideFloating()
-            android.widget.Toast.makeText(app,"无法显示悬浮窗，请检查悬浮窗权限",android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(app,uiString(R.string.chat_overlay_error),android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     fun hideFloating()=onMain {
@@ -201,7 +201,7 @@ internal class PhoneDisplaySession(val card:String,private val display:PhoneDisp
         }
     }
     suspend fun ask(value:String):Boolean{
-        val ticket=Approval("第 "+(++number)+" 步 · "+value.take(340),CompletableDeferred())
+        val ticket=Approval(uiString(R.string.chat_step_number, ++number, value.take(340)),CompletableDeferred())
         check(automatic && pending.compareAndSet(null,ticket))
         question.value=ticket.text
         label.value="等待你确认"

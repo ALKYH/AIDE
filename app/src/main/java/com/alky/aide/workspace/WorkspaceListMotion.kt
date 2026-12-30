@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.dp
     val colors=MaterialTheme.colorScheme
     val ink=when(status){"删除","冲突"->colors.error;"已跟踪","已忽略"->colors.onSurfaceVariant;else->colors.primary}
     Box(Modifier.padding(horizontal=2.dp).background(ink.copy(alpha=.11f),RoundedCornerShape(8.dp))
-        .sizeIn(minWidth=22.dp,minHeight=22.dp).clearAndSetSemantics {contentDescription=listOf(layer,status).filter(String::isNotEmpty).joinToString(" · ")},
+        .sizeIn(minWidth=22.dp,minHeight=22.dp).clearAndSetSemantics {contentDescription=listOf(workLabel(layer),workStatus(status)).filter(String::isNotEmpty).joinToString(" · ")},
         contentAlignment=Alignment.Center){
         Text(gitLetter(status),color=ink,fontFamily=FontFamily.Monospace,style=workspaceMeta(),fontWeight=FontWeight.SemiBold)
     }
@@ -128,8 +128,8 @@ internal val LocalWorkspaceListMotion=compositionLocalOf<WorkspaceListMotion?> {
                     if(prefix>0)addStyle(SpanStyle(color=secondary,fontWeight=FontWeight.Normal),0,prefix)
                 }
             }
-            val summary=old?.let {"原路径 · $it"} ?: listOfNotNull(
-                index?.let {"暂存区 · $it"},work?.let {"工作区 · $it"}
+            val summary=old?.let {uiString(R.string.work_from, it)} ?: listOfNotNull(
+                index?.let {uiString(R.string.work_index, workStatus(it))},work?.let {uiString(R.string.work_working_tree, workStatus(it))}
             ).joinToString("  ")
             Text(path,color=MaterialTheme.colorScheme.onSurface,style=workspaceBody(),
                 maxLines=1,overflow=TextOverflow.MiddleEllipsis)

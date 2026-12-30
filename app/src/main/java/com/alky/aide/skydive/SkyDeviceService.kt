@@ -50,11 +50,12 @@ private class DevicePort(
         check(review.deviceAllowed(tool.wire,JSONObject())){"当前安全规则不允许此手机操作"}
     }
     val route=SkyModelRoute(config.realtime,config.controlsOnly)
-    private val visual=if(config.windowFallback && config.accessibility && config.controlsOnly &&
-        api is AccessibilityInput && Build.VERSION.SDK_INT>=34)SkyAccessibility.connected?.let {service->
+    private val windowCapture=config.capturePolicy?.pixels==PhonePixels.Window
+    private val visual=if(config.windowFallback && config.controlsOnly && Build.VERSION.SDK_INT>=34)SkyAccessibility.connected?.let {service->
         SkyVisual(service,screen,{panel?.mask() ?: android.graphics.Rect()},virtual){
             val settings=context.getSharedPreferences("studio",0)
-            api.ready && !route.windowImagesRejected && settings.getString("phone.windowVision","off")=="on" &&
+            api.ready && !route.windowImagesRejected && SkyAccessibility.connected===service &&
+                (windowCapture || settings.getString("phone.windowVision","off")=="on") &&
                 settings.phoneAccess()!=phoneOff && config.validFor(settings)
         }
     } else null
@@ -304,11 +305,11 @@ private class DevicePort(
         val bottom=frame.getInt("keyboardTop")
         val area=SkyArea(frame.optInt("appLeft",0),top,frame.optInt("appRight",480),bottom)
         val fallback=!raw.startsWith("Popup\n") && route.controlsOnly && visual!=null && !route.windowImagesRejected &&
-            "Input [" !in raw && "Focused editable field" !in raw && !frame.optBoolean("editor") &&
-            ("Web content" !in raw && (window==visualWindow || SkyVisual.sparse(raw)))
+            (windowCapture || "Input [" !in raw) && "Focused editable field" !in raw && !frame.optBoolean("editor") &&
+            (windowCapture || "Web content" !in raw && (window==visualWindow || SkyVisual.sparse(raw)))
         val image=when {
             !route.controlsOnly->checkNotNull(capture).jpeg(overlay,area)
-            fallback->visual.jpeg(selected.pkg,selected.uid,window,raw,top,bottom).orEmpty().also {
+            fallback->visual.jpeg(selected.pkg,selected.uid,window,raw,top,bottom,api !is AccessibilityInput).orEmpty().also {
                 timing(if(it.isBlank())"window-unavailable" else "window-image",captureStart)
             }
             else->""
@@ -1088,6 +1089,7 @@ internal fun ToolReviewPolicy.allowsDirectPhone()=
     !invalid && mode==ReviewMode.Standard && (tools[phoneTool] ?: ToolRule.Default)==ToolRule.Default
 
 // Rendezvous only: never enqueue input behind another action or a paused task.
+private val releaseIdleScreen=SkyRequest("",fromChat=false)
 private class SkyChatInbox(val config:SkyLaunch){
     val commands=Channel<SkyRequest>(Channel.RENDEZVOUS,onUndeliveredElement={
         it.handoff?.result?.complete("手机操作已停止")
@@ -1185,6 +1187,7 @@ private suspend fun virtualDeviceSession(port:DevicePort,inbox:SkyChatInbox,init
             // No preview is captured or sent between tasks. A short lease allows
             // follow-up tool calls to reuse the task instead of relaunching it.
             request=withTimeoutOrNull(60000){inbox.commands.receive()} ?: break
+            if(request===releaseIdleScreen)break
         }
     }finally{
         timer.cancel()
@@ -1357,6 +1360,7 @@ private suspend fun deviceSession(port:DevicePort,inbox:SkyChatInbox,initial:Sky
                 } ?: awaitInput()
             }
             if(entry==null){
+                if(nextChat===releaseIdleScreen)break
                 accept(checkNotNull(nextChat))
                 nextChat=null
                 port.reset()
@@ -1399,9 +1403,18 @@ class SkyDeviceService:Service(){
         internal val outcomes:kotlinx.coroutines.flow.SharedFlow<String> = notices
         @Volatile private var chatInbox:SkyChatInbox?=null
         internal fun inConversation(context:Context)=chatInbox?.config?.binding?.let {it==SkyBinding.current(context)}==true
+        // A rendezvous succeeds only when the previous task is idle. Never
+        // cancel ongoing input, a pending approval or a different conversation.
+        internal suspend fun prepareScreen(context:Context,screen:PhoneScreen){
+            val box=chatInbox ?: return
+            if(box.config.binding!=SkyBinding.current(context) || box.config.virtual==(screen==PhoneScreen.Virtual))return
+            check(box.commands.trySend(releaseIdleScreen).isSuccess){"前一个手机任务仍在运行，未切换屏幕"}
+            check(withTimeoutOrNull(3000){while(running)delay(24);true}==true){"正在释放上一个操作屏幕"}
+        }
         internal fun submitChat(context:Context,request:SkyRequest,endpoint:String,model:String,engine:ModelEngine):Boolean {
             val box=chatInbox ?: return false
             val cfg=box.config
+            if(request.handoff?.screen?.let {cfg.virtual!=(it==PhoneScreen.Virtual)}==true)return false
             val prefs=context.getSharedPreferences("studio",0)
             if(cfg.binding!=SkyBinding.current(context) || !cfg.validFor(prefs) || cfg.chatModel!=model || cfg.endpoint!=endpoint ||
                 cfg.engine!=engine || request.task.isBlank() || request.task.length>1200)return false
@@ -1423,6 +1436,7 @@ class SkyDeviceService:Service(){
         @Volatile private var running=false
         internal fun start(context:Context,config:SkyLaunch,data:Intent?,request:SkyRequest){
             check(config.controlsOnly==(data==null))
+            check(request.handoff?.screen?.let {config.virtual==(it==PhoneScreen.Virtual)}!=false){"操作屏幕与授权不一致"}
             val slot=Pending(UUID.randomUUID().toString(),config,request)
             check(!running && next.compareAndSet(null,slot)){"已有手机操作在运行"}
             try {
@@ -1491,17 +1505,17 @@ class SkyDeviceService:Service(){
         val stop=PendingIntent.getService(this,1,Intent(this,SkyDeviceService::class.java).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL,"手机操作",NotificationManager.IMPORTANCE_LOW))
+            NotificationChannel(CHANNEL,uiString(R.string.chat_phone),NotificationManager.IMPORTANCE_LOW))
         val view=PendingIntent.getActivity(this,4271,Intent(this,Studio::class.java)
             .setAction(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun notice(text:String)=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle(if(config.virtual)"AIDE · 虚拟屏幕" else "AIDE · 手机操作").setContentText(text)
+            .setContentTitle(if(config.virtual)uiString(R.string.chat_notice_virtual) else uiString(R.string.chat_notice_phone)).setContentText(chatLabel(text))
             .setOnlyAlertOnce(true).setContentIntent(view).setOngoing(true)
-            .addAction(Notification.Action.Builder(null,"停止",stop).build()).build()
+            .addAction(Notification.Action.Builder(null,uiString(R.string.chat_stop),stop).build()).build()
         fun foreground(direct:Boolean){
-            val notification=notice(if(config.virtual)"正在连接副屏 · 点按查看对话" else
-                (if(config.readOnly)"仅观察" else "当前对话")+(if(direct)" · 读取控件" else " · 共享中"))
+            val notification=notice(if(config.virtual)uiString(R.string.chat_notice_connect) else
+                (if(config.readOnly)uiString(R.string.chat_notice_readonly) else uiString(R.string.chat_current))+" · "+uiString(if(direct)R.string.chat_notice_controls else R.string.chat_notice_sharing))
             val microphone=if(config.voice && Build.VERSION.SDK_INT>=30)
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
             val source=when {
@@ -1594,7 +1608,7 @@ class SkyDeviceService:Service(){
                 if(!ended){
                     handoff?.result?.complete(summary)
                     notices.tryEmit("手机操作 · "+summary.take(180))
-                    if(panel!=null){
+                    if(panel!=null && summary!="会话结束"){
                         panel.result(summary)
                         delay(12000)
                     }
@@ -1602,7 +1616,7 @@ class SkyDeviceService:Service(){
                 }
             }
         }catch(e:Exception){
-            android.widget.Toast.makeText(this,e.message ?: "启动失败",android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(this,e.message ?: uiString(R.string.chat_notice_error),android.widget.Toast.LENGTH_SHORT).show()
             finish()
         }
         return START_NOT_STICKY

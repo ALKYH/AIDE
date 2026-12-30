@@ -1,5 +1,9 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowKind
+import com.alky.aide.engine.FlowNode
+import com.alky.aide.engine.FlowSpec
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.*
@@ -30,51 +34,51 @@ import androidx.compose.material3.Text
         try{
             val value=FlowDsl.parse(input)
             if(preview==null && !editing)preview=value else accept(value)
-        }catch(e:Exception){error=e.localizedMessage ?: "工作流格式有误"}
+        }catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_invalid_workflow)}
     }
-    WorkspaceDialog(close,when{ai->"AI 生成工作流";editing->"工作流 DSL";else->"导入 DSL"},text={
+    WorkspaceDialog(close,when{ai->uiString(R.string.work_generate_workflow_with_ai);editing->uiString(R.string.work_workflow_dsl);else->uiString(R.string.work_import_dsl)},text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            if(offline)Text("请先在对话框里选择在线模型。生成时只发送你的需求，不会运行卡片。",style=workspaceBody())
+            if(offline)Text(uiString(R.string.work_choose_an_online_model_in_chat),style=workspaceBody())
             else if(ai && input.isEmpty() && preview==null){
-                Text("描述目标和分支规则，由 "+model+" 生成可编辑的卡片。",style=workspaceBody())
-                AideInput(idea,{if(it.length<=5000)idea=it},label="工作流需求",maxLines=6,enabled=job==null)
-                if(job!=null)Text("正在生成并校验…",style=workspaceMeta())
+                Text(uiString(R.string.work_describe_the_goal_and_branches)+model+uiString(R.string.work_will_generate_editable_cards),style=workspaceBody())
+                AideInput(idea,{if(it.length<=5000)idea=it},label=uiString(R.string.work_workflow_request),maxLines=6,enabled=job==null)
+                if(job!=null)Text(uiString(R.string.work_generating_and_checking),style=workspaceMeta())
             }else{
                 val parsed=preview
                 if(parsed!=null){
                     Text(parsed.name,style=workspaceTitle())
-                    Text("确认后保存到新工作流，手动启动才会执行。",style=workspaceMeta())
+                    Text(uiString(R.string.work_save_as_a_new_workflow_run),style=workspaceMeta())
                     fun synopsis(nodes:List<FlowNode>,pad:String=""):String=buildString {
                         for((i,node) in nodes.withIndex()){
                             appendLine(pad+(i+1)+" · "+node.title.ifBlank {node.kind.name})
                             if(node.prompt.isNotBlank())appendLine(pad+node.prompt)
                             when(node.kind){
-                                FlowKind.Loop -> appendLine(pad+"循环 "+node.repeat+" 次")
+                                FlowKind.Loop -> appendLine(pad+uiString(R.string.work_loop_repeat, node.repeat))
                                 FlowKind.Condition -> {
-                                    if(node.rule!="model")appendLine(pad+(if(node.rule=="contains")"包含 " else "不包含 ")+node.match)
-                                    appendLine(pad+"满足条件")
+                                    if(node.rule!="model")appendLine(pad+(if(node.rule=="contains")uiString(R.string.work_contains_prefix) else uiString(R.string.work_excludes_prefix))+node.match)
+                                    appendLine(pad+uiString(R.string.work_branch_then))
                                 }
                                 else -> Unit
                             }
                             if(node.yes.isNotEmpty())append(synopsis(node.yes,pad+"    "))
-                            if(node.no.isNotEmpty()){appendLine(pad+"否则");append(synopsis(node.no,pad+"    "))}
+                            if(node.no.isNotEmpty()){appendLine(pad+uiString(R.string.work_branch_else));append(synopsis(node.no,pad+"    "))}
                         }
                     }
                     Text(remember(parsed){synopsis(parsed.steps).trimEnd()},style=workspaceBody())
-                    WorkbenchButton({preview=null}){Text("编辑 DSL")}
+                    WorkbenchButton({preview=null}){Text(uiString(R.string.work_edit_dsl))}
                 }else{
-                    Text("版本 1 · JSON 格式，保存前会校验所有分支。",style=workspaceMeta())
-                    AideInput(input,{input=it;error=""},label="工作流 JSON",maxLines=12)
+                    Text(uiString(R.string.work_json_v1_all_branches_are_checked),style=workspaceMeta())
+                    AideInput(input,{input=it;error=""},label=uiString(R.string.work_workflow_json),maxLines=12)
                     if(input.isNotBlank())WorkbenchButton({
                         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AIDE workflow",input))
-                    }){Glyph("copy",16);Text("  复制 DSL")}
+                    }){Glyph("copy",16);Text(uiString(R.string.work_copy_dsl))}
                 }
             }
             if(error.isNotEmpty())Text(error,style=workspaceBody(),color=MaterialTheme.colorScheme.error)
         }
     },confirmButton={
         when {
-            offline -> WorkbenchButton(modelSettings){Text("前往对话")}
+            offline -> WorkbenchButton(modelSettings){Text(uiString(R.string.work_open_chat))}
             ai && input.isEmpty() -> WorkbenchButton({
                 error=""
                 job=scope.launch {
@@ -84,13 +88,13 @@ import androidx.compose.material3.Text
                         input=source
                         preview=parsed.getOrThrow()
                     }catch(e:CancellationException){throw e}
-                    catch(e:Exception){error=e.localizedMessage ?: "生成失败"}
+                    catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_generation_failed)}
                     finally{job=null}
                 }
-            },enabled=idea.isNotBlank() && job==null){Text("生成")}
+            },enabled=idea.isNotBlank() && job==null){Text(uiString(R.string.work_generate))}
             else -> WorkbenchButton(::checkSource,enabled=input.isNotBlank()){
-                Text(if(editing || preview!=null)"保存" else "预览")
+                Text(if(editing || preview!=null)uiString(R.string.work_save) else uiString(R.string.work_preview))
             }
         }
-    },dismissButton={WorkbenchButton(close){Text("取消")}})
+    },dismissButton={WorkbenchButton(close){Text(uiString(R.string.work_cancel))}})
 }

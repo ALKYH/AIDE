@@ -108,4 +108,4 @@ Codex 会为每个文本增量复制当前完整字符串，收到完成事件�
 
 小米 15 真机的绝对延迟、峰值内存、温升、持续耗电，以及边执行 Codex 边运行 Termux/Gradle 时的内存竞争，均未在本轮测量。模拟器数据适合确定排查顺序。Gradle 编译用户工程、Git 和文件操作的代码路径沿用原有实现；本次覆盖这些页面的导航，未单独跑大型构建或仓库吞吐基准。
 
-实现位置可从以下文件复核。[对话引擎生命周期](../app/src/main/java/com/alky/aide/Studio.kt) · [服务与证书准备](../app/src/main/java/com/alky/aide/chat/CodexService.kt) · [Codex RPC 与流式回调](../app/src/main/java/com/alky/aide/chat/CodexAgent.kt) · [Native 流式节流](../app/src/main/java/com/alky/aide/chat/ChatEvents.kt) · [Rust 构建参数](../native/build_codex.py)
+实现位置可从以下文件复核。[对话引擎生命周期](../app/src/main/java/com/alky/aide/Studio.kt) · [服务与证书准备](../app/src/main/java/com/alky/aide/chat/CodexService.kt) · [Codex RPC 与流式回调](../app/src/main/java/com/alky/aide/agent/codex/CodexAgent.kt) · [Native 流式节流](../app/src/main/java/com/alky/aide/chat/ChatEvents.kt) · [Rust 构建参数](../native/build_codex.py)

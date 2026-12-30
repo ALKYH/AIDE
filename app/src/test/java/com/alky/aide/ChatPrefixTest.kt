@@ -34,6 +34,8 @@ class ChatPrefixTest {
         val native=source.build()
         assertTrue(native.tools.all { JSONObject(it.schema).has("function") })
         assertTrue(native.tools.any { it.name==planTool })
+        assertTrue(native.tools.any { it.name==createFlowTool })
+        assertFalse(source.copy(workflowAllowed=false).build().tools.any { it.name==createFlowTool })
         assertTrue(native.tools.none { it.name=="gradle_build" })
         val global=source.copy(context=source.context.copy(deviceProject=true)).build()
         assertTrue(global.tools.none { it.name=="read_file" || it.name=="write_file" })
@@ -54,7 +56,7 @@ class ChatPrefixTest {
         val sent=StringWriter()
         val rpc=CodexRpc(messages.reader().buffered(),sent.buffered(),"/test","model")
         rpc.session=CodexSession(persistent=true)
-        val allowed=setOf("read_file","write_file",pythonTool)+source.knowledgeTools
+        val allowed=setOf("read_file","write_file",pythonTool,createFlowTool)+source.knowledgeTools
         val history=JSONArray().put(msg("system",source.context.instructions(allowed)))
         history.addChatRules(source.mode,"","",true,true,source.extra)
         KnowledgeTurn(library,source.knowledgeTools,null,"测试").addContext(history)

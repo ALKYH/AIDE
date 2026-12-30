@@ -50,13 +50,13 @@ internal class ProjectSearchState(initial:String=""){
     val hits by key(query){produceState<List<SourceIssue>?>(null){
         if(query.isNotBlank()){delay(180);value=ws.searchSource(query)}else value=emptyList()
     }}
-    WorkspaceDialog(onDismissRequest=close,title="搜索项目内容",text={Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
+    WorkspaceDialog(onDismissRequest=close,title=uiString(R.string.work_search_project),text={Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
         AideInput(query,{search.query=it.take(256);search.index=0;search.offset=0},
-            label="搜索文本",icon="search",clearable=true)
+            label=uiString(R.string.work_search_text),icon="search",clearable=true)
         if(query.isNotBlank())when(val found=hits){
             null->top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
             else->{
-                Text(if(found.size==100)"显示前 100 处匹配" else "${found.size} 处匹配",style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if(found.size==100)uiString(R.string.work_first_100_matches) else uiString(R.string.work_matches, found.size),style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
                 val list=rememberLazyListState(search.index,search.offset)
                 LazyColumn(Modifier.heightIn(max=360.dp),state=list){items(found){hit->
                     SearchHit(hit,query){
@@ -67,7 +67,7 @@ internal class ProjectSearchState(initial:String=""){
                 }}
             }
         }
-    }},confirmButton={WorkbenchButton(close){Text("关闭")}})
+    }},confirmButton={WorkbenchButton(close){Text(uiString(R.string.work_close))}})
 }
 
 @Composable internal fun MatchPreview(message:String,query:String){

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aide_language">语言</string>
+    <string name="aide_system">跟随系统</string>
+    <string name="aide_current">使用中</string>
+    <string name="aide_wait">暂时无法切换</string>
+    <string name="aide_busy">请先保存文件并结束当前任务。</string>
+    <string name="aide_workspace">工作区</string>
+    <string name="aide_flows">工作流</string>
+    <string name="aide_chat">对话</string>
+    <string name="aide_settings">设置</string>
+    <string name="aide_global">全局</string>
+    <string name="aide_project">项目</string>
+    <string name="aide_global_toggle">切换到全局模式</string>
+    <string name="aide_project_toggle">切换到项目模式</string>
+    <string name="aide_workflow">AIDE 工作流</string>
+    <string name="aide_share">添加到 AIDE 对话</string>
+    <string name="aide_scheme">在 AIDE 预览工具链</string>
+    <string name="aide_browser">资料浏览器</string>
+</resources>

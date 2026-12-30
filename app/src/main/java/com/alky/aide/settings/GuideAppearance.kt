@@ -106,13 +106,13 @@ import androidx.compose.ui.unit.dp
     var touch by pref(settings,"interactionHaptics","开")
     SettingsCard {
         SettingsForm {
-            OptionRail(listOf(RailOption("跟随系统","auto"),RailOption("浅色","sun"),RailOption("深色","moon")),theme) { theme=it }
+            PreferenceRail(listOf(RailOption("跟随系统","auto"),RailOption("浅色","sun"),RailOption("深色","moon")),theme) { theme=it }
         }
-        SettingsChoice("界面风格",VisualStyle.entries.map { it.title },LocalDisplay.current.style.title) { choice ->
+        SettingsChoice(uiString(R.string.pref_interface_style),VisualStyle.entries.map { it.title },LocalDisplay.current.style.title,optionLabel=::prefLabel) { choice ->
             style=VisualStyle.entries.first { it.title==choice }.name
         }
         GuideAccent(settings)
-        SettingsSwitch("交互触感",touch=="开") { touch=if(it)"开" else "关" }
+        SettingsSwitch(uiString(R.string.pref_haptics),touch=="开") { touch=if(it)"开" else "关" }
     }
 }
 
@@ -130,7 +130,7 @@ import androidx.compose.ui.unit.dp
                 Box(Modifier.size(42.dp,48.dp).clip(CircleShape).selectable(selected,role=Role.RadioButton) {
                     haptics?.play(TouchCue.Detent)
                     palette=name
-                }.semantics { contentDescription=if(name=="系统")"系统动态取色" else name+"强调色" },
+                }.semantics { contentDescription=if(name=="系统")uiString(R.string.pref_dynamic_system_colors) else uiString(R.string.pref_accent_option, prefLabel(name)) },
                     contentAlignment=Alignment.Center) {
                     val border by animateColorAsState(if(selected)MaterialTheme.colorScheme.primary else Color.Transparent,
                         tween(180),label="颜色选择")
@@ -146,12 +146,12 @@ import androidx.compose.ui.unit.dp
         val labelWidth = (60 * LocalDensity.current.fontScale).dp
         if(maxWidth < labelWidth + (44 * choices.size).dp) {
             Column {
-                Text("强调色",style=MaterialTheme.typography.bodyLarge)
+                Text(uiString(R.string.pref_accent_color),style=MaterialTheme.typography.bodyLarge)
                 swatches()
             }
         } else {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text("强调色",Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
+                Text(uiString(R.string.pref_accent_color),Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
                 swatches()
             }
         }

@@ -200,7 +200,7 @@ class PhoneFlowTest {
                     val start=SystemClock.elapsedRealtime()
                     try {
                         awaitPhoneTurn(prefs,before,task,expected,reply){
-                            if(stages.size==1){
+                            if(stages.size<=1){
                                 val ask=ui.onAllNodesWithText("仅允许这次")
                                 if(runCatching {ask.fetchSemanticsNodes().isNotEmpty()}.getOrDefault(false))
                                     ask.onFirst().performClick()
@@ -231,6 +231,155 @@ class PhoneFlowTest {
             ctx.stopService(Intent(ctx,SkyDeviceService::class.java))
             server.shutdown()
             HttpsURLConnection.setDefaultSSLSocketFactory(tls)
+        }
+    }
+
+    // Stop only the device service after a real window observation. The
+    // calling model must receive a failure under the original tool call id.
+    @Test fun interruptedPhoneReturnsToParent(){
+        val run=InstrumentationRegistry.getInstrumentation()
+        assumeTrue(InstrumentationRegistry.getArguments().getString("phoneEdge")=="yes" && android.os.Build.HARDWARE=="ranchu" && android.os.Build.VERSION.SDK_INT>=34)
+        val automation=run.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val ctx=run.targetContext
+        val prefs=ctx.getSharedPreferences("studio",0)
+        check(!prefs.contains("chat") && !prefs.contains("url"))
+        val tls=HttpsURLConnection.getDefaultSSLSocketFactory()
+        val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
+        val observer=java.util.concurrent.CountDownLatch(1)
+        val windows=ctx.getSystemService(android.view.WindowManager::class.java)
+        val marker=android.view.View(ctx).apply {setBackgroundColor(android.graphics.Color.MAGENTA)}
+        var overlayPresent=false
+        val hold=java.util.concurrent.CountDownLatch(1)
+        val calls=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server=MockWebServer()
+        server.dispatcher=object:Dispatcher(){
+            override fun dispatch(request:RecordedRequest):MockResponse {
+                val body=JSONObject(request.body.readUtf8())
+                val messages=body.getJSONArray("messages")
+                val last=messages.getJSONObject(messages.length()-1)
+                val message=when {
+                    last.optString("tool_call_id")=="watch-1"->{
+                        check("手机工具未完成" in last.getString("content"))
+                        calls.add("continued")
+                        reply("其余步骤已继续")
+                    }
+                    body.optJSONArray("tools")?.toString()?.contains(phoneTool)==true->{
+                        calls.add("parent")
+                        call(phoneTool,JSONObject().put("task","核对当前计数值").put("app","Sky Test")).apply {
+                            getJSONArray("tool_calls").getJSONObject(0).put("id","watch-1")
+                        }
+                    }
+                    else->{
+                        val content=last.optJSONArray("content")
+                        val image=content?.let {parts-> (0 until parts.length()).mapNotNull {index->
+                            parts.optJSONObject(index)?.optJSONObject("image_url")?.optString("url")
+                        }.firstOrNull() }
+                        val observed=if(image!=null){
+                            val bytes=android.util.Base64.decode(image.substringAfter("base64,"),android.util.Base64.DEFAULT)
+                            val bitmap=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                            val pixel=bitmap.getPixel(bitmap.width/2,bitmap.height/2)
+                            bitmap.recycle()
+                            if(android.graphics.Color.red(pixel)>200 && android.graphics.Color.blue(pixel)>200 &&
+                                android.graphics.Color.green(pixel)<65)"overlay leaked" else "window"
+                        }else "controls"
+                        calls.add(observed)
+                        observer.countDown()
+                        hold.await(20,java.util.concurrent.TimeUnit.SECONDS)
+                        reply("未执行")
+                    }
+                }
+                return MockResponse().setBody(JSONObject().put("choices",JSONArray().put(JSONObject().put("message",message))).toString())
+            }
+        }
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build().sslSocketFactory())
+            server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(),false)
+            server.start()
+            prefs.setPhoneAccess(phoneControl)
+            prefs.edit().putString("phone.channel","无障碍").putString("phone.share","on")
+                .putString(phoneDisplayKey,"虚拟屏").putString("url",server.url("/v1").toString())
+                .putString("model","fixture").putString("chatModel","fixture").putString("modelEngine",ModelEngine.Native.name)
+                .putString("chatSuggestions","关").putString("taskAlerts","关").commit()
+            ctx.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
+            Log.i("PhoneEdgeQA","waiting for service")
+            ui.waitUntil(40000){SkyAccessibility.connected!=null}
+            ActivityScenario.launch<Studio>(Intent(ctx,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
+                // An independent, non-secure overlay must not appear in the
+                // image delivered to the model, even away from AIDE's bubble.
+                run.runOnMainSync {
+                    val params=android.view.WindowManager.LayoutParams(150,150,
+                        android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                        android.graphics.PixelFormat.OPAQUE)
+                    params.gravity=android.view.Gravity.CENTER
+                    windows.addView(marker,params)
+                    overlayPresent=true
+                }
+                ui.waitUntil(15000){ui.onAllNodesWithContentDescription("消息").fetchSemanticsNodes().isNotEmpty()}
+                ui.onNodeWithContentDescription("消息").performTextReplacement("打开 Sky Test，查看计数并回来汇总")
+                ui.onNodeWithContentDescription("发送").performClick()
+                ui.waitUntil(15000){ui.onAllNodesWithText("仅允许这次").fetchSemanticsNodes().isNotEmpty()}
+                ui.onNodeWithText("主屏").performClick()
+                ui.onNodeWithText("仅允许这次").performClick()
+                ui.waitUntil(25000){observer.count==0L}
+                assertEquals("dev.aide.skytest",automation.rootInActiveWindow?.packageName?.toString())
+                ctx.stopService(Intent(ctx,SkyDeviceService::class.java))
+                ui.waitUntil(15000){prefs.getString("chat","").orEmpty().contains("其余步骤已继续")}
+                val id=chatLines(prefs.getString("chat","").orEmpty()).single {row->row.text.startsWith("工具 · @")}.text.substringAfter("@")
+                assertEquals("failed",JSONObject(prefs.getString("call.$id","{}")!!).getString("state"))
+                assertEquals("虚拟屏",prefs.getString(phoneDisplayKey,null))
+                assertEquals(listOf("parent","window","continued"),calls.toList())
+                Log.i("PhoneEdgeQA","verified $calls card=failed")
+            }
+        } finally {
+            hold.countDown()
+            if(overlayPresent)run.runOnMainSync {windows.removeViewImmediate(marker)}
+            prefs.setPhoneAccess(phoneOff)
+            ctx.stopService(Intent(ctx,SkyDeviceService::class.java))
+            server.shutdown()
+            HttpsURLConnection.setDefaultSSLSocketFactory(tls)
+        }
+    }
+
+    @Test fun implicitCallUsesVirtualDespiteMainPreference(){
+        assumeTrue(InstrumentationRegistry.getArguments().getString("phoneEdge")=="yes" &&
+            android.os.Build.HARDWARE=="ranchu" && android.os.Build.VERSION.SDK_INT>=34)
+        val run=InstrumentationRegistry.getInstrumentation()
+        val automation=run.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        automation.serviceInfo=automation.serviceInfo.apply { flags=flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+        val ctx=run.targetContext
+        val prefs=ctx.getSharedPreferences("studio",0)
+        check(!prefs.contains("chat") && !prefs.contains("url"))
+        prefs.setPhoneAccess(phoneControl)
+        prefs.edit().putString("phone.channel","Shizuku").putString("phone.share","on")
+            .putString(phoneDisplayKey,"主屏").putString("chatSuggestions","关").putString("taskAlerts","关").commit()
+        ctx.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
+        try {
+            Log.i("PhoneEdgeQA","waiting for service")
+            ui.waitUntil(30000){prefs.canStartVirtualPhone()}
+            val clock=checkNotNull(ctx.skyTarget("com.android.deskclock"))
+            ActivityScenario.launch<Studio>(Intent(ctx,Studio::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
+                ui.waitUntil(15000){ui.onAllNodesWithContentDescription("消息").fetchSemanticsNodes().isNotEmpty()}
+                val request="打开 "+clock.pkg
+                ui.onNodeWithContentDescription("消息").performTextReplacement(request)
+                ui.onNodeWithContentDescription("发送").performClick()
+                awaitPhoneTurn(prefs,"",request,"已核验 · 已打开 "+clock.label){
+                    ui.onNodeWithText("仅允许这次").assertDoesNotExist()
+                }
+                assertTrue(SkyDeviceService.inConversation(ctx))
+                assertTrue(automation.windowsOnAllDisplays.let {list->
+                    (0 until list.size()).any {i->list.keyAt(i)>0 && list.valueAt(i).any {window->
+                        window.root?.packageName?.toString()==clock.pkg
+                    }}
+                })
+                assertEquals(ctx.packageName,automation.rootInActiveWindow?.packageName?.toString())
+                assertFalse(prefs.usePhoneDisplay())
+                Log.i("PhoneEdgeQA","verified implicit call on secondary display")
+            }
+        } finally {
+            prefs.setPhoneAccess(phoneOff)
+            ctx.stopService(Intent(ctx,SkyDeviceService::class.java))
         }
     }
 
@@ -277,7 +426,11 @@ class PhoneFlowTest {
                     Thread.sleep(500)
                     val start=SystemClock.elapsedRealtime()
                     ui.onNodeWithContentDescription("发送").performClick()
-                    awaitPhoneTurn(prefs,old,pair.first,pair.second,timeout=if(share)80000 else 18000)
+                    awaitPhoneTurn(prefs,old,pair.first,pair.second,timeout=if(share)80000 else 18000){
+                        val ask=ui.onAllNodesWithText("仅允许这次")
+                        if(runCatching {ask.fetchSemanticsNodes().isNotEmpty()}.getOrDefault(false))
+                            ask.onFirst().performClick()
+                    }
                     assertEquals(binding,SkyBinding.current(context))
                     assertTrue(SkyDeviceService.inConversation(context))
                     Log.i("PhoneFlow","verified round=$round request=$index ms=${SystemClock.elapsedRealtime()-start} share=$share access=$access")

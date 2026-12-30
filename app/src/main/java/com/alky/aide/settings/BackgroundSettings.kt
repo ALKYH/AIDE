@@ -53,24 +53,25 @@ private fun Context.backgroundAccess():BackgroundAccess {
 
 private fun channelSummary(importance:Int?, description:String):String {
     val state = when (importance) {
-        null -> "查看系统设置"
-        NotificationManager.IMPORTANCE_NONE -> "已关闭"
-        NotificationManager.IMPORTANCE_MIN, NotificationManager.IMPORTANCE_LOW -> "低重要性"
-        else -> "已开启"
+        null -> uiString(R.string.pref_open_system_settings)
+        NotificationManager.IMPORTANCE_NONE -> uiString(R.string.pref_off)
+        NotificationManager.IMPORTANCE_MIN, NotificationManager.IMPORTANCE_LOW -> uiString(R.string.pref_low_priority)
+        else -> uiString(R.string.pref_on)
     }
     return "$state · $description"
 }
 
 private fun FlowAlarms.Status.summary():String {
-    if (registered == 0) return "当前项目暂无定时任务"
+    if (registered == 0) return if (waitingForEvent > 0) uiString(R.string.pref_waiting_for_events, waitingForEvent) else uiString(R.string.pref_no_automatic_tasks)
     val next = when {
-        scheduled < registered -> "${registered - scheduled} 项未登记，请检查定时设置"
-        nextDue == null -> "等待本轮结束"
-        nextDue <= System.currentTimeMillis() -> "已到计划时间，等待系统调度"
-        else -> "下次计划 " + Instant.ofEpochMilli(nextDue).atZone(ZoneId.systemDefault())
-            .format(DateTimeFormatter.ofPattern("M 月 d 日 HH:mm"))
+        scheduled < registered -> uiString(R.string.pref_not_scheduled_check_triggers, registered - scheduled)
+        nextDue == null -> uiString(R.string.pref_waiting_for_the_current_turn)
+        nextDue <= System.currentTimeMillis() -> uiString(R.string.pref_due_waiting_for_android)
+        else -> uiString(R.string.pref_next_run) + Instant.ofEpochMilli(nextDue).atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern(uiString(R.string.pref_mmm_d_hh_mm)))
     }
-    return "当前项目已登记 $scheduled 项 · $next"
+    val signals = if (waitingForEvent > 0) uiString(R.string.pref_waiting_for_events_12, waitingForEvent) else ""
+    return uiString(R.string.pref_scheduled, scheduled, signals, next)
 }
 
 @Composable internal fun BackgroundSettings(settings:SharedPreferences, project:String, workflows:()->Unit) {
@@ -113,7 +114,7 @@ private fun FlowAlarms.Status.summary():String {
             if (runCatching { ctx.startActivity(intent) }.isSuccess) return
         }
         pending = null
-        Toast.makeText(ctx, "请在系统设置中打开 AIDE 的应用详情", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, uiString(R.string.pref_open_aide_in_system_settings), Toast.LENGTH_SHORT).show()
     }
     fun notificationSettings(channel:String? = null) {
         val general = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -127,12 +128,12 @@ private fun FlowAlarms.Status.summary():String {
         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
 
     val state = access
-    SettingsSection("任务通知") {
-        SettingsSwitch("任务与确认通知", alerts == "开" && state?.canNotify == true, enabled=state != null,
+    SettingsSection(uiString(R.string.pref_task_notifications)) {
+        SettingsSwitch(uiString(R.string.pref_tasks_and_approvals), alerts == "开" && state?.canNotify == true, enabled=state != null,
             summary=when {
-                state?.notifications == false -> "系统通知未授权，开启后可接收任务提醒"
-                state?.result == NotificationManager.IMPORTANCE_NONE -> "任务与确认渠道已关闭，点按前往系统设置"
-                else -> "完成、失败或需要确认时提醒。通知隐藏对话和代码。"
+                state?.notifications == false -> uiString(R.string.pref_allow_notifications_to_receive_task_alerts)
+                state?.result == NotificationManager.IMPORTANCE_NONE -> uiString(R.string.pref_task_alerts_are_off_open_system)
+                else -> uiString(R.string.pref_get_alerts_for_completion_failure_or)
             }) { on ->
             when {
                 !on -> alerts = "关"
@@ -151,72 +152,72 @@ private fun FlowAlarms.Status.summary():String {
                 }
             }
         }
-        SettingsLink("settings", "系统通知权限", when (state?.notifications) {
-            true -> "已允许"
-            false -> "未允许"
-            null -> "查看系统设置"
+        SettingsLink("settings", uiString(R.string.pref_notification_permission), when (state?.notifications) {
+            true -> uiString(R.string.pref_allowed)
+            false -> uiString(R.string.pref_not_allowed)
+            null -> uiString(R.string.pref_open_system_settings)
         }) { notificationSettings() }
-        SettingsLink("play", "正在执行", if(state?.notifications==false)"需要系统通知权限" else channelSummary(state?.progress, "任务进度与停止")) {
+        SettingsLink("play", uiString(R.string.pref_running), if(state?.notifications==false)uiString(R.string.pref_notification_permission_required) else channelSummary(state?.progress, uiString(R.string.pref_task_progress_and_stop_control))) {
             notificationSettings(TaskAlerts.progressChannel)
         }
-        SettingsLink("chat", "任务与确认", if(state?.notifications==false)"需要系统通知权限" else channelSummary(state?.result, "完成与审批提醒")) {
+        SettingsLink("chat", uiString(R.string.pref_tasks_and_approvals_28), if(state?.notifications==false)uiString(R.string.pref_notification_permission_required) else channelSummary(state?.result, uiString(R.string.pref_completion_and_approval_alerts))) {
             notificationSettings(TaskAlerts.resultChannel)
         }
     }
-    SettingsSection("后台任务") {
-        SettingsSwitch("后台续发队列", queue,
-            summary="离开后继续发送本对话的纯文本队列。附件和确认需返回前台。") { on ->
+    SettingsSection(uiString(R.string.pref_background_tasks)) {
+        SettingsSwitch(uiString(R.string.pref_continue_queued_messages), queue,
+            summary=uiString(R.string.pref_send_queued_text_in_this_chat)) { on ->
             queue = on
             settings.edit().putBoolean("backgroundQueue", on).apply()
         }
-        SettingsSwitch("任务悬浮窗", overlay && state?.overlay == true, enabled=state != null,
-            summary="轻点返回对话，可拖动、隐藏或停止任务。") { on ->
+        SettingsSwitch(uiString(R.string.pref_task_overlay), overlay && state?.overlay == true, enabled=state != null,
+            summary=uiString(R.string.pref_tap_to_return_drag_to_move)) { on ->
             if (!on || state?.overlay == true) setOverlay(on)
             else {
                 pending = "overlay"
                 overlaySettings()
             }
         }
-        SettingsLink("tiles", "显示在其他应用上层", when (state?.overlay) {
-            true -> "已允许"
-            false -> "未允许，请在系统列表中选择 AIDE"
-            null -> "查看系统设置"
+        SettingsLink("tiles", uiString(R.string.pref_display_over_other_apps), when (state?.overlay) {
+            true -> uiString(R.string.pref_allowed)
+            false -> uiString(R.string.pref_select_aide_in_the_system_list)
+            null -> uiString(R.string.pref_open_system_settings)
         }) { overlaySettings() }
     }
-    SettingsSection("系统限制") {
-        SettingsLink("device", "后台限制与应用详情", when (state?.restricted) {
-            true -> "后台活动受限，请检查 AIDE 的电量用法"
-            false -> "系统未限制后台活动"
-            null -> "检查后台活动权限"
+    SettingsSection(uiString(R.string.pref_system_restrictions)) {
+        SettingsLink("device", uiString(R.string.pref_background_access_and_app_info), when (state?.restricted) {
+            true -> uiString(R.string.pref_restricted_check_battery_usage_for_aide)
+            false -> uiString(R.string.pref_background_activity_is_unrestricted)
+            null -> uiString(R.string.pref_check_background_access)
         }) { open() }
-        SettingsLink("cloud", "后台数据", when (state?.dataRestriction) {
-            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "流量节省模式限制了后台联网"
-            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "流量节省模式下仍可使用后台数据"
-            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> "流量节省模式未开启"
-            else -> "查看系统流量限制"
+        SettingsLink("cloud", uiString(R.string.pref_background_data), when (state?.dataRestriction) {
+            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> uiString(R.string.pref_data_saver_limits_background_access)
+            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> uiString(R.string.pref_background_access_allowed_with_data_saver)
+            ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> uiString(R.string.pref_data_saver_is_off)
+            else -> uiString(R.string.pref_check_system_data_limits)
         }) { open(Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, uri)) }
-        SettingsLink("moon", "电池优化", when (state?.exempt) {
-            true -> "AIDE 已设为不优化"
-            false -> "系统正在优化 AIDE，锁屏后长任务可能延迟"
-            null -> "在系统列表中查看 AIDE"
+        SettingsLink("moon", uiString(R.string.pref_battery_optimization), when (state?.exempt) {
+            true -> uiString(R.string.pref_optimization_off_for_aide)
+            false -> uiString(R.string.pref_optimization_may_delay_tasks_when_locked)
+            null -> uiString(R.string.pref_find_aide_in_the_system_list)
         }) { open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-        if (state?.saver == true) SettingsLink("sun", "省电模式", "已开启，可能延迟后台任务") {
+        if (state?.saver == true) SettingsLink("sun", uiString(R.string.pref_battery_saver), uiString(R.string.pref_on_may_delay_tasks)) {
             open(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
         }
         val xiaomi = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")
-        SettingsInfo(if (xiaomi) "小米后台自启动" else "后台运行提示",
-            (if (xiaomi) "在系统设置中搜索「后台自启动」，为 AIDE 开启。" else "") +
-                "省电策略和系统限制仍可能中断任务，无法保证常驻。")
+        SettingsInfo(if (xiaomi) uiString(R.string.pref_xiaomi_autostart) else uiString(R.string.pref_background_activity_54),
+            (if (xiaomi) uiString(R.string.pref_search_for_autostart_in_system_settings) else "") +
+                uiString(R.string.pref_system_or_battery_restrictions_can_still))
     }
     val running = FlowRuns.live?.takeIf { it.project == project && it.timed }
-    var status by remember(project) { mutableStateOf("正在检查系统调度") }
+    var status by remember(project) { mutableStateOf(uiString(R.string.pref_checking_schedule)) }
     LaunchedEffect(project, refresh, scheduleRefresh, running) {
         status = withContext(Dispatchers.IO) {
-            runCatching { FlowAlarms.status(app, project).summary() }.getOrDefault("暂时无法读取系统调度")
+            runCatching { FlowAlarms.status(app, project).summary() }.getOrDefault(uiString(R.string.pref_schedule_unavailable))
         }
     }
-    SettingsSection("定时工作流") {
-        SettingsLink("workflow", "管理工作流", running?.let { "正在运行 · ${it.detail}" } ?: status, open=workflows)
-        SettingsInfo("定时执行", "触发时间以系统调度为准。工具沿用当前审批规则。")
+    SettingsSection(uiString(R.string.pref_automated_workflows)) {
+        SettingsLink("workflow", uiString(R.string.pref_manage_workflows), running?.let { uiString(R.string.pref_running_61, it.detail) } ?: status, open=workflows)
+        SettingsInfo(uiString(R.string.pref_automation), uiString(R.string.pref_android_schedules_triggers_tool_approvals_still))
     }
 }

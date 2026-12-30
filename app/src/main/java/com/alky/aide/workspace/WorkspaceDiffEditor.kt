@@ -93,7 +93,7 @@ private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
             last=loaded
         }
         catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.localizedMessage ?: "读取差异失败"}
+        catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_load_diff)}
     }
     val loading=frames[layer]==null && error==null
     // Retain the previous viewport during a slow switch, but block interaction
@@ -162,17 +162,17 @@ private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
     val paper=workspacePaper()
     Column(Modifier.fillMaxSize()){
         WorkspaceSurface {
-            val comparison=if(request.baselineEvent!=null)"项目净变更 · 基线 → 最新记录" else if(request.event!=null)"项目增量 · 操作前 → 操作后" else if(request.chatTurn!=null)"本轮修改前 → 修改后" else request.commit?.let {"提交 "+it.take(10)} ?: if(shown=="暂存区")"HEAD → 暂存区" else "暂存区 → 工作区"
+            val comparison=if(request.baselineEvent!=null)uiString(R.string.work_net_changes_baseline_latest) else if(request.event!=null)uiString(R.string.work_change_before_after) else if(request.chatTurn!=null)uiString(R.string.work_turn_before_after) else request.commit?.let {uiString(R.string.work_commit)+it.take(10)} ?: if(shown=="暂存区")uiString(R.string.work_head_index) else uiString(R.string.work_index_working_tree)
             WorkspacePanelHeader(request.path.substringAfterLast('/'),comparison){
-                if(shown=="工作区" && request.commit==null && (fileAvailable || loading))ActionIcon("code","编辑工作区文件",fileAvailable){
+                if(shown=="工作区" && request.commit==null && (fileAvailable || loading))ActionIcon("code",uiString(R.string.work_edit_file),fileAvailable){
                     edit(rows.listIterator(list.firstVisibleItemIndex.coerceAtMost(rows.size)).asSequence().firstNotNullOfOrNull {it.new} ?: 1)
                 }
-                ActionIcon("close","关闭差异",onClick=close)
+                ActionIcon("close",uiString(R.string.work_close_diff),onClick=close)
             }
             if(oldPath!=null || '/' in request.path)Text(oldPath?.let {"$it → "+request.path} ?: request.path,
                 Modifier.padding(start=14.dp,end=14.dp,bottom=4.dp),maxLines=2,overflow=TextOverflow.Ellipsis,
                 style=workspaceMeta(),color=scheme.onSurfaceVariant)
-            if(request.both)TabRowWithContour(listOf("工作区","暂存区"),if(layer=="工作区")0 else 1,
+            if(request.both)TabRowWithContour(listOf("工作区","暂存区").map(::workLabel),if(layer=="工作区")0 else 1,
                 onTabSelected={layer=if(it==0)"工作区" else "暂存区";touch?.play(TouchCue.Detent)},
                 modifier=Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=5.dp),height=42.dp)
             if(frame==null && loading)Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal=12.dp),contentAlignment=Alignment.Center){
@@ -189,18 +189,18 @@ private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
                     if(hunks.size>1){
                         Text("${(at+1).coerceAtLeast(1)} / ${hunks.size}",
                             Modifier.padding(horizontal=4.dp),style=workspaceMeta(),color=scheme.onSurfaceVariant,maxLines=1)
-                        ActionIcon("up","上一处变更",!loading && previous!=null){previous?.let(::navigate)}
-                        ActionIcon("down","下一处变更",!loading && next!=null){next?.let(::navigate)}
+                        ActionIcon("up",uiString(R.string.work_previous_change),!loading && previous!=null){previous?.let(::navigate)}
+                        ActionIcon("down",uiString(R.string.work_next_change),!loading && next!=null){next?.let(::navigate)}
                     }
-                    val mode=if(wrap)"自动换行" else "横向滚动"
+                    val mode=if(wrap)uiString(R.string.work_wrap_lines) else uiString(R.string.work_scroll_horizontally)
                     if(short)ActionIcon(if(wrap)"fillDraft" else "expand",mode){wrap=!wrap}
                     else WorkbenchButton({wrap=!wrap}){ChatSwap(mode){Text(it,style=workspaceMeta())}}
                 }
             }
         }
         if(frame==null){
-            if(error!=null)WorkspaceEmpty("warning","读取差异失败",error.orEmpty(),Modifier.gitArrival(error.orEmpty()))
-        }else if(empty)WorkspaceEmpty("diff","无文本差异",modifier=Modifier.gitArrival(frame))
+            if(error!=null)WorkspaceEmpty("warning",uiString(R.string.work_could_not_load_diff),error.orEmpty(),Modifier.gitArrival(error.orEmpty()))
+        }else if(empty)WorkspaceEmpty("diff",uiString(R.string.work_no_text_changes),modifier=Modifier.gitArrival(frame))
         else {
             val direction=if(!request.both)0 else if(shown=="暂存区")1 else -1
             val viewportMotion=Modifier.fillMaxSize().gitArrival(frame,direction=direction)
@@ -209,11 +209,11 @@ private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
                 Column(viewportMotion){
                     if(hunks.isNotEmpty())Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
                         Row(Modifier.width(gutterWidth)){
-                            if(hasOld)Text("旧",Modifier.weight(1f),style=workspaceMeta(),color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
-                            if(hasNew)Text("新",Modifier.weight(1f),style=workspaceMeta(),color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                            if(hasOld)Text(uiString(R.string.work_old),Modifier.weight(1f),style=workspaceMeta(),color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
+                            if(hasNew)Text(uiString(R.string.work_new),Modifier.weight(1f),style=workspaceMeta(),color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
                             Spacer(Modifier.width(signWidth))
                         }
-                        Text("代码",Modifier.padding(start=7.dp),style=workspaceMeta(),color=scheme.onSurfaceVariant)
+                        Text(uiString(R.string.work_code),Modifier.padding(start=7.dp),style=workspaceMeta(),color=scheme.onSurfaceVariant)
                     }else Spacer(Modifier.height(WorkbenchGap))
                     BoxWithConstraints(Modifier.fillMaxSize().clip(workspaceShape()).background(paper)){
                         val viewport=maxWidth
@@ -236,7 +236,7 @@ private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
                                     },verticalAlignment=Alignment.Top){
                                         if(code){
                                             Row(Modifier.width(gutterWidth).then(if(fileAvailable && targetLine!=null)
-                                                Modifier.clickable(onClickLabel="编辑第 ${line.new} 行"){edit(targetLine)} else Modifier)
+                                                Modifier.clickable(onClickLabel=uiString(R.string.work_edit_line, targetLine.toString())){edit(targetLine)} else Modifier)
                                                 .padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
                                                 if(hasOld)Text(line.old?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
                                                 if(hasNew)Text(line.new?.toString().orEmpty(),Modifier.weight(1f),style=gutterStyle,color=scheme.onSurfaceVariant,textAlign=TextAlign.End)
@@ -244,7 +244,7 @@ private class DiffFrame(val layer:String,patch:String,val editable:Boolean){
                                             }
                                         }
                                         val content=remember(line,dark,markdown){
-                                            val message=if(!code && line.text=="\\ No newline at end of file")"文件末尾没有换行符" else line.text
+                                            val message=if(!code && line.text=="\\ No newline at end of file")uiString(R.string.work_no_newline_at_end_of_file) else line.text
                                             val raw=AnnotatedString(message.ifEmpty {" "})
                                             if(code && !markdown)highlight(raw,dark).text else raw
                                         }

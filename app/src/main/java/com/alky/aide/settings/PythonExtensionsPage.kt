@@ -79,7 +79,7 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
         scope.launch {
             try { notice = action() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { notice = e.localizedMessage ?: "操作失败" }
+            catch (e: Exception) { notice = e.localizedMessage ?: uiString(R.string.pref_action_failed) }
             finally { busy = false; revision++ }
         }
     }
@@ -93,11 +93,16 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
         pending?.let { uri ->
             pending = null
             if (ctx.packageManager.canRequestPackageInstalls()) task { install(uri); "" }
-            else notice = "允许 AIDE 安装应用后可重试"
+            else notice = uiString(R.string.pref_allow_aide_to_install_apps_and)
         }
     }
     fun prepare(local: Uri?) = task {
-        val uri = withContext(Dispatchers.IO) { PythonInstaller.prepare(ctx, local) }
+        val operation=when {
+            local!=null -> RuntimeOperation.Import
+            installed -> RuntimeOperation.Update
+            else -> RuntimeOperation.Install
+        }
+        val uri = checkNotNull(RuntimeRegistry.manage(ctx,RuntimeKind.CPYTHON,operation,local).installer)
         if (ctx.packageManager.canRequestPackageInstalls()) install(uri)
         else {
             pending = uri
@@ -106,75 +111,76 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
         ""
     }
     val apk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> prepare(uri) } }
-    SettingsSection("运行组件") {
-        SettingsInfo(if (installed) "CPython $installedVersion" else "内置 MicroPython",
+    SettingsSection(uiString(R.string.pref_runtime_component)) {
+        SettingsInfo(if (installed) "CPython $installedVersion" else uiString(R.string.pref_built_in_micropython),
             when {
-                !installed && engineChoice == "CPython" -> "当前指定 CPython，安装后可执行。"
-                installed && engineChoice == "MicroPython" -> "当前仍使用 MicroPython，返回上级切换运行引擎。"
-                installed -> "已通过签名与隔离检查 · " + PythonInstaller.abi
-                else -> "选装 CPython 3.13，支持标准库和下方扩展。安装后自动识别。"
+                !installed && engineChoice == "CPython" -> uiString(R.string.pref_install_cpython_to_run_scripts)
+                installed && engineChoice == "MicroPython" -> uiString(R.string.pref_micropython_is_selected_go_back_to)
+                installed -> uiString(R.string.pref_signature_and_isolation_verified) + PythonInstaller.abi
+                else -> uiString(R.string.pref_optional_cpython_3_13_supports_the)
             })
         if (installed) {
-            SettingsAction("管理组件", "在系统应用信息中查看占用或卸载", !busy) {
+            SettingsAction(uiString(R.string.pref_manage_component), uiString(R.string.pref_view_storage_or_uninstall_in_system), !busy) {
                 ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + CPython.pkg)))
             }
         }
         if (installedVersion != CPython.version) {
-            val label = if (installed) "更新至 CPython ${CPython.version}" else "下载并安装 CPython"
-            SettingsAction(label, "约 9 MiB · GitHub 与镜像 · 验证签名", !busy && PythonInstaller.abi != null) { prepare(null) }
-            SettingsAction(if (installed) "从本地更新组件" else "从本地安装组件",
-                "选择与 AIDE 签名一致的 ${CPython.version} APK", !busy) { apk.launch(arrayOf("*/*")) }
+            val label = if (installed) uiString(R.string.pref_update_to_cpython, CPython.version) else uiString(R.string.pref_download_and_install_cpython)
+            SettingsAction(label, uiString(R.string.pref_about_9_mib_github_and_mirrors), !busy && PythonInstaller.abi != null) { prepare(null) }
+            SettingsAction(if (installed) uiString(R.string.pref_update_from_local_apk) else uiString(R.string.pref_install_from_local_apk),
+                uiString(R.string.pref_choose_a_apk_signed_like_aide, CPython.version), !busy) { apk.launch(arrayOf("*/*")) }
         }
-        if (busy || notice.isNotBlank()) SettingsInfo(if (busy) "正在处理…" else "操作结果", if (busy) "请保持此页面打开" else notice)
+        if (busy || notice.isNotBlank()) SettingsInfo(if (busy) uiString(R.string.pref_working) else uiString(R.string.pref_result), if (busy) uiString(R.string.pref_keep_this_page_open) else notice)
     }
-    SettingsSection("CPython 扩展库") {
-        SettingsInfo("设备共享", "按需下载并校验依赖。启用后，所有项目的下一次 CPython 调用均可导入。")
+    SettingsSection(uiString(R.string.pref_cpython_libraries)) {
+        SettingsInfo(uiString(R.string.pref_shared_across_projects), uiString(R.string.pref_download_and_verify_dependencies_available_across))
         for ((bundle, present, ready, on) in bundles) {
             val detail = bundle.description + " · " + (bundle.size / 1024) + " KiB"
-            if (ready) SettingsSwitch(bundle.title, on, !busy, detail) { enabled ->
+            if (ready) SettingsSwitch(prefLabel(bundle.title), on, !busy, detail) { enabled ->
                 task { withContext(Dispatchers.IO) { library.toggle(bundle, enabled) }; "" }
             } else {
-                val verb = if (present) "更新" else "安装"
-                SettingsAction("$verb · " + bundle.title, detail, !busy && installed) {
+                val verb = if (present) uiString(R.string.pref_update) else uiString(R.string.pref_install)
+                SettingsAction("$verb · " + prefLabel(bundle.title), detail, !busy && installed) {
                     task {
                         withContext(Dispatchers.IO) { library.install(bundle) }
-                        "已安装 " + bundle.title
+                        uiString(R.string.pref_installed_476) + prefLabel(bundle.title)
                     }
                 }
             }
-            if (present) SettingsAction("移除 " + bundle.id, enabled = !busy) { removePack = bundle }
+            if (present) SettingsAction(uiString(R.string.pref_remove_477) + bundle.id, enabled = !busy) { removePack = bundle }
         }
     }
     DialogRequest(removePack) { bundle ->
-        WorkspaceDialog(onDismissRequest = { removePack = null }, title = "移除 " + bundle.title + "？",
-            text = { Text("将删除此扩展和随附依赖，所有项目均受影响。") },
+        WorkspaceDialog(onDismissRequest = { removePack = null }, title = uiString(R.string.pref_remove_named_item, prefLabel(bundle.title)),
+            text = { Text(uiString(R.string.pref_remove_this_extension_and_its_dependencies)) },
             confirmButton = { WorkbenchButton({
                 removePack = null
-                task { withContext(Dispatchers.IO) { library.remove(bundle) }; "已移除 " + bundle.title }
-            }) { Text("移除") } }, dismissButton = { WorkbenchButton({ removePack = null }) { Text("取消") } })
+                task { withContext(Dispatchers.IO) { library.remove(bundle) }; uiString(R.string.pref_removed) + prefLabel(bundle.title) }
+            }) { Text(uiString(R.string.pref_remove)) } }, dismissButton = { WorkbenchButton({ removePack = null }) { Text(uiString(R.string.pref_cancel)) } })
     }
-    SettingsSection("项目工具") {
-        SettingsLink("code", "创建工具", "助手也可以注册工具。保存前使用空白虚拟目录试运行。", !busy) { creating = true }
-        if (toolReceipt.isNotBlank()) SettingsInfo("测试结果", toolReceipt)
+    PythonToolPackages(project,revision){revision++}
+    SettingsSection(uiString(R.string.pref_project_tools)) {
+        SettingsLink("code", uiString(R.string.pref_create_tool), uiString(R.string.pref_the_assistant_can_register_tools_each), !busy) { creating = true }
+        if (toolReceipt.isNotBlank()) SettingsInfo(uiString(R.string.pref_test_result), toolReceipt)
         for (action in actions) {
             SettingsSwitch(action.name, action.enabled, !busy, action.description) { enabled ->
                 task { engine.storage { it.replace(action, action.copy(enabled = enabled)) }; "" }
             }
-            SettingsLink("file", "查看与编辑", "源码、测试参数与移除", !busy) { editing = action }
+            SettingsLink("file", uiString(R.string.pref_view_and_edit), uiString(R.string.pref_source_test_inputs_and_removal), !busy) { editing = action }
         }
     }
     DialogWhen(creating || editing != null) {
-        PythonToolEditor(engine, editing, { creating = false; editing = null },
+        PythonToolEditor(project, engine, editing, { creating = false; editing = null },
             { action -> editing = null; deleting = action },
             { result -> toolReceipt = result; revision++; creating = false; editing = null })
     }
     DialogRequest(deleting) { action ->
-        WorkspaceDialog(onDismissRequest = { deleting = null }, title = "移除 " + action.name + "？",
-            text = { Text("将删除当前项目中保存的工具源码和示例参数。") },
+        WorkspaceDialog(onDismissRequest = { deleting = null }, title = uiString(R.string.pref_remove_named_item, action.name),
+            text = { Text(uiString(R.string.pref_delete_the_source_version_history_and)) },
             confirmButton = { WorkbenchButton({
                 deleting = null
-                task { engine.storage { it.replace(action, null) }; toolReceipt = ""; "已移除 " + action.name }
-            }) { Text("移除") } }, dismissButton = { WorkbenchButton({ deleting = null }) { Text("取消") } })
+                task { engine.storage { it.replace(action, null) }; toolReceipt = ""; uiString(R.string.pref_removed) + action.name }
+            }) { Text(uiString(R.string.pref_remove)) } }, dismissButton = { WorkbenchButton({ deleting = null }) { Text(uiString(R.string.pref_cancel)) } })
     }
     val addLibrary=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)task {
@@ -182,50 +188,51 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
                 val resolver=ctx.contentResolver
                 val name=resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {cursor->
                     if(cursor.moveToFirst())cursor.getString(0) else null
-                } ?: error("文件没有名称")
+                } ?: error(uiString(R.string.pref_missing_file_name))
                 requireNotNull(resolver.openInputStream(uri)).use {PythonModules.parse(name,it)}
             }
             engine.storage {it.install(data)}
-            "已安装 "+PythonModules.names(data).joinToString()
+            uiString(R.string.pref_installed_476)+PythonModules.names(data).joinToString()
         }
     }
-    SettingsSection("项目模块"){
-        if (!installed || engineChoice == "MicroPython") SettingsAction("安装轻量数据工具","供 MicroPython 使用 · csv 和 statistics，CPython 已内置",
+    SettingsSection(uiString(R.string.pref_project_modules)){
+        if (!installed || engineChoice == "MicroPython") SettingsAction(uiString(R.string.pref_install_lightweight_data_tools),uiString(R.string.pref_csv_and_statistics_for_micropython_built),
             engineChoice!="CPython" && !busy && ("csv" !in modules || "statistics" !in modules)){task {engine.installDataTools()}}
-        SettingsAction("从文件安装","纯源码 .py、源码 ZIP 或纯 Python wheel",!busy){
+        SettingsAction(uiString(R.string.pref_install_from_file),uiString(R.string.pref_source_py_zip_or_pure_python),!busy){
             addLibrary.launch(arrayOf("*/*"))
         }
-        SettingsInfo("使用范围","扩展仅在本项目的沙箱内导入，合计最多 256 KiB。请只安装可信源码，扩展运行时可以读取虚拟文件和项目环境变量。")
+        SettingsInfo(uiString(R.string.pref_scope),uiString(R.string.pref_for_this_project_only_up_to))
         modules.forEach {name->
-            SettingsAction(name,"import $name  ·  点按移除",!busy){uninstall=name}
+            SettingsAction(name,uiString(R.string.pref_import_tap_to_remove, name),!busy){uninstall=name}
         }
     }
-    DialogRequest(uninstall){name->WorkspaceDialog(onDismissRequest={uninstall=null},title="移除 $name？",
-        text={Text("当前项目将无法再导入此扩展。虚拟工作目录不会改变。")},
-        confirmButton={WorkbenchButton({uninstall=null;task {engine.storage {it.remove(name)};"已移除 $name"}}){Text("移除")}},
-        dismissButton={WorkbenchButton({uninstall=null}){Text("取消")}})}
+    DialogRequest(uninstall){name->WorkspaceDialog(onDismissRequest={uninstall=null},title=uiString(R.string.pref_remove_496, name),
+        text={Text(uiString(R.string.pref_this_project_can_no_longer_import))},
+        confirmButton={WorkbenchButton({uninstall=null;task {engine.storage {it.remove(name)};uiString(R.string.pref_removed_498, name)}}){Text(uiString(R.string.pref_remove))}},
+        dismissButton={WorkbenchButton({uninstall=null}){Text(uiString(R.string.pref_cancel))}})}
 }
 
 @Composable private fun PythonToolEditor(
-    engine: AgentPython, old: PythonAction?, dismiss: () -> Unit, remove: (PythonAction) -> Unit, saved: (String) -> Unit
+    project: String, engine: AgentPython, old: PythonAction?, dismiss: () -> Unit, remove: (PythonAction) -> Unit, saved: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val gate = LocalReviewGate.current
+    val ctx = LocalContext.current
+    val gate = LocalReviewGate.current ?: remember(ctx) { ToolReviewGate(ctx.getSharedPreferences("studio",0)) }
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var description by remember { mutableStateOf(old?.description.orEmpty()) }
     var source by remember { mutableStateOf(old?.source ?: "def run(args):\n    return args['n'] * 2") }
     var sample by remember { mutableStateOf(old?.sample ?: """{"n": 21}""") }
     var error by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
-    WorkspaceDialog(onDismissRequest = dismiss, title = old?.name ?: "创建 Python 工具", text = {
+    WorkspaceDialog(onDismissRequest = dismiss, title = old?.name ?: uiString(R.string.pref_create_python_tool), text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (old == null) AideInput(name, { name = it.take(48) }, label = "工具名", hint = "double_value")
-            AideInput(description, { description = it.take(300) }, label = "说明与参数", hint = "将 n 翻倍", maxLines = 3)
-            AideInput(source, { source = it }, label = "Python 源码", hint = "def run(args)", maxLines = 10)
-            AideInput(sample, { sample = it.take(2048) }, label = "测试参数 · JSON", hint = "{}", maxLines = 4)
+            if (old == null) AideInput(name, { name = it.take(48) }, label = uiString(R.string.pref_tool_name), hint = "double_value")
+            AideInput(description, { description = it.take(300) }, label = uiString(R.string.pref_description_and_parameters), hint = uiString(R.string.pref_double_n), maxLines = 3)
+            AideInput(source, { source = it }, label = uiString(R.string.pref_python_source), hint = "def run(args)", maxLines = 10)
+            AideInput(sample, { sample = it.take(2048) }, label = uiString(R.string.pref_test_input_json), hint = "{}", maxLines = 4)
             if (error.isNotEmpty()) Text(error.takeLast(420))
-            if (old != null) WorkbenchButton({ remove(old) }, enabled = !running) { Text("移除工具") }
+            if (old != null) WorkbenchButton({ remove(old) }, enabled = !running) { Text(uiString(R.string.pref_remove_tool)) }
         }
     }, confirmButton = {
         WorkbenchButton({
@@ -234,14 +241,33 @@ private data class BundleState(val item: PythonBundle, val present: Boolean, val
                 try {
                     val next = PythonAction(name.trim(), description.trim(), source, sample, old?.enabled ?: true)
                     val code = next.program(sample)
-                    check(gate?.permitted(pythonTool, JSONObject().put("code", code)) != false) { "脚本已被审批规则禁止" }
-                    val result = engine.run(code, dryRun = true)
-                    engine.storage { it.replace(old, next) }
-                    saved("已保存 " + next.name + " · " + result.take(180))
+                    val request = JSONObject().put("code",code).put("name",next.name)
+                        .put("action",if(old==null)"create" else "update").put("description",next.description)
+                    fun checkPolicy() {
+                        engine.checkActionAllowed(registerPythonTool)
+                        check(gate.permitted(pythonTool,request) && gate.permitted(registerPythonTool,request)) {
+                            uiString(R.string.pref_review_rules_block_tool_changes)
+                        }
+                    }
+                    val original=engine.storage {files->
+                        checkPolicy()
+                        files.versions().find {it.current.action.name==next.name}.also {
+                            check(it?.current?.action==old){uiString(R.string.pref_tool_already_exists_or_has_changed)}
+                        }
+                    }
+                    val result = RuntimeRegistry.manual(ctx,project,pythonTool,uiString(R.string.pref_test_python_tool)){
+                        engine.run(code,dryRun=true,isolated=original?.current?.permissions?.contains("file.read")==false)
+                    }
+                    engine.storage {files->
+                        checkPolicy()
+                        check(files.versions().find {it.current.action.name==next.name}==original){uiString(R.string.pref_tool_changed_review_it_again)}
+                        files.replace(old,next)
+                    }
+                    saved(uiString(R.string.pref_saved_510) + next.name + " · " + result.take(180))
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { error = e.localizedMessage ?: "测试未通过" }
+                catch (e: Exception) { error = e.localizedMessage ?: uiString(R.string.pref_test_failed) }
                 finally { running = false }
             }
-        }, enabled = !running && name.isNotBlank() && description.isNotBlank()) { Text(if (running) "测试中…" else "测试并保存") }
-    }, dismissButton = { WorkbenchButton(dismiss) { Text("取消") } })
+        }, enabled = !running && name.isNotBlank() && description.isNotBlank()) { Text(if (running) uiString(R.string.pref_testing) else uiString(R.string.pref_test_and_save)) }
+    }, dismissButton = { WorkbenchButton(dismiss) { Text(uiString(R.string.pref_cancel)) } })
 }

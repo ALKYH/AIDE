@@ -122,19 +122,29 @@ internal class AgentPython(context: Context, project: String) {
         }
     }
 
+    internal suspend fun liveFiles(): Boolean = withContext(Dispatchers.IO) {
+        settings.getString("pythonEngine", "自动") != "MicroPython" && CPython.installedVersion(app) == CPython.version
+    }
+
     suspend fun run(code: String, diagnostic: Boolean = false, dryRun: Boolean = false,
-                    expected: PythonAction? = null): String = withContext(Dispatchers.IO) {
+                    expected: PythonAction? = null, mount:PythonMount?=null, isolated:Boolean=false): String = withContext(Dispatchers.IO) {
         require(code.isNotBlank() && code.toByteArray().size <= 48 * 1024) { "脚本须在 48 KiB 以内" }
         pythonLock.withLock {
+            check(!isolated || dryRun && mount==null){"隔离测试不得挂载工作区"}
             check(!diagnostic || code == pythonCheck) { "无效的自检脚本" }
             check(diagnostic || pythonAllowed(settings)) { "请先在设置中开启 Python 沙箱" }
             if (expected != null) {
                 checkActionAllowed(callPythonTool)
                 check(expected.enabled && expected in files.tools()) { "工具已更改或停用" }
             }
+            val scopes = expected?.let { files.packageFor(it).permissions }
+            check(mount==null || scopes==mount.permissions) { "工具权限声明已变化，请重新运行" }
             val native = CPython.selected(app, settings)
             check(native || JavaScriptSandbox.isSupported()) { "当前系统 WebView 不支持隔离引擎，请更新 WebView" }
-            val persist = !diagnostic && !dryRun && settings.getString("pythonPersist", "开") == "开"
+            // Never merge a write-only tool's new files over an unread private snapshot.
+            val restore = mount?.project!=true && !diagnostic && !dryRun &&
+                (scopes==null || "file.read" in scopes) && settings.getString("pythonPersist", "开") == "开"
+            val persist = restore && (scopes==null || "file.write" in scopes)
             val quota = choice("pythonQuota", 128, setOf(64,128,256)) * 1024
             val seconds = choice("pythonTimeout", 10, setOf(3,10,30))
             val script = if (native && diagnostic) """
@@ -144,14 +154,44 @@ internal class AgentPython(context: Context, project: String) {
                 assert Path('test').read_text() == 'ok'
                 print(sys.version.split()[0], os.getcwd(), sqlite3.sqlite_version, ssl.OPENSSL_VERSION)
             """.trimIndent() else code
-            val request = JSONObject().put("code", script)
-                .put("files", if (persist) files.read() else JSONArray())
-                .put("modules",if(diagnostic)JSONObject() else JSONObject(files.libraries()))
-                .put("env", if (diagnostic || dryRun) JSONObject() else PythonFiles.parseEnvironment(files.environmentText()))
-                .put("quota", quota).put("persist", persist)
+            val project=mount?.project==true
+            val bridge=mount?.bridge
+            check(bridge==null || native && liveFiles()){"Python 组件或设置已变化，请重新运行"}
+            val seeds=if(restore)files.read() else JSONArray()
+            if(native && mount!=null && bridge==null)require(mount.sources.values.sumOf {it.size}+mount.inputs.values.sumOf {it.size}<2*1024*1024){
+                "CPython 当前文件传输上限约 2 MiB，请减少文件或切换轻量引擎"
+            }
+            val prefix=if(bridge==null)mount?.seed(seeds,native).orEmpty() else ""
+            val program=if(!native || mount==null || bridge!=null)script else buildString {
+                append(prefix)
+                // Keep unchanged large inputs outside the legacy component's return frame.
+                appendLine("def _aide_main():")
+                appendLine("    import os")
+                appendLine("    before = {}")
+                if(project)for(path in mount.sources.keys){
+                    val literal=JSONObject.quote("/work/"+path).replace("\\/","/")
+                    appendLine("    with open($literal,'rb') as f: before[$literal]=f.read()")
+                }
+                appendLine("    exec(compile("+JSONObject.quote(script).replace("\\/","/")+",'<aide>','exec'), {'__name__':'__main__'})")
+                appendLine("    for name, data in before.items():")
+                appendLine("        with open(name,'rb') as f: same = data == f.read(len(data)+1)")
+                appendLine("        if same: os.remove(name)")
+                appendLine("_aide_main()")
+            }
+            val request = JSONObject().put("code", program)
+                .put("files",seeds).put("project",project)
+                .put("inputs",JSONArray(mount?.inputs?.keys?.toList().orEmpty()))
+                .put("modules",if(diagnostic || isolated || scopes!=null && "file.read" !in scopes)JSONObject() else JSONObject(files.libraries()))
+                .put("env", if (diagnostic || dryRun || scopes!=null && "file.read" !in scopes) JSONObject() else PythonFiles.parseEnvironment(files.environmentText()))
+                .put("quota", if(project)PythonFiles.MAX_QUOTA else quota).put("persist", persist || project)
                 .put("heap", choice("pythonHeap", 2, setOf(1,2,4)) * 1024 * 1024)
-            val response = withTimeoutOrNull(seconds * 1000L) {
-                if (native) CPython.run(app, request.toString().toByteArray(), PythonExtensions(app).active())
+            bridge?.configure(request)
+            val response = withTimeoutOrNull(if(bridge==null)seconds * 1000L else 300_000L) {
+                if (native) {
+                    val payload=request.toString().toByteArray()
+                    require(payload.size<=4*1024*1024){"CPython 组件输入帧超过 4 MiB，请减少挂载的文件或切换轻量引擎"}
+                    CPython.run(app,payload,PythonExtensions(app).active(),bridge,seconds)
+                }
                 else JavaScriptSandbox.createConnectedInstanceAsync(app).result { it.close() }.use { sandbox ->
                     val features = listOf(JavaScriptSandbox.JS_FEATURE_WASM_COMPILATION,
                         JavaScriptSandbox.JS_FEATURE_PROMISE_RETURN, JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE,
@@ -164,6 +204,7 @@ internal class AgentPython(context: Context, project: String) {
                     }
                     sandbox.createIsolate(limits).use { js ->
                         js.provideNamedData("request", request.toString().toByteArray())
+                        mount?.inputs?.values?.forEachIndexed {index,data->js.provideNamedData("input-$index",data)}
                         js.provideNamedData("entropy", ByteArray(4096).also(random::nextBytes))
                         val runtime=bootstrap?.get() ?: PythonBootstrap(app).also {
                             bootstrap=java.lang.ref.SoftReference(it)
@@ -179,6 +220,18 @@ internal class AgentPython(context: Context, project: String) {
             val output = reply.getString("text").take(14000)
             val error = reply.getString("error")
             check(error.isEmpty()) { listOf(output, error.take(3000)).filter(String::isNotBlank).joinToString("\n") }
+            if(mount!=null && project && bridge==null){
+                val entries=PythonFiles.validated(reply.getJSONArray("files"),PythonFiles.MAX_QUOTA)
+                val changes=linkedMapOf<String,ByteArray>()
+                for(index in 0 until entries.length()){
+                    val item=entries.getJSONObject(index)
+                    if(!item.has("b"))continue
+                    val name=item.getString("p")
+                    val bytes=item.getString("b").hexToByteArray()
+                    if(!bytes.contentEquals(mount.sources[name]))changes[name]=bytes
+                }
+                mount.outputs=changes
+            }
             if (persist && settings.getString("pythonPersist","开") == "开") {
                 val currentQuota = choice("pythonQuota", 128, setOf(64,128,256)) * 1024
                 files.write(reply.getJSONArray("files"), minOf(quota, currentQuota))

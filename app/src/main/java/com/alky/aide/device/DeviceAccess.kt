@@ -134,7 +134,9 @@ internal object DeviceAccess {
     }
 
     /** The workspace browser has no effect on the agent's execution policy. */
-    suspend fun listDirectory(context:Context,path:String,mode:DeviceMode)=withContext(Dispatchers.IO){
+    suspend fun listDirectory(context:Context,path:String,mode:DeviceMode):String=
+        directory(context,path,mode).display()
+    suspend fun directory(context:Context,path:String,mode:DeviceMode)=withContext(Dispatchers.IO){
         val settings=context.getSharedPreferences("studio",0)
         listing(context,path,mode){
             check(mode!=DeviceMode.STANDARD && settings.getString(directoryModeKey,null)==mode.name){
@@ -148,19 +150,20 @@ internal object DeviceAccess {
             check(session.access==ExecutionAccess.Full && session.rootVerified && session.revision==revision){
                 "当前会话未授权 Root 目录访问"
             }
-        }
+        }.display()
     }
-    private suspend fun listing(context:Context,path:String,mode:DeviceMode,authorize:()->Unit):String{
-        authorize()
-        ProjectCommands.directoryArgs(path)
-        if(mode==DeviceMode.SHIZUKU || rootBroker()){
-            return readService(context,mode,authorize){it.listRoot(path)}
-        }
-        check(mode==DeviceMode.ROOT && ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
-        currentCoroutineContext().ensureActive()
-        authorize()
-        return ProjectCommands.listRoot(path,true).also {authorize()}
-    }
+    private suspend fun listing(context:Context,path:String,mode:DeviceMode,authorize:()->Unit):DirectoryPage =
+        DeviceDirectoryProvider(authorize){requested->
+            if(mode==DeviceMode.SHIZUKU || rootBroker()){
+                readService(context,mode,authorize){it.listRoot(requested)}
+            }else{
+                check(mode==DeviceMode.ROOT && ProjectCommands.rootUid()=="0"){"请在 Root 管理器中授权 AIDE"}
+                currentCoroutineContext().ensureActive()
+                authorize()
+                ProjectCommands.listRoot(requested,true)
+            }
+        }.list(path)
+
     suspend fun verifyRoot(context:Context)=withContext(Dispatchers.IO){
         if(rootBroker())return@withContext readService(context,DeviceMode.ROOT,{}){"已授权 · UID 0 · Shizuku/Sui"}
         check(ProjectCommands.rootUid()=="0") {"Root 管理器未授予 UID 0"}

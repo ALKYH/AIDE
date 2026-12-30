@@ -95,28 +95,28 @@ private fun Workspace.applyFileRequest(request:FileRequest,destination:String)=c
         if(action==FileAction.INFO)try{
             metadata=withContext(Dispatchers.IO){
                 val file=ws.entry(path)
-                require(file.exists()){"条目已移除"}
+                require(file.exists()){uiString(R.string.work_item_removed)}
                 buildList {
-                    add("类型" to if(file.isDirectory)"文件夹" else "文件")
-                    if(file.isFile)add("大小" to (android.text.format.Formatter.formatFileSize(ws.context,file.length())+" · "+file.length()+" B"))
-                    add("修改时间" to java.text.DateFormat.getDateTimeInstance().format(Date(file.lastModified())))
+                    add(uiString(R.string.work_type) to if(file.isDirectory)uiString(R.string.work_folder) else uiString(R.string.work_files_tab))
+                    if(file.isFile)add(uiString(R.string.work_size) to (android.text.format.Formatter.formatFileSize(ws.context,file.length())+" · "+file.length()+" B"))
+                    add(uiString(R.string.work_modified) to java.text.DateFormat.getDateTimeInstance().format(Date(file.lastModified())))
                 }
             }
         }catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.localizedMessage ?: "读取失败"}
+        catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_read_failed)}
     }
-    WorkspaceDialog(onDismissRequest={if(!busy)close()},title=if(action==FileAction.INFO)"条目详情" else action.label,
+    WorkspaceDialog(onDismissRequest={if(!busy)close()},title=if(action==FileAction.INFO)uiString(R.string.work_item_details) else if(action==FileAction.DELETE)uiString(R.string.work_delete) else workLabel(action.label),
         text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.onSurface.copy(alpha=.045f),RoundedCornerShape(16.dp))
                 .padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 WorkspaceFileIcon(name,request.directory)
-                DetailField(if(action==FileAction.MKDIR)"父目录" else "项目内路径",path.ifEmpty {"/"},true)
+                DetailField(if(action==FileAction.MKDIR)uiString(R.string.work_parent_directory) else uiString(R.string.work_project_path),path.ifEmpty {"/"},true)
             }
             when(action){
                 FileAction.INFO->metadata.forEach {(label,text)->DetailField(label,text)}
-                FileAction.DELETE->Text(if(request.directory)"删除此空文件夹？" else "删除此文件？",style=workspaceBody(),color=MaterialTheme.colorScheme.error)
-                else->Field(value,{if(!busy){value=it;error=""}},"目标项目内路径")
+                FileAction.DELETE->Text(if(request.directory)uiString(R.string.work_delete_this_empty_folder) else uiString(R.string.work_delete_this_file),style=workspaceBody(),color=MaterialTheme.colorScheme.error)
+                else->Field(value,{if(!busy){value=it;error=""}},uiString(R.string.work_destination_in_project))
             }
             if(error.isNotEmpty())Text(error,Modifier.fillMaxWidth().background(
                 MaterialTheme.colorScheme.error.copy(alpha=.085f),RoundedCornerShape(14.dp))
@@ -136,12 +136,12 @@ private fun Workspace.applyFileRequest(request:FileRequest,destination:String)=c
                             changed(path.takeIf {action==FileAction.MOVE || action==FileAction.DELETE},dest.takeIf {action==FileAction.MOVE})
                             close()
                         }catch(e:CancellationException){throw e}
-                        catch(e:Exception){error=e.localizedMessage ?: "文件操作失败"}
+                        catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_file_operation_failed)}
                         finally{busy=false}
                     }
                 }
             },enabled=!busy && when(action){FileAction.INFO->metadata.isNotEmpty();FileAction.DELETE->true;else->value.isNotBlank() && !value.endsWith('/') && value!=path}){
-                Text(if(busy)"处理中…" else when(action){FileAction.INFO->if(request.directory)"打开文件夹" else "打开编辑器";FileAction.DELETE->"删除";else->"确定"})
+                Text(if(busy)uiString(R.string.work_working) else when(action){FileAction.INFO->if(request.directory)uiString(R.string.work_open_folder) else uiString(R.string.work_open_editor);FileAction.DELETE->uiString(R.string.work_delete);else->uiString(R.string.work_ok)})
             }
-        },dismissButton={WorkbenchButton(close,enabled=!busy){Text(if(action==FileAction.INFO)"关闭" else "取消")}})
+        },dismissButton={WorkbenchButton(close,enabled=!busy){Text(if(action==FileAction.INFO)uiString(R.string.work_close) else uiString(R.string.work_cancel))}})
 }

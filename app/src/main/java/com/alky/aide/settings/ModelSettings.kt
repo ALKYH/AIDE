@@ -97,13 +97,13 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
             feedback = ""
             importing = scope.launch {
                 try {
-                    CodexRuntime.importArchive(context, uri)
-                    feedback = "离线引擎已就绪，下次启动 Codex 时生效"
+                    RuntimeRegistry.manage(context,RuntimeKind.CODEX,RuntimeOperation.Import,uri)
+                    feedback = uiString(R.string.pref_offline_engine_ready_for_the_next)
                 } catch (e: CancellationException) {
-                    feedback = "已取消导入"
+                    feedback = uiString(R.string.pref_import_canceled)
                     throw e
                 } catch (e: Exception) {
-                    feedback = e.localizedMessage ?: "导入失败，原有引擎已保留"
+                    feedback = e.localizedMessage ?: uiString(R.string.pref_import_failed_previous_engine_kept)
                 } finally {
                     importing = null
                     busy = false
@@ -136,7 +136,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                             .putString("modelWindows."+chatDigest(url),client.windows.toString())
                             .putString("modelCapabilities."+chatDigest(url),capabilities.toString()).apply()
                     } }
-                    if (ids.isEmpty()) feedback = "服务返回了空列表，可手动填写模型 ID" else discovered = ids
+                    if (ids.isEmpty()) feedback = uiString(R.string.pref_no_models_returned_enter_a_model) else discovered = ids
                 } else {
                     val probe:TurnEngine = if(engine == ModelEngine.Codex)
                         CodexAgent(context,url,model.trim(),token.trim()).apply {configure(CodexSession(effort=selectedEffort))}
@@ -144,33 +144,33 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     probe.use {
                         it.next(JSONArray().put(msg("user", "Reply OK.")), emptySet())
                     }
-                    feedback = "连接成功 · " + client.model
+                    feedback = uiString(R.string.pref_connected) + client.model
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { feedback = e.localizedMessage ?: "请求失败" }
+            catch (e: Exception) { feedback = e.localizedMessage ?: uiString(R.string.pref_request_failed) }
             finally { busy = false }
         }
     }
 
-    if (guideEngine == null) SettingsSection("服务提供方"){
-        top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=offlineModel,selected=!remote,
-            summary="离线处理项目文件、构建和安装指令",enabled=!busy,onClick={remote=false;feedback=""})
-        top.yukonga.miuix.kmp.preference.RadioButtonPreference(title="远程模型",selected=remote,
+    if (guideEngine == null) SettingsSection(uiString(R.string.pref_provider)){
+        top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=prefLabel(offlineModel),selected=!remote,
+            summary=uiString(R.string.pref_work_with_files_build_and_install),enabled=!busy,onClick={remote=false;feedback=""})
+        top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=uiString(R.string.pref_remote_model),selected=remote,
             enabled=!busy,onClick={remote=true;feedback=""})
     }
     PanelExpansion(remote){Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-        if (guideEngine == null || guideEngine == ModelEngine.Codex && !bundled) SettingsSection("对话引擎"){
+        if (guideEngine == null || guideEngine == ModelEngine.Codex && !bundled) SettingsSection(uiString(R.string.pref_chat_engine)){
             if (guideEngine == null) ModelEngine.entries.forEach { option ->
                 top.yukonga.miuix.kmp.preference.RadioButtonPreference(
                     title=option.title,selected=engine==option,enabled=!busy && (option!=ModelEngine.Codex || hasCodex),
                     summary=when(option) {
-                        ModelEngine.Native -> "Chat Completions · AIDE 内置引擎"
+                        ModelEngine.Native -> uiString(R.string.pref_chat_completions_built_in_287)
                         ModelEngine.Codex -> when {
-                            bundled -> "Responses · 内置 Rust 引擎"
-                            installed != null -> "Responses · Rust 引擎已安装"
-                            pack == null && offline != null -> "Responses · 需导入离线引擎"
-                            pack == null -> "尚无适配当前架构的引擎包"
-                            else -> "Responses · 按需下载 ${pack.archive.size / (1024 * 1024)} MiB"
+                            bundled -> uiString(R.string.pref_responses_built_in_rust_engine)
+                            installed != null -> uiString(R.string.pref_responses_rust_engine_installed)
+                            pack == null && offline != null -> uiString(R.string.pref_responses_import_an_offline_engine)
+                            pack == null -> uiString(R.string.pref_no_engine_package_for_this_architecture)
+                            else -> uiString(R.string.pref_responses_mib_on_demand, pack.archive.size / (1024 * 1024))
                         }
                     },onClick={
                         engine=option;feedback=""
@@ -185,76 +185,82 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     current?.busy==true && current.total>0 ->
                         "${current.label} · ${current.received / 1048576} / ${current.total / 1048576} MiB"
                     current?.busy==true -> current.label
-                    ready != null && ready == offline -> "原生目标已就绪 · ${ready.tag}"
-                    ready != null -> "已安装 · ${ready.tag}"
-                    pack == null -> "请选择与本机架构匹配的离线包"
-                    else -> current?.label ?: "首次使用时自动下载"
+                    ready != null && ready == offline -> uiString(R.string.pref_native_goals_ready, ready.tag)
+                    ready != null -> uiString(R.string.pref_installed, ready.tag)
+                    pack == null -> uiString(R.string.pref_select_an_offline_package_for_this)
+                    else -> current?.label ?: uiString(R.string.pref_downloads_on_first_use)
                 }
-                SettingsInfo("引擎状态", detail)
+                SettingsInfo(uiString(R.string.pref_engine_status), detail)
                 if(ready==null && pack!=null && current?.busy!=true)
-                    SettingsAction("下载引擎",enabled=!busy){CodexRuntime.prepare(context)}
-                if(importing!=null) SettingsAction("取消导入"){importing?.cancel()}
-                else if(offline!=null && ready!=offline) SettingsAction("导入离线引擎",
-                    "支持原生目标 · ${offline.archive.name} · ${offline.archive.size / 1048576} MiB",
+                    SettingsAction(uiString(R.string.pref_download_engine),enabled=!busy){
+                        scope.launch {
+                            try{RuntimeRegistry.manage(context,RuntimeKind.CODEX,RuntimeOperation.Install)}
+                            catch(e:CancellationException){throw e}
+                            catch(e:Exception){feedback=e.localizedMessage ?: uiString(R.string.pref_download_failed)}
+                        }
+                    }
+                if(importing!=null) SettingsAction(uiString(R.string.pref_cancel_import)){importing?.cancel()}
+                else if(offline!=null && ready!=offline) SettingsAction(uiString(R.string.pref_import_offline_engine),
+                    uiString(R.string.pref_native_goals_mib, offline.archive.name, offline.archive.size / 1048576),
                     enabled=!busy && current?.busy!=true){
                     runCatching { picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream")) }
-                        .onFailure {feedback="无法打开系统文件选择器"}
+                        .onFailure {feedback=uiString(R.string.pref_cannot_open_the_system_file_picker)}
                 }
             }
         }
-        SettingsSection("服务连接"){
+        SettingsSection(uiString(R.string.pref_connection)){
             SettingsForm {
                 AideInput(address,{
                     if(it!=address){token="";address=it;feedback=""}
-                },enabled=!busy,label="HTTPS 服务地址")
-                Text(if(engine==ModelEngine.Codex) "支持 /v1 或完整的 Responses 地址" else "支持 /v1 或完整的 Chat Completions 地址",style=MaterialTheme.typography.bodySmall)
+                },enabled=!busy,label=uiString(R.string.pref_https_endpoint))
+                Text(if(engine==ModelEngine.Codex) uiString(R.string.pref_use_v1_or_a_full_responses) else uiString(R.string.pref_use_v1_or_a_full_chat),style=MaterialTheme.typography.bodySmall)
                 top.yukonga.miuix.kmp.basic.TextField(token,{token=it;feedback=""},Modifier.fillMaxWidth(),
-                    enabled=!busy,singleLine=true,label="API 密钥（可选）",visualTransformation=PasswordVisualTransformation(),
+                    enabled=!busy,singleLine=true,label=uiString(R.string.pref_api_key_optional),visualTransformation=PasswordVisualTransformation(),
                     keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
             }
-            ToggleRow(if(guideEngine!=null)"加密保存密钥" else "在此设备加密保存密钥",persist,enabled=!busy){persist=it}
+            ToggleRow(if(guideEngine!=null)uiString(R.string.pref_store_key_securely) else uiString(R.string.pref_encrypt_and_store_the_key_on),persist,enabled=!busy){persist=it}
         }
-        if (guideEngine == null) SettingsSection("输入联想"){
-            ToggleRow("使用当前模型联想",suggest=="开",enabled=!busy){suggest=if(it)"开" else "关"}
-            SettingsInfo("灰字预览","停顿输入或任务完成时，会将未发送的短草稿和最近一轮的请求、回复片段发给模型服务，可能产生费用。点右侧按钮填入。")
+        if (guideEngine == null) SettingsSection(uiString(R.string.pref_input_suggestions)){
+            ToggleRow(uiString(R.string.pref_use_the_current_model_for_suggestions),suggest=="开",enabled=!busy){suggest=if(it)"开" else "关"}
+            SettingsInfo(uiString(R.string.pref_inline_suggestions),uiString(R.string.pref_pausing_or_finishing_a_task_sends))
         }
-        SettingsSection("模型"){
+        SettingsSection(uiString(R.string.pref_model)){
             SettingsForm {
-                AideInput(model,{model=it;feedback=""},enabled=!busy,label="默认模型 ID")
-                if (guideEngine == null) AideInput(otherModels,{otherModels=it;feedback=""},enabled=!busy,label="快捷切换的模型（每行一个）",maxLines=8)
+                AideInput(model,{model=it;feedback=""},enabled=!busy,label=uiString(R.string.pref_default_model_id))
+                if (guideEngine == null) AideInput(otherModels,{otherModels=it;feedback=""},enabled=!busy,label=uiString(R.string.pref_quick_switch_models_one_per_line),maxLines=8)
             }
             val levels=listOf("")+options
             if (guideEngine == null || options.isNotEmpty() && normalized.isNotBlank() && target.isNotBlank()) top.yukonga.miuix.kmp.preference.WindowDropdownPreference(
-                title="推理强度",items=levels.map(::effortLabel),
+                title=uiString(R.string.pref_reasoning_effort),items=levels.map {chatLabel(effortLabel(it))},
                 selectedIndex=levels.indexOf(selectedEffort.orEmpty()),
                 enabled=!busy && normalized.isNotBlank() && options.isNotEmpty(),
                 summary=when {
-                    normalized.isBlank() || target.isBlank()->"填写服务地址和模型后可选"
-                    options.isEmpty()->"当前模型未提供可选档位"
-                    advertisedEfforts(capabilities,target)==null->"未声明支持的档位，默认由服务决定"
-                    else->"只应用于此模型的对话"
+                    normalized.isBlank() || target.isBlank()->uiString(R.string.pref_enter_an_endpoint_and_model_first)
+                    options.isEmpty()->uiString(R.string.pref_no_levels_available_for_this_model)
+                    advertisedEfforts(capabilities,target)==null->uiString(R.string.pref_no_levels_declared_uses_provider_defaults)
+                    else->uiString(R.string.pref_only_for_chats_using_this_model)
                 },onSelectedIndexChange={draftEffort=levels[it];feedback=""})
             val ready = !busy && address.isNotBlank()
             if (guideEngine == null) {
-                SettingsAction("获取模型列表",enabled=ready){online(true)}
-                SettingsAction("测试连接",enabled=ready && model.isNotBlank()){online(false)}
+                SettingsAction(uiString(R.string.pref_load_model_list),enabled=ready){online(true)}
+                SettingsAction(uiString(R.string.pref_test_connection),enabled=ready && model.isNotBlank()){online(false)}
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=12.dp),
                     horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    WorkbenchButton({online(true)},Modifier.weight(1f),enabled=ready) { Text("获取模型") }
-                    WorkbenchButton({online(false)},Modifier.weight(1f),enabled=ready && model.isNotBlank()) { Text("测试连接") }
+                    WorkbenchButton({online(true)},Modifier.weight(1f),enabled=ready) { Text(uiString(R.string.pref_load_models)) }
+                    WorkbenchButton({online(false)},Modifier.weight(1f),enabled=ready && model.isNotBlank()) { Text(uiString(R.string.pref_test_connection)) }
                 }
             }
         }
     }}
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (feedback.isNotBlank()) SettingsCard {SettingsInfo("配置状态",feedback)}
+    if (feedback.isNotBlank()) SettingsCard {SettingsInfo(uiString(R.string.pref_configuration),feedback)}
     WorkbenchButton({
         try {
             if (remote) {
                 val url = serviceUrl()
                 val id = model.trim()
-                require(id.isNotEmpty() && id != offlineModel) { "请输入远程模型 ID" }
+                require(id.isNotEmpty() && id != offlineModel) { uiString(R.string.pref_enter_a_remote_model_id) }
                 val choices = otherModels.lines().map(String::trim).filter { it.isNotEmpty() && it != offlineModel }
                     .distinct().joinToString("\n")
                 session.update(context, url, token.trim(), persist)
@@ -263,38 +269,38 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                 if(engine==ModelEngine.Codex && !bundled) CodexRuntime.prepare(context)
                 address = url
             } else onLocal()
-            feedback = if (remote) "已保存，当前使用 " + model.trim() else "已使用本地助手"
-        } catch (e: Exception) { feedback = e.localizedMessage ?: "保存失败" }
+            feedback = if (remote) uiString(R.string.pref_saved_using) + model.trim() else uiString(R.string.pref_using_local_assistant)
+        } catch (e: Exception) { feedback = e.localizedMessage ?: uiString(R.string.pref_save_failed) }
     }, modifier=if (guideEngine == null) Modifier else Modifier.fillMaxWidth(), enabled = !busy,
-        emphasis=WorkbenchEmphasis.Primary) { Text(if (guideEngine == null) "保存模型配置" else "保存并使用") }
+        emphasis=WorkbenchEmphasis.Primary) { Text(if (guideEngine == null) uiString(R.string.pref_save_model_settings) else uiString(R.string.pref_save_and_use)) }
     if (guideEngine == null && endpoint.isNotEmpty()) SettingsCard {
-        SettingsAction("移除远程配置",enabled=!busy){confirmClear=true}
+        SettingsAction(uiString(R.string.pref_remove_remote_settings),enabled=!busy){confirmClear=true}
     }
     DialogWhen(confirmClear){WorkspaceDialog(onDismissRequest = { confirmClear = false },
-        title="移除远程配置？",
-        text = { Text("将清除服务地址、模型列表和设备上的密钥，并切回本地助手。") },
+        title=uiString(R.string.pref_remove_remote_settings_331),
+        text = { Text(uiString(R.string.pref_clear_the_endpoint_model_list_and)) },
         confirmButton = { WorkbenchButton({
             session.update(context, "", "", false)
             onClear()
             address = ""; model = ""; otherModels = ""; token = ""; persist = false
-            remote = false; confirmClear = false; feedback = "已移除远程配置"
-        }) { Text("移除") } },
-        dismissButton = { WorkbenchButton({ confirmClear = false }) { Text("取消") } })}
+            remote = false; confirmClear = false; feedback = uiString(R.string.pref_remote_settings_removed)
+        }) { Text(uiString(R.string.pref_remove)) } },
+        dismissButton = { WorkbenchButton({ confirmClear = false }) { Text(uiString(R.string.pref_cancel)) } })}
     DialogRequest(discovered){ ids ->
         var filter by remember { mutableStateOf("") }
-        WorkspaceDialog(onDismissRequest = { discovered = null }, title="选择模型",
+        WorkspaceDialog(onDismissRequest = { discovered = null }, title=uiString(R.string.pref_select_a_model),
             text = {
                 Column {
-                    Field(filter, { filter = it }, "搜索模型 ID")
+                    Field(filter, { filter = it }, uiString(R.string.pref_search_model_ids))
                     val matches = ids.filter { it.contains(filter, ignoreCase = true) }
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        if (matches.isEmpty()) item { Text("没有匹配的模型", Modifier.padding(12.dp)) }
+                        if (matches.isEmpty()) item { Text(uiString(R.string.pref_no_matching_models), Modifier.padding(12.dp)) }
                         items(matches, key = { it }) { id ->
                             top.yukonga.miuix.kmp.preference.RadioButtonPreference(title=id,selected=id==model,
                                 onClick={model=id;feedback="";discovered=null})
                         }
                     }
                 }
-            }, confirmButton = { WorkbenchButton({ discovered = null }) { Text("关闭") } })
+            }, confirmButton = { WorkbenchButton({ discovered = null }) { Text(uiString(R.string.pref_close)) } })
     }
 }

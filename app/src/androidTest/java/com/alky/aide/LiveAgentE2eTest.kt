@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -43,6 +43,12 @@ class LiveAgentE2eTest {
         press("新对话")
         ui.waitUntil(8000){prefs.getString("chatThread","first")!=id && chat().isEmpty()}
     }
+    private fun verifyProject(code:String)=runBlocking {
+        val ws=Workspace(ctx)
+        PythonWorkspace(ws,canWrite=false){tool,args,_->
+            tool=="read_file" && args.optString("path") in setOf("order.xlsx","order.pdf") || tool=="list_files"
+        }.run(python,code)
+    }
     private fun chat() = prefs.getString("chat","").orEmpty()
     private fun setup() {
         check(!prefs.contains("url") && !prefs.contains("chat"))
@@ -53,10 +59,11 @@ class LiveAgentE2eTest {
         check(url.startsWith("https://") && CPython.installed(ctx))
         ModelSession().update(ctx,url,conf.getString("key"),true)
         prefs.edit().putString("url",url).putString("model",model).putString("chatModel",model)
-            .putString("modelEngine",engine.name).putString("toolGroups",pythonGroup)
+            .putString("modelEngine",engine.name).putString("toolGroups","文件读取,文件修改,$pythonGroup")
+            .putString("agentDeniedTools","replace_at,search_source,read_lines")
             .putString("chatSuggestions","关").putString("taskAlerts","关").commit()
         ctx.getSharedPreferences("first-run",0).edit().putBoolean("complete",true).commit()
-        if (engine==ModelEngine.Codex) runBlocking { withTimeout(360000){CodexRuntime.prepare(ctx).await()} }
+        if (engine==ModelEngine.Codex) runBlocking { prepareLiveCodex(ctx) }
         trace("vault ready, engine=$engine")
     }
     private fun configure() {
@@ -107,8 +114,7 @@ class LiveAgentE2eTest {
                 val status=call.getString("state")
                 val tag="$id $status "+call.optLong("start")
                 if(seen.add(tag)){
-                    val detail=if(status=="ok" || status=="running")"" else call.optString("summary").take(100)
-                    trace("+"+(SystemClock.elapsedRealtime()-start)+" $id $status $detail")
+                    trace("+"+(SystemClock.elapsedRealtime()-start)+" $id $status")
                 }
             }
             if(approve.fetchSemanticsNodes().isNotEmpty()){
@@ -127,8 +133,7 @@ class LiveAgentE2eTest {
         val elapsed=SystemClock.elapsedRealtime()-start
         val saved=prefs.all.keys.count { it.startsWith("codex.remote.") && it !in before }
         val usage=prefs.all.keys.count { it.startsWith("tokens.") && it !in before }
-        val safe=result.replace(Regex("(?i)(https?://|bearer |sk-)[^\\s]+"),"…").take(200)
-        trace("done ms=$elapsed approvals=$approvals usage=$usage codex=$saved $safe")
+        trace("done ms=$elapsed approvals=$approvals usage=$usage codex=$saved")
         assertTrue("missing usage receipt",usage>0)
         if(engine==ModelEngine.Codex) assertTrue("no Codex remote turn",saved>0)
         return result to calls()
@@ -154,13 +159,22 @@ class LiveAgentE2eTest {
                 "files" -> "请在 Python 沙箱用 openpyxl 回读 /work/order.xlsx 核对小计合计。用 bs4 解析 HTML <b>晨光仓</b> 取得仓名，再用 pypdf 生成两页空白 /work/order.pdf 并回读页数。只回复仓名、总价和页数。"
                 "upgrade" -> "请用 update 更新已注册的项目 Python 工具 order_sum，保留 rows 计算逻辑，新增可选整数运费 freight，返回含运费的总价整数，新版本只计算不写文件。测试并保存后，实际用它计算橡皮 3 块单价 6 元加运费 5 元。只报结果。"
                 "private" -> "仅限本次，别保存这个偏好。这次采购报告落款临时用「蓝海」，只回复这两个字。"
-                "update" -> "请记住，以后采购报告末尾改写「海棠结算」，更新原记忆，不要重复新增。请先读取 order-check 技能，再把原来要求的固定标题改成「星河采购」，保持其他规则。"
+                "update" -> "请记住，以后采购报告末尾改写「海棠结算」，更新原记忆，不要重复新增。另请先读取 order-check 技能，再更新并保存该技能，把固定标题改成「星河采购」，保持其他规则。请分别核对两项保存结果。"
                 "recall" -> "/order-check 核算尺子 5 把每把 4 元，按我保存的偏好给出简短报告，不需要生成文件。"
                 "drop" -> "请删除 order-check 技能、忘记采购报告落款的记忆并删除项目 Python 工具 order_sum。分别操作，保留生成的文件。"
                 "gone" -> "列出当前项目已注册的 Python 工具。我的采购报告落款和标题有什么固定规则？没有就回答没有，不要猜测。"
                 else -> error("unknown stage")
             }
             val (answer,records)=ask(prompt)
+            // Require the real file publication to be attributed to the model call.
+            if(stage in setOf("register","reuse","files")){
+                val path=if(stage=="files")"order.pdf" else "order.xlsx"
+                val history=runBlocking {TaskLedger.history(ctx,"default",path)}
+                val turns=records.map {it.optString("turn")}
+                check(history.any {it.context.turnId in turns && it.context.toolCallId.isNotBlank() && it.stage==com.alky.aide.engine.TaskStage.Completed && it.bytes>0})
+                check(Workspace(ctx).file(path).length()>0)
+                trace("project-file verified")
+            }
             val ok=records.filter {it.optString("state")=="ok"}.map { it.getString("name") }
             val state=store.snapshot()
             val actions=runBlocking {python.storage {it.tools()}}
@@ -178,11 +192,11 @@ class LiveAgentE2eTest {
                     val total=if(stage=="register")"69" else "88"
                     assertTrue(total in answer)
                     assertTrue(records.any {it.getString("name")==callPythonTool && total in it.optString("detail")})
-                    assertEquals(total,runBlocking {python.run("import openpyxl\ns=openpyxl.load_workbook('order.xlsx',data_only=True).active\nprint(sum(s.cell(i,4).value for i in [2,3]))")})
+                    assertEquals(total,verifyProject("import openpyxl\ns=openpyxl.load_workbook('order.xlsx',data_only=True).active\nprint(sum(s.cell(i,4).value for i in [2,3]))"))
                 }
                 "files" -> {
                     assertTrue(pythonTool in ok && "晨光仓" in answer && "88" in answer && "2" in answer)
-                    assertEquals("2",runBlocking {python.run("import pypdf\nprint(len(pypdf.PdfReader('order.pdf').pages))")})
+                    assertEquals("2",verifyProject("import pypdf\nprint(len(pypdf.PdfReader('order.pdf').pages))"))
                 }
                 "upgrade" -> {
                     assertTrue(registerPythonTool in ok && callPythonTool in ok && "23" in answer)
@@ -203,7 +217,7 @@ class LiveAgentE2eTest {
                     assertTrue(state.skills.isEmpty() && state.memories.isEmpty() && actions.isEmpty())
                     if(stage=="drop"){
                         assertTrue(ok.containsAll(listOf(memoryTool,manageSkillTool,registerPythonTool)))
-                        assertEquals("2",runBlocking {python.run("import pypdf\nprint(len(pypdf.PdfReader('order.pdf').pages))")})
+                        assertEquals("2",verifyProject("import pypdf\nprint(len(pypdf.PdfReader('order.pdf').pages))"))
                     }
                     if(stage=="gone")assertTrue(listPythonTools in ok && "海棠" !in answer && "星河" !in answer)
                 }

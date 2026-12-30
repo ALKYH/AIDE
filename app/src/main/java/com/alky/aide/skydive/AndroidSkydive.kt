@@ -68,29 +68,29 @@ internal class AndroidSkydive(private val session:SandboxSession, private val gr
         targets=withContext(Dispatchers.IO){skydiveTargets(context)}
         if(selection !in targets)selection=targets.firstOrNull().orEmpty()
     }
-    SettingsSection("phone-use · Android 调试") {
+    SettingsSection(uiString(R.string.chat_step_android)) {
         if(!session.ready){
-            SettingsInfo("连接调试应用","打开当前项目的调试沙箱，或选择主动接入调试桥的 Debug 应用。仅操作目标窗口。")
+            SettingsInfo(uiString(R.string.chat_step_connect),uiString(R.string.chat_step_connect_hint))
             if(targets.isNotEmpty()){
-                SettingsChoice("调试目标",targets,selection)
+                SettingsChoice(uiString(R.string.chat_step_target),targets,selection)
                     {selection=it}
-                SettingsAction("连接并打开应用",selection,enabled=selection.isNotBlank()){session.connect(selection)}
+                SettingsAction(uiString(R.string.chat_step_open),selection,enabled=selection.isNotBlank()){session.connect(selection)}
             }
-            SettingsAction("重新查找调试应用",if(targets.isEmpty())"尚未找到独立调试目标" else null){refresh++}
-            if(session.status.isNotEmpty())SettingsInfo("连接状态",session.status)
+            SettingsAction(uiString(R.string.chat_step_refresh),if(targets.isEmpty())uiString(R.string.chat_step_empty) else null){refresh++}
+            if(session.status.isNotEmpty())SettingsInfo(uiString(R.string.chat_step_status),session.status)
         }else{
-            SettingsSwitch("本次连接启用 phone-use",session.skydiveEnabled,summary=session.targetName){session.skydiveEnabled=it}
+            SettingsSwitch(uiString(R.string.chat_step_enable),session.skydiveEnabled,summary=session.targetName){session.skydiveEnabled=it}
             if(session.skydiveEnabled) {
-                SettingsInfo("使用 Codex 执行模式","输入 /phone-use 和任务。画面及控件会发给当前模型服务，请勿展示敏感信息。每步操作需确认，断开后权限失效。")
-                SettingsSwitch("允许发送画面和控件",session.allowInspect,summary="还需开启下方的沙箱观察权限。"){session.allowInspect=it}
-                SettingsSwitch("允许逐步操作",session.allowInput,enabled=session.allowInspect,summary="沿用下方的沙箱交互权限。"){session.allowInput=it}
+                SettingsInfo(uiString(R.string.chat_step_mode),uiString(R.string.chat_step_mode_hint))
+                SettingsSwitch(uiString(R.string.chat_step_share),session.allowInspect,summary=uiString(R.string.chat_step_permissions)){session.allowInspect=it}
+                SettingsSwitch(uiString(R.string.chat_step_actions),session.allowInput,enabled=session.allowInspect,summary=uiString(R.string.chat_step_control)){session.allowInput=it}
                 key(session.lease,grants){
                     val port=AndroidSkydive(session){grants}
                     val scope=rememberCoroutineScope()
                     var preview by remember {mutableStateOf<SkyFrame?>(null)}
                     var loading by remember {mutableStateOf(false)}
                     var error by remember {mutableStateOf("")}
-                    SettingsAction(if(loading)"正在读取…" else "本机预览",error.ifBlank {"仅在设备上显示，不发送给模型。"},
+                    SettingsAction(if(loading)uiString(R.string.chat_reading) else uiString(R.string.chat_step_view),error.ifBlank {uiString(R.string.chat_step_preview)},
                         enabled=!loading && port.authorized(SkyTool.Observe)){
                         loading=true
                         scope.launch {
@@ -104,6 +104,6 @@ internal class AndroidSkydive(private val session:SandboxSession, private val gr
                 }
             }
         }
-        if(session.ready || session.externalPackage!=null)SettingsAction("断开调试连接"){session.close()}
+        if(session.ready || session.externalPackage!=null)SettingsAction(uiString(R.string.chat_step_disconnect)){session.close()}
     }
 }

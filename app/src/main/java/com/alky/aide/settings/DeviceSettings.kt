@@ -42,17 +42,17 @@ import java.io.File
     var selected by directoryPreference(settings)
     val mode=DeviceMode.from(selected)
     var browsing by remember(mode){mutableStateOf(false)}
-    SettingsSection("目录提权"){
-        SettingsChoice("访问方式",DeviceMode.entries.map {it.title},mode.title,
-            summary="仅用于手动浏览目录，不会授予助手权限或更改安装方式"){title->
+    SettingsSection(uiString(R.string.pref_elevated_directory_access)){
+        SettingsChoice(uiString(R.string.pref_access_method),DeviceMode.entries.map {it.title},mode.title,
+            summary=uiString(R.string.pref_only_for_manual_browsing_assistant_and),optionLabel=::prefLabel){title->
             selected=DeviceMode.entries.first {it.title==title}.name
         }
         PanelSwap(mode){shown->Column {
-            if(shown==DeviceMode.STANDARD)SettingsInfo("标准访问","使用系统文件选择器或系统已授权的共享存储")
+            if(shown==DeviceMode.STANDARD)SettingsInfo(uiString(R.string.pref_standard_access),uiString(R.string.pref_use_the_system_picker_or_authorized))
             else{
                 DeviceAuthorization(shown,directory=true)
-                SettingsLink("files","浏览根目录",if(shown==DeviceMode.SHIZUKU)
-                    "只读 · 仅显示 ADB 用户可访问的目录" else "只读 · 使用 Root 授权查看目录列表"){browsing=true}
+                SettingsLink("files",uiString(R.string.pref_browse_root),if(shown==DeviceMode.SHIZUKU)
+                    uiString(R.string.pref_read_only_directories_visible_to_adb) else uiString(R.string.pref_read_only_list_directories_with_root)){browsing=true}
             }
         }}
     }
@@ -66,20 +66,20 @@ import java.io.File
     var quick by pref(settings,"quickInstall","开")
     var launch by pref(settings,"launchInstalled","开")
     var logs by pref(settings,"deviceLogs","开")
-    SettingsSection("安装方式"){
-        SettingsChoice("运行方式",DeviceMode.entries.map {it.title},mode.title){title->
+    SettingsSection(uiString(R.string.pref_installation_method)){
+        SettingsChoice(uiString(R.string.pref_launch_method),DeviceMode.entries.map {it.title},mode.title,optionLabel=::prefLabel){title->
             selected=DeviceMode.entries.first {it.title==title}.name
         }
         PanelSwap(mode){shown->Column {
-            if(shown==DeviceMode.STANDARD)SettingsInfo("安装确认","由 Android 系统显示安装提示")
+            if(shown==DeviceMode.STANDARD)SettingsInfo(uiString(R.string.pref_installation_confirmation),uiString(R.string.pref_show_the_android_installation_prompt))
             else DeviceAuthorization(shown,directory=false)
         }}
     }
     PanelExpansion(mode!=DeviceMode.STANDARD){
-        SettingsSection("项目调试"){
-            ToggleRow("快速安装项目 APK",quick=="开"){quick=if(it)"开" else "关"}
-            if(quick=="开")ToggleRow("安装后启动应用",launch=="开"){launch=if(it)"开" else "关"}
-            ToggleRow("项目运行日志",logs=="开"){logs=if(it)"开" else "关"}
+        SettingsSection(uiString(R.string.pref_project_debugging)){
+            ToggleRow(uiString(R.string.pref_quick_install_project_apk),quick=="开"){quick=if(it)"开" else "关"}
+            if(quick=="开")ToggleRow(uiString(R.string.pref_launch_after_installation),launch=="开"){launch=if(it)"开" else "关"}
+            ToggleRow(uiString(R.string.pref_project_logs),logs=="开"){logs=if(it)"开" else "关"}
         }
     }
 }
@@ -103,10 +103,10 @@ import java.io.File
         val received=Shizuku.OnBinderReceivedListener {refresh();feedback=""}
         val dead=Shizuku.OnBinderDeadListener {
             refresh()
-            feedback="服务已断开。重新启动 Shizuku 后若仍未连接，请重新打开 AIDE。"
+            feedback=uiString(R.string.pref_disconnected_restart_shizuku_then_reopen_aide)
         }
         val permission=Shizuku.OnRequestPermissionResultListener {code,grant->
-            if(code==requestCode){refresh();feedback=if(grant==0)"" else "授权被拒绝，请在 Shizuku 中允许 AIDE"}
+            if(code==requestCode){refresh();feedback=if(grant==0)"" else uiString(R.string.pref_access_denied_allow_aide_in_shizuku)}
         }
         val observer=LifecycleEventObserver {_,event->if(event==Lifecycle.Event.ON_RESUME)refresh()}
         lifecycle.addObserver(observer)
@@ -122,43 +122,43 @@ import java.io.File
         }
     }
     if(mode==DeviceMode.SHIZUKU || linked){
-        SettingsInfo("Shizuku 状态",if(!linked && directory)"未连接。请启动 Shizuku，若已重启服务请重新打开 AIDE。" else status)
-        if(!authorized)SettingsAction("请求 Shizuku 授权"){
+        SettingsInfo(uiString(R.string.pref_shizuku_status),if(!linked && directory)uiString(R.string.pref_start_shizuku_then_reopen_aide_if) else status)
+        if(!authorized)SettingsAction(uiString(R.string.pref_request_shizuku_access)){
             runCatching {
-                check(Shizuku.pingBinder() && !Shizuku.isPreV11()){"请先启动 Shizuku"}
-                if(Shizuku.shouldShowRequestPermissionRationale())error("请在 Shizuku 的授权管理中允许 AIDE")
+                check(Shizuku.pingBinder() && !Shizuku.isPreV11()){uiString(R.string.pref_start_shizuku_first)}
+                if(Shizuku.shouldShowRequestPermissionRationale())error(uiString(R.string.pref_allow_aide_in_shizuku))
                 Shizuku.requestPermission(requestCode)
             }.onFailure {feedback=it.localizedMessage.orEmpty()}
         }
     }
     if(mode==DeviceMode.SHIZUKU){
         if(directory && authorized && DeviceAccess.rootBroker())
-            SettingsInfo("当前为 Root 服务","请在访问方式中明确选择 Root，或将 Shizuku 切换为 ADB 模式")
-        SettingsLink("device","打开 Shizuku"){runCatching {
+            SettingsInfo(uiString(R.string.pref_root_service_active),uiString(R.string.pref_select_root_or_switch_shizuku_to))
+        SettingsLink("device",uiString(R.string.pref_open_shizuku)){runCatching {
             val manager=context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
             context.startActivity(manager ?: Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/download/")))
         }.onFailure {feedback=it.localizedMessage.orEmpty()}}
     }else{
-        SettingsAction(if(probing)"正在检测…" else "请求并验证 Root 授权",
-            "通过已授权的 Root Shizuku、Sui 或设备的 su 管理器验证 UID 0",enabled=!probing){
+        SettingsAction(if(probing)uiString(R.string.pref_checking) else uiString(R.string.pref_request_root_access),
+            uiString(R.string.pref_verify_uid_0_with_root_shizuku),enabled=!probing){
             probing=true
             feedback=""
             scope.launch {
                 try {feedback=DeviceAccess.verifyRoot(context)}
                 catch(e:CancellationException){throw e}
-                catch(e:java.io.IOException){feedback="未找到可用的 su。请检查 Root 管理器，或在启动 Root Shizuku 后重新打开 AIDE。"}
-                catch(e:Exception){feedback="Root 不可用 · "+e.localizedMessage}
+                catch(e:java.io.IOException){feedback=uiString(R.string.pref_no_usable_su_check_your_root)}
+                catch(e:Exception){feedback=uiString(R.string.pref_root_unavailable)+e.localizedMessage}
                 finally {probing=false}
             }
         }
     }
-    if(feedback.isNotEmpty())SettingsInfo("授权结果",feedback)
+    if(feedback.isNotEmpty())SettingsInfo(uiString(R.string.pref_access_result),feedback)
 }
 
 @Composable internal fun ProjectLogButton(ws:Workspace,file:File,mode:DeviceMode){
     var open by remember(file,mode){mutableStateOf(false)}
     var refresh by remember {mutableIntStateOf(0)}
-    WorkbenchButton({open=true}){Text("查看项目运行日志")}
+    WorkbenchButton({open=true}){Text(uiString(R.string.pref_view_project_logs))}
     DialogWhen(open){
         var output by remember {mutableStateOf("")}
         var loading by remember {mutableStateOf(true)}
@@ -166,13 +166,13 @@ import java.io.File
             loading=true
             try {output=DeviceAccess.logs(ws,file,mode)}
             catch(e:CancellationException){throw e}
-            catch(e:Exception){output="读取失败 · "+e.localizedMessage}
+            catch(e:Exception){output=uiString(R.string.pref_read_failed)+e.localizedMessage}
             finally {loading=false}
         }
-        WorkspaceDialog(onDismissRequest={open=false},title="项目运行日志",text={
+        WorkspaceDialog(onDismissRequest={open=false},title=uiString(R.string.pref_project_logs),text={
             if(loading)LinearProgressIndicator(Modifier.fillMaxWidth()) else SelectionContainer{
                 Text(output,Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
             }
-        },confirmButton={WorkbenchButton({open=false}){Text("关闭")}},dismissButton={WorkbenchButton({refresh++},enabled=!loading){Text("刷新")}})
+        },confirmButton={WorkbenchButton({open=false}){Text(uiString(R.string.pref_close))}},dismissButton={WorkbenchButton({refresh++},enabled=!loading){Text(uiString(R.string.pref_refresh))}})
     }
 }

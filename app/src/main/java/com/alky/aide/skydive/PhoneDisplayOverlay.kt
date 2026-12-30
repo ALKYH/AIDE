@@ -88,7 +88,7 @@ internal class PhoneDisplayOverlay(context:Context,private val session:PhoneDisp
             Params.FLAG_HARDWARE_ACCELERATED,PixelFormat.TRANSLUCENT).apply {
         gravity=Gravity.TOP or Gravity.LEFT
         softInputMode=Params.SOFT_INPUT_ADJUST_NOTHING
-        title="AIDE · 虚拟屏"
+        title=uiString(R.string.chat_overlay_screen)
         if(Build.VERSION.SDK_INT>=30){
             setFitInsetsTypes(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             setFitInsetsIgnoringVisibility(true)
@@ -105,20 +105,20 @@ internal class PhoneDisplayOverlay(context:Context,private val session:PhoneDisp
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         setPadding(dp(7),0,0,0)
     }
-    private val collapse=icon("collapse","收起虚拟屏"){resize(false)}
-    private val exit=icon("close","关闭悬浮窗，后台继续"){close()}
+    private val collapse=icon("collapse",uiString(R.string.chat_overlay_collapse)){resize(false)}
+    private val exit=icon("close",uiString(R.string.chat_overlay_hide)){close()}
     private val hint=label(12,muted).apply {maxLines=4;setPadding(dp(6),0,dp(6),0)}
     private val status=label(12,muted)
-    private val back=icon("back","虚拟屏返回"){if(touchable())session.back()}
-    private val take=button("接管"){if(session.prompt.value==null)session.takeover()}
-    private val resume=button("继续"){if(session.prompt.value==null)session.resume()}
-    private val stop=icon("stop","停止手机操作",color("#B43B35","#FF9A95")){session.stop()}
-    private val chat=button("回对话确认"){
+    private val back=icon("back",uiString(R.string.chat_phone_back_action)){if(touchable())session.back()}
+    private val take=button(uiString(R.string.chat_phone_take)){if(session.prompt.value==null)session.takeover()}
+    private val resume=button(uiString(R.string.chat_continue)){if(session.prompt.value==null)session.resume()}
+    private val stop=icon("stop",uiString(R.string.chat_phone_stop),color("#B43B35","#FF9A95")){session.stop()}
+    private val chat=button(uiString(R.string.chat_overlay_confirm)){
         if(session.prompt.value!=null)try {
             ui.startActivity(Intent(ui,Studio::class.java).setAction(TaskAlerts.route).putExtra("page",0)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             close()
-        }catch(_:RuntimeException){Toast.makeText(ui,"请打开 AIDE 查看请求",Toast.LENGTH_SHORT).show()}
+        }catch(_:RuntimeException){Toast.makeText(ui,uiString(R.string.chat_overlay_prompt),Toast.LENGTH_SHORT).show()}
     }
     private val controls=LinearLayout(ui).apply {
         gravity=Gravity.CENTER
@@ -140,7 +140,7 @@ internal class PhoneDisplayOverlay(context:Context,private val session:PhoneDisp
         }
     }.apply {
         scaleType=ImageView.ScaleType.FIT_XY
-        contentDescription="虚拟屏实时预览"
+        contentDescription=uiString(R.string.chat_preview_live)
         setOnTouchListener {_,event->gesture(event)}
     }
     private val stage=FrameLayout(ui).apply {
@@ -234,25 +234,25 @@ internal class PhoneDisplayOverlay(context:Context,private val session:PhoneDisp
         val ready=session.canResume.value
         val paused=session.paused.value
         val state=when {
-            prompt!=null->"待确认"
-            manual->if(ready)"已接管" else "接管中"
-            paused!=null->"已暂停"
-            else->"执行中"
+            prompt!=null->uiString(R.string.chat_phone_pending)
+            manual->if(ready)uiString(R.string.chat_phone_manual) else uiString(R.string.chat_phone_taking)
+            paused!=null->uiString(R.string.chat_paused)
+            else->uiString(R.string.chat_executing)
         }
-        handle.text=if(expanded)"虚拟屏  ·  "+state else state
-        handle.contentDescription=if(expanded)"拖动虚拟屏" else "放大虚拟屏，"+state
-        stage.contentDescription=if(expanded)null else "放大虚拟屏"
+        handle.text=if(expanded)uiString(R.string.chat_virtual)+" · "+state else state
+        handle.contentDescription=if(expanded)uiString(R.string.chat_overlay_drag) else uiString(R.string.chat_overlay_zoom, state)
+        stage.contentDescription=if(expanded)null else uiString(R.string.chat_preview_zoom)
         if(prompt!=null || !manual || !ready)downWindow=null
         if(prompt!=null)clearImage()
         hint.text=when {
-            prompt==null->"等待画面"
+            prompt==null->uiString(R.string.chat_overlay_wait)
             expanded->prompt.take(100)
-            else->"点按查看"
+            else->uiString(R.string.chat_overlay_tap)
         }
         status.text=when {
-            prompt!=null->"请在对话中核对请求"
-            manual && ready->"在画面内点按或滑动"
-            else->paused ?: session.status.value
+            prompt!=null->uiString(R.string.chat_overlay_review)
+            manual && ready->uiString(R.string.chat_overlay_manual)
+            else->paused ?: chatLabel(session.status.value)
         }
         controls.isVisible=expanded
         collapse.isVisible=expanded

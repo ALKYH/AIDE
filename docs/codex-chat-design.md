@@ -57,7 +57,7 @@ Codex 的实时补充需要 `turn/steer` 和匹配的 `expectedTurnId`。若用�
 
 「查看本轮变更」从 AIDE 私有快照读取该轮修改前后的文件。「审查修改」由 JGit 从当前项目读取暂存区和工作区差异，或读取指定提交相对第一父提交的差异。宿主将带范围标识的差异预览交给独立的只读 `review/start`，并沿用编辑器的预览上限。带项目相对路径和行号的审查发现可以直接在编辑器打开。[官方审查入口](https://developers.openai.com/codex/cli/slash-commands) · [App Server](https://developers.openai.com/codex/app-server)
 
-本地开发快捷操作继续使用 AIDE 已有的工具授权。未来引入 Codex Skills 时，应在面板中单列来源、可用工作区与所需工具。当前 Android 构建已禁用内置 shell、Web 搜索和多代理，这些能力等运行时与权限路径具备后再加入。顶栏 Termux 仍由用户主动打开。[当前 Rust 配置](../native/codex/src/lib.rs) · [AIDE 对话输入区](../app/src/main/java/com/alky/aide/chat/ChatPage.kt)
+本地开发快捷操作继续使用 AIDE 已有的工具授权。未来引入 Codex Skills 时，应在面板中单列来源、可用工作区与所需工具。当前 Android 构建已禁用内置 shell、Web 搜索和多代理，这些能力等运行时与权限路径具备后再加入。顶栏 Termux 仍由用户主动打开。[当前 Rust 配置](../native/codex/src/lib.rs) · [AIDE 对话输入区](../app/src/main/java/com/alky/aide/feature/chat/ChatPage.kt)
 
 ## 验收场景
 

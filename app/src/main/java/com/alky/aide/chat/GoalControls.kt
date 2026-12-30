@@ -46,7 +46,7 @@ private enum class GoalPage { Overview, Edit, Clear }
     AidePanel(Modifier.fillMaxWidth()){
         Row(Modifier.fillMaxWidth().padding(end=6.dp),verticalAlignment=Alignment.CenterVertically){
             BasicComponent(modifier=Modifier.weight(1f).heightIn(min=52.dp).semantics {
-                contentDescription=if(empty)"设置对话目标" else "查看目标进度"
+                contentDescription=if(empty)uiString(R.string.chat_goal_set_access) else uiString(R.string.chat_goal_progress)
             },enabled=!empty || !busy,
                 insideMargin=PaddingValues(horizontal=12.dp,vertical=7.dp),role=Role.Button,onClick={open()},
                 startAction={Box(Modifier.padding(end=10.dp)){
@@ -56,10 +56,10 @@ private enum class GoalPage { Overview, Edit, Clear }
                 }},
                 endActions={Glyph("right",15,tint=colors.onSurfaceVariant)}){
                 Column(Modifier.padding(end=4.dp)){
-                    ChatSwap(if(empty)"设置目标" else "目标 · "+goal.state){title->
+                    ChatSwap(if(empty)uiString(R.string.chat_goal_set) else uiString(R.string.chat_goal_state, chatLabel(goal.state))){title->
                         Text(title,style=chatLabel(),color=colors.primary,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
-                    Text(if(empty)"也可直接发送第一条消息作为目标" else goal.objective,
+                    Text(if(empty)uiString(R.string.chat_goal_first_message) else goal.objective,
                         style=chatBody().copy(fontWeight=FontWeight.Medium),color=colors.onSurface,
                         maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
@@ -72,7 +72,7 @@ private enum class GoalPage { Overview, Edit, Clear }
                     }
                 },enabled=!busy && (!hasDraft || goal.exhausted)){
                     if(!goal.exhausted){Glyph("play",14);Spacer(Modifier.width(4.dp))}
-                    Text(if(goal.exhausted)"调整预算" else "继续",style=chatLabel())
+                    Text(if(goal.exhausted)uiString(R.string.chat_goal_budget_adjust) else uiString(R.string.chat_continue),style=chatLabel())
                 }
             }
         }
@@ -107,54 +107,54 @@ private enum class GoalPage { Overview, Edit, Clear }
         action()
     }
     WorkspaceDialog({back()},when(page){
-        GoalPage.Edit->if(empty)"设置目标" else "编辑目标"
-        GoalPage.Overview->"当前目标"
-        GoalPage.Clear->"清除当前目标？"
+        GoalPage.Edit->if(empty)uiString(R.string.chat_goal_set) else uiString(R.string.chat_goal_edit)
+        GoalPage.Overview->uiString(R.string.chat_goal_current)
+        GoalPage.Clear->uiString(R.string.chat_goal_clear_title)
     },text={
         PanelSwap(page,Modifier.fillMaxWidth(),direction={_,next->if(next==GoalPage.Overview)-1 else 1}){shown->
             val colors=MaterialTheme.colorScheme
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
                 when(shown){
-                    GoalPage.Clear->Text("将移除这个目标和进度，保留对话记录及已修改的文件。",style=chatBody())
+                    GoalPage.Clear->Text(uiString(R.string.chat_goal_clear_hint),style=chatBody())
                     GoalPage.Edit->{
-                        AideInput(text,{text=it},Modifier.semantics {contentDescription="目标与验收条件"},
-                            label="目标与验收条件",maxLines=5,enabled=enabled)
-                        PanelExpansion(tooLong){Text("目标最多 4,000 个字符",style=chatLabel(),color=colors.error)}
-                        AideInput(budget,{budget=it.trim()},Modifier.semantics {contentDescription="Token 预算"},
-                            label="Token 预算（可选）",enabled=enabled,
+                        AideInput(text,{text=it},Modifier.semantics {contentDescription=uiString(R.string.chat_goal_criteria)},
+                            label=uiString(R.string.chat_goal_criteria),maxLines=5,enabled=enabled)
+                        PanelExpansion(tooLong){Text(uiString(R.string.chat_goal_limit),style=chatLabel(),color=colors.error)}
+                        AideInput(budget,{budget=it.trim()},Modifier.semantics {contentDescription=uiString(R.string.chat_goal_budget)},
+                            label=uiString(R.string.chat_goal_budget_optional),enabled=enabled,
                             keyboardType=KeyboardType.Number,clearable=true)
                         Text(when {
-                            invalid->"请输入 1 至 1,000,000,000 之间的整数"
-                            !empty && value!=goal.objective->"修改目标后会重新记录进度和用量，原对话保留。"
-                            !empty->"调整预算会保留已用额度。留空可移除预算。"
-                            offline->"本地助手只回顾已保存的进度。选择在线模型后可继续执行。"
-                            else->"保存后点「继续」执行。预算留空时不设目标用量上限。"
+                            invalid->uiString(R.string.chat_goal_limit_range)
+                            !empty && value!=goal.objective->uiString(R.string.chat_goal_reset)
+                            !empty->uiString(R.string.chat_goal_update_budget)
+                            offline->uiString(R.string.chat_goal_offline)
+                            else->uiString(R.string.chat_goal_continue_hint)
                         },
                             style=chatLabel(),color=if(invalid)colors.error else colors.onSurfaceVariant)
                     }
                     GoalPage.Overview->{
-                        Text(listOf(goal.state,goal.detail).filter {it.isNotBlank()}.joinToString(" · "),
+                        Text(listOf(chatLabel(goal.state),goal.detail).filter {it.isNotBlank()}.joinToString(" · "),
                             color=colors.primary,style=chatLabel())
                         Text(goal.objective,style=chatBody().copy(fontWeight=FontWeight.Medium))
-                        if(goal.detail.isBlank())goal.tokenBudget?.let {Text("Token 预算 · $it",style=chatLabel(),color=colors.onSurfaceVariant)}
+                        if(goal.detail.isBlank())goal.tokenBudget?.let {Text(uiString(R.string.chat_budget_used, it),style=chatLabel(),color=colors.onSurfaceVariant)}
                         ChatSlot(goal.progress.takeIf {it.isNotBlank()}){progress->
                             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                Text("最新进度",style=chatLabel(),color=colors.primary)
+                                Text(uiString(R.string.chat_goal_latest),style=chatLabel(),color=colors.primary)
                                 Text(progress,style=chatBody())
                             }
                         }
-                        if(busy)Text("执行期间可用输入框的停止键暂停。",style=chatLabel(),color=colors.onSurfaceVariant)
+                        if(busy)Text(uiString(R.string.chat_goal_pause_hint),style=chatLabel(),color=colors.onSurfaceVariant)
                         else {
-                            if(hasDraft)Text("请先处理输入框中的草稿和附件，再继续目标。",style=chatLabel(),color=colors.onSurfaceVariant)
-                            else if(offline)Text("本地助手只回顾已保存的进度。选择在线模型后可继续执行。",
+                            if(hasDraft)Text(uiString(R.string.chat_goal_handle_draft),style=chatLabel(),color=colors.onSurfaceVariant)
+                            else if(offline)Text(uiString(R.string.chat_goal_offline),
                                 style=chatLabel(),color=colors.onSurfaceVariant)
                             FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                WorkbenchButton({navigate(GoalPage.Edit)},enabled=enabled){Text("编辑目标")}
+                                WorkbenchButton({navigate(GoalPage.Edit)},enabled=enabled){Text(uiString(R.string.chat_goal_edit))}
                                 if(!goal.paused && !goal.completed)
-                                    WorkbenchButton({confirm(goal.pause)},enabled=enabled){Text("暂停")}
+                                    WorkbenchButton({confirm(goal.pause)},enabled=enabled){Text(uiString(R.string.chat_pause))}
                                 if(!goal.completed)
-                                    WorkbenchButton({confirm(goal.complete)},enabled=enabled){Text("标为完成")}
-                                ActionIcon("trash","清除目标",enabled){navigate(GoalPage.Clear)}
+                                    WorkbenchButton({confirm(goal.complete)},enabled=enabled){Text(uiString(R.string.chat_goal_mark_complete))}
+                                ActionIcon("trash",uiString(R.string.chat_goal_clear),enabled){navigate(GoalPage.Clear)}
                             }
                         }
                     }
@@ -164,13 +164,13 @@ private enum class GoalPage { Overview, Edit, Clear }
     },confirmButton={
         when {
             editing->WorkbenchButton({if(!tooLong && !invalid && value.isNotEmpty())confirm {goal.save(value,limit)}},
-                enabled=enabled && !tooLong && !invalid && value.isNotEmpty()){Text("保存目标")}
-            clearing->WorkbenchButton({confirm(goal.clear)},enabled=enabled){Text("清除")}
-            !busy && goal.exhausted->WorkbenchButton({navigate(GoalPage.Edit)},enabled=enabled){Text("调整预算")}
-            !busy && !hasDraft->WorkbenchButton({confirm(goal.resume)},enabled=enabled){Text("继续目标")}
+                enabled=enabled && !tooLong && !invalid && value.isNotEmpty()){Text(uiString(R.string.chat_goal_save))}
+            clearing->WorkbenchButton({confirm(goal.clear)},enabled=enabled){Text(uiString(R.string.chat_clear))}
+            !busy && goal.exhausted->WorkbenchButton({navigate(GoalPage.Edit)},enabled=enabled){Text(uiString(R.string.chat_goal_budget_adjust))}
+            !busy && !hasDraft->WorkbenchButton({confirm(goal.resume)},enabled=enabled){Text(uiString(R.string.chat_goal_resume))}
             else->Unit
         }
-    },dismissButton={WorkbenchButton({back()}){Text(if(editing || clearing)"取消" else "关闭")}})
+    },dismissButton={WorkbenchButton({back()}){Text(if(editing || clearing)uiString(R.string.chat_cancel) else uiString(R.string.chat_close))}})
 }
 
 /** Keep the composer draft intact when compression is requested from a panel. */
@@ -179,8 +179,8 @@ private enum class GoalPage { Overview, Edit, Clear }
     val available=action!=null && timeline?.busy!=true && LocalPanelActive.current
     var open by remember(timeline?.data?.thread,available){mutableStateOf(false)}
     DialogWhen(open){
-        WorkspaceDialog({open=false},"压缩上下文？",text={
-            Text("后续请求将使用精简后的上下文，原始消息仍保留在当前对话。生成摘要可能消耗模型额度。",
+        WorkspaceDialog({open=false},uiString(R.string.chat_compact_title),text={
+            Text(uiString(R.string.chat_compact_notice),
                 Modifier.verticalScroll(rememberScrollState()),style=chatBody())
         },confirmButton={
             WorkbenchButton({
@@ -189,8 +189,8 @@ private enum class GoalPage { Overview, Edit, Clear }
                     accept()
                     action()
                 }
-            },enabled=open && available){Text("压缩")}
-        },dismissButton={WorkbenchButton({open=false}){Text("取消")}})
+            },enabled=open && available){Text(uiString(R.string.chat_compact_action))}
+        },dismissButton={WorkbenchButton({open=false}){Text(uiString(R.string.chat_cancel))}})
     }
     return {if(available)open=true}
 }

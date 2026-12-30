@@ -29,7 +29,7 @@ private val ExecutionAccess.icon:String get()=when(this){
     ExecutionAccess.Full->"warning"
 }
 
-private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
+private val executionModes get()=AgentMode.entries.map {RailOption(chatLabel(it.title),it.icon)}
 
 @Composable internal fun ExecutionModePicker(mode:AgentMode,chooseMode:(AgentMode)->Unit,busy:Boolean){
     val gate=LocalReviewGate.current
@@ -39,9 +39,9 @@ private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
     val active=LocalPanelActive.current
     var open by remember(gate,active){mutableStateOf(false)}
     val colors=MaterialTheme.colorScheme
-    val label="对话模式，当前"+mode.title
-    val state=access?.let {"执行权限，当前"+it.label}
-    IconHint(if(state==null)label else label+"，"+state,true){
+    val label=uiString(R.string.chat_mode_current, chatLabel(mode.title))
+    val state=access?.let {uiString(R.string.chat_access_current, chatLabel(it.label))}
+    IconHint(if(state==null)label else uiString(R.string.chat_detail_state, label, state),true){
         IconButton(onClick={
             touch?.play(TouchCue.Open)
             dismissInput()
@@ -62,15 +62,15 @@ private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
             }
         }
     }
-    ChatPickerSheet(open,"执行设置",{open=false}){
+    ChatPickerSheet(open,uiString(R.string.chat_settings_run),{open=false}){
         val locked=busy || LocalTimeline.current?.busy==true || gate?.pending!=null
-        ChatPickerGroup("执行模式"){
-            OptionRail(executionModes,mode.title,Modifier.padding(6.dp),enabled=!locked){title->
-                if(!locked && title!=mode.title)chooseMode(AgentMode.entries.first {it.title==title})
+        ChatPickerGroup(uiString(R.string.chat_mode)){
+            OptionRail(executionModes,chatLabel(mode.title),Modifier.padding(6.dp),enabled=!locked){title->
+                if(!locked && title!=chatLabel(mode.title))chooseMode(AgentMode.entries.first {chatLabel(it.title)==title})
             }
         }
         PanelExpansion(mode==AgentMode.GOAL && LocalChatControls.current?.goals!=null){
-            Text("在对话顶部设置目标和 Token 预算，也可以直接发送第一条消息作为目标。",
+            Text(uiString(R.string.chat_goal_help),
                 Modifier.fillMaxWidth().padding(horizontal=WorkbenchGutter),style=chatLabel(),
                 color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -97,26 +97,26 @@ private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
         else {grants?.clear();gate.select(next)}
     }
     val summary=when {
-        busy && mode==ExecutionAccess.Full->"可切回限制访问，已启动的命令需单独停止"
-        busy->"请在当前任务结束后切换"
-        !enabled->"当前规则集优先，请先切回「敏感操作审批」"
-        gate.rootVerified->"免审批 · 已验证 Root 目录浏览权限"
-        else->mode.summary
+        busy && mode==ExecutionAccess.Full->uiString(R.string.chat_running_full)
+        busy->uiString(R.string.chat_running_busy)
+        !enabled->uiString(R.string.chat_mode_disabled)
+        gate.rootVerified->uiString(R.string.chat_full_privileges)
+        else->chatLabel(mode.summary)
     }
     if(settingsPage){
         val choices = ExecutionAccess.entries.filter { !persistentOnly || it != ExecutionAccess.Full || it == mode }
-        SettingsChoice("权限模式",choices.map {it.label},mode.label,summary,enabled){label->
-            choose(ExecutionAccess.entries.first {it.label==label})
+        SettingsChoice(uiString(R.string.chat_access_type),choices.map {chatLabel(it.label)},chatLabel(mode.label),summary,enabled){label->
+            choose(ExecutionAccess.entries.first {chatLabel(it.label)==label})
         }
     }else {
-        ChatPickerGroup("执行权限"){
+        ChatPickerGroup(uiString(R.string.chat_access)){
             ExecutionAccess.entries.forEach {item->
                 val info=when(item){
-                    ExecutionAccess.Restricted->"修改、命令和构建需要授权"
-                    ExecutionAccess.Auto->"本机逐条审查，拿不准时询问"
-                    ExecutionAccess.Full->"本次对话跳过工具审批"
+                    ExecutionAccess.Restricted->uiString(R.string.chat_review_write)
+                    ExecutionAccess.Auto->uiString(R.string.chat_review_auto)
+                    ExecutionAccess.Full->uiString(R.string.chat_review_full)
                 }
-                ChatPickerRow(item.label,if(item==ExecutionAccess.Auto)"search" else item.icon,
+                ChatPickerRow(chatLabel(item.label),if(item==ExecutionAccess.Auto)"search" else item.icon,
                     selected=mode==item,enabled=enabled && (!busy || item==ExecutionAccess.Restricted),
                     summary=info){choose(item)}
             }
@@ -131,14 +131,14 @@ private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
         var error by remember {mutableStateOf("")}
         var includeRoot by remember {mutableStateOf(root)}
         fun cancel(){warning=false}
-        WorkspaceDialog(::cancel,"开启完全访问？",text={
+        WorkspaceDialog(::cancel,uiString(R.string.chat_full_title),text={
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text("当前对话和本项目终端将跳过工具审批，包括设为「每次询问」的工具。",color=MaterialTheme.colorScheme.error)
-                Text("助手可能覆盖文件、执行脚本、联网、安装应用或将数据发给模型。仅在信任项目和模型时开启。明确禁止的规则与系统授权仍然有效。")
-                SettingsSwitch("Root 目录访问",includeRoot,!checking,
-                    summary="验证 UID 0 后，助手可以列出系统目录并将条目名称发送给模型。Bash 仍以应用身份运行。"){includeRoot=it;error=""}
-                if(!includeRoot)Text("仅使用现有应用权限。需要访问根目录时请在这里打开开关。",style=MaterialTheme.typography.bodySmall)
-                Text("切换对话、项目、模型或重启后退出完全访问。",style=MaterialTheme.typography.bodySmall)
+                Text(uiString(R.string.chat_full_note),color=MaterialTheme.colorScheme.error)
+                Text(uiString(R.string.chat_full_risks))
+                SettingsSwitch(uiString(R.string.chat_root_access),includeRoot,!checking,
+                    summary=uiString(R.string.chat_root_verify_hint)){includeRoot=it;error=""}
+                if(!includeRoot)Text(uiString(R.string.chat_root_off),style=MaterialTheme.typography.bodySmall)
+                Text(uiString(R.string.chat_full_exit),style=MaterialTheme.typography.bodySmall)
                 if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
             }
         },confirmButton={
@@ -153,10 +153,10 @@ private val executionModes=AgentMode.entries.map {RailOption(it.title,it.icon)}
                             warning=false
                         }
                     }catch(e:CancellationException){throw e}
-                    catch(e:Exception){error=e.localizedMessage ?: "授权失败"}
+                    catch(e:Exception){error=e.localizedMessage ?: uiString(R.string.chat_grant_error)}
                     finally{checking=false}
                 }
-            },enabled=!checking && enabled){Text(if(checking)"正在验证…" else "确认开启")}
-        },dismissButton={WorkbenchButton(::cancel){Text("取消")}})
+            },enabled=!checking && enabled){Text(if(checking)uiString(R.string.chat_verifying) else uiString(R.string.chat_confirm_on))}
+        },dismissButton={WorkbenchButton(::cancel){Text(uiString(R.string.chat_cancel))}})
     }
 }

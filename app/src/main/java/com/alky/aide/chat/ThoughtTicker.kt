@@ -82,19 +82,21 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
     val arrow=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="摘要展开")
     val muted=lerp(theme.onSurface,theme.onSurfaceVariantSummary,.83f)
     val label=when {
-        !available || (waiting && !live && !settling && !expanded)->"等待模型响应…"
-        progress->if(live)"正在整理" else "进度摘要"
-        live->"正在思考"
-        else->"思考摘要"
+        !available || (waiting && !live && !settling && !expanded)->uiString(R.string.chat_wait_reply)
+        progress->if(live)uiString(R.string.chat_summarizing) else uiString(R.string.chat_progress_summary)
+        live->uiString(R.string.chat_thinking)
+        else->uiString(R.string.chat_thought_summary)
     }
     PanelExpansion(available || waiting){
         Column(Modifier.fillMaxWidth().padding(vertical=2.dp)){
             Row(Modifier.fillMaxWidth().heightIn(min=42.dp).clickable(enabled=available,role=Role.Button,
-                onClickLabel=(if(expanded)"收起" else "展开")+(if(progress)"进度摘要" else "思考摘要")){
+                onClickLabel=uiString(if(expanded)R.string.chat_collapse_detail else R.string.chat_expand_detail,
+                    if(progress)uiString(R.string.chat_progress_summary) else uiString(R.string.chat_thought_summary))){
                 expanded=!expanded
                 touch?.play(if(expanded)TouchCue.Open else TouchCue.Close)
             }.semantics {
-                if(available)stateDescription=(if(progress)"进度摘要" else "思考摘要")+(if(expanded)"已展开" else "已收起")
+                if(available)stateDescription=uiString(R.string.chat_detail_state, if(progress)uiString(R.string.chat_progress_summary) else uiString(R.string.chat_thought_summary),
+                    if(expanded)uiString(R.string.chat_expanded) else uiString(R.string.chat_collapsed))
             }.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 val tint by animateColorAsState(if(live)lerp(muted,theme.primary,.54f) else muted,tween(230),label="思考状态")

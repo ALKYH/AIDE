@@ -31,7 +31,7 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
     private val thread=HandlerThread("sky-capture").also {it.start()}
     private val reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,3)
     private var display:VirtualDisplay?=null
-    private class Frame(val mask:Rect,val area:SkyArea,val result:CompletableDeferred<String> = CompletableDeferred())
+    private class Frame(val mask:Rect,val covers:List<Rect>,val area:SkyArea,val result:CompletableDeferred<String> = CompletableDeferred())
     private val pending=AtomicReference<Frame?>()
     // Only a coarse luminance grid survives between frames. Never encode or queue
     // unsolicited buffers. The approved observation supplies the reference and masks.
@@ -107,8 +107,8 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
                         canvas.drawRect(0f,bottom.toFloat(),480f,800f,paint)
                         canvas.drawRect(0f,0f,request.area.left.toFloat(),800f,paint)
                         canvas.drawRect(request.area.right.toFloat(),0f,480f,800f,paint)
-                        val r=request.mask
-                        canvas.drawRect(r.left*480f/w-6,r.top*800f/h-6,r.right*480f/w+6,r.bottom*800f/h+6,paint)
+                        for(r in request.covers)
+                            canvas.drawRect(r.left*480f/w-6,r.top*800f/h-6,r.right*480f/w+6,r.bottom*800f/h+6,paint)
                         val bytes=ByteArrayOutputStream()
                         check(output.compress(Bitmap.CompressFormat.JPEG,74,bytes))
                         request.result.complete(Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP))
@@ -120,13 +120,34 @@ internal class SkyCapture(private val projection:MediaProjection,private val w:I
             context.resources.displayMetrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.surface,null,null))
     }
+    // Legacy projection includes other windows. Mask reported windows above
+    // the active application, including IME, system panels and floating apps.
+    // AIDE's own bubble is also covered when absent from the accessibility tree.
+    private suspend fun covers(overlay:SkyOverlay):List<Rect>{
+        val bubble=overlay.mask()
+        val service=SkyAccessibility.connected ?: return listOf(bubble)
+        val scope=SkyWindowScope(null)
+        val windows=scope.windows(service)
+        val app=scope.application(windows) ?: error(skyStaleFrame)
+        return buildList {
+            add(bubble)
+            windows.filter {it.layer>app.layer}.forEach {window->
+                val bounds=Rect().also {window.getBoundsInScreen(it)}
+                if(!bounds.isEmpty)add(bounds)
+            }
+        }
+    }
     suspend fun jpeg(overlay:SkyOverlay,area:SkyArea):String {
-        val request=Frame(overlay.mask(),area)
+        overlay.state("读取画面")
+        val masks=covers(overlay)
+        val request=Frame(masks.first(),masks,area)
         check(pending.compareAndSet(null,request))
         try {
             // Invalidate the masked status area so static screens also produce a new buffer.
             overlay.state("读取画面",refresh=true)
-            return withTimeout(4500){request.result.await()}
+            val result=withTimeout(4500){request.result.await()}
+            check(covers(overlay)==masks){skyStaleFrame}
+            return result
         } finally {request.result.cancel();pending.compareAndSet(request,null)}
     }
     fun close(){

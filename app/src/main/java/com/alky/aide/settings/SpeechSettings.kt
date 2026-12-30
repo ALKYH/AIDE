@@ -15,41 +15,41 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
     var mode by remember {mutableStateOf(model.mode(ctx))}
     val options=remember(model.revision,mode){SpeechOptions(ctx)}
     var confirm by remember {mutableStateOf(false)}
-    SettingsSection("语音输入"){
-        SettingsChoice("识别方式",SpeechMode.entries.map {it.title},mode.title,when(mode){
-            SpeechMode.Auto -> "优先使用已部署的本地模型，其次尝试 Android 设备端服务。"
-            SpeechMode.Offline -> "只使用 AIDE 本地模型，音频不离开设备。"
-            SpeechMode.System -> "使用系统语音服务，听写时可能联网。"
-        }){label->
+    SettingsSection(uiString(R.string.pref_voice_input)){
+        SettingsChoice(uiString(R.string.pref_recognition_method),SpeechMode.entries.map {it.title},mode.title,when(mode){
+            SpeechMode.Auto -> uiString(R.string.pref_prefer_the_local_model_then_android)
+            SpeechMode.Offline -> uiString(R.string.pref_local_model_only_audio_stays_on)
+            SpeechMode.System -> uiString(R.string.pref_system_speech_services_may_use_the)
+        },optionLabel=::prefLabel){label->
             mode=SpeechMode.entries.first {it.title==label}
             model.select(ctx,mode)
         }
-        SettingsInfo("当前引擎",options.preferred?.title ?: if(mode==SpeechMode.System)"系统服务不可用" else "等待部署本地模型","mic")
+        SettingsInfo(uiString(R.string.pref_current_engine),options.preferred?.title?.let(::prefLabel) ?: if(mode==SpeechMode.System)uiString(R.string.pref_system_service_unavailable) else uiString(R.string.pref_local_model_not_installed),"mic")
     }
-    SettingsSection("本地语音识别 · ASR"){
+    SettingsSection(uiString(R.string.pref_on_device_speech_asr)){
         val info=when {
-            options.installed -> "已部署 · 占用约 65 MB"
-            else -> "下载约 42 MB · 请预留 120 MB 空间"
+            options.installed -> uiString(R.string.pref_installed_about_65_mb)
+            else -> uiString(R.string.pref_42_mb_download_120_mb_free)
         }
-        SettingsInfo("普通话 · Vosk 0.22",listOf(info,model.notice).filter(String::isNotBlank).joinToString("\n"))
+        SettingsInfo(uiString(R.string.pref_mandarin_vosk_0_22),listOf(info,model.notice).filter(String::isNotBlank).joinToString("\n"))
         if(!options.installed || model.progress!=null)SpeechDeployment()
         else {
-            if(mode==SpeechMode.System)SettingsAction("启用本地识别"){
+            if(mode==SpeechMode.System)SettingsAction(uiString(R.string.pref_enable_local_recognition)){
                 mode=SpeechMode.Offline
                 model.select(ctx,mode)
             }
-            SettingsAction("移除本地模型"){confirm=true}
+            SettingsAction(uiString(R.string.pref_remove_local_model)){confirm=true}
         }
     }
-    SettingsSection("试用"){
+    SettingsSection(uiString(R.string.pref_try_it)){
         var text by remember {mutableStateOf("")}
-        SettingsForm {SpeechInput(text,{text=it},Modifier.fillMaxWidth(),hint="点麦克风试说一句",maxLines=4)}
-        SettingsInfo("仅在本页预览","试说内容不会发送到对话。聊天、工作区和手机悬浮窗共用以上识别设置。")
+        SettingsForm {SpeechInput(text,{text=it},Modifier.fillMaxWidth(),hint=uiString(R.string.pref_tap_the_microphone_and_speak),maxLines=4)}
+        SettingsInfo(uiString(R.string.pref_preview_only),uiString(R.string.pref_this_test_stays_out_of_chat))
     }
-    if(confirm)WorkspaceDialog({confirm=false},"移除本地模型？",text={
-        Text("移除后需要重新部署才能使用本地识别。「仅本地」模式不会改用系统识别。")
-    },confirmButton={WorkbenchButton({confirm=false;model.remove(ctx)}){Text("移除")}},
-        dismissButton={WorkbenchButton({confirm=false}){Text("取消")}})
+    if(confirm)WorkspaceDialog({confirm=false},uiString(R.string.pref_remove_local_model_619),text={
+        Text(uiString(R.string.pref_reinstall_to_use_local_recognition_again))
+    },confirmButton={WorkbenchButton({confirm=false;model.remove(ctx)}){Text(uiString(R.string.pref_remove))}},
+        dismissButton={WorkbenchButton({confirm=false}){Text(uiString(R.string.pref_cancel))}})
 }
 
 @Composable internal fun SpeechDeployment(){
@@ -61,9 +61,9 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
     val progress=model.progress
     if(progress!=null){
         SettingsForm {LinearProgressIndicator(Modifier.fillMaxWidth())}
-        SettingsAction(progress,"点按取消",enabled=progress!="正在移除…"){model.cancel()}
+        SettingsAction(progress,uiString(R.string.pref_tap_to_cancel),enabled=progress!="正在移除…"){model.cancel()}
     }else{
-        SettingsAction("下载并部署","Vosk 普通话 · 约 42 MB · Apache 2.0"){model.deploy(ctx)}
-        SettingsAction("从 ZIP 导入",model.name+".zip"){picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}
+        SettingsAction(uiString(R.string.pref_download_and_install),uiString(R.string.pref_vosk_mandarin_about_42_mb_apache)){model.deploy(ctx)}
+        SettingsAction(uiString(R.string.pref_import_from_zip),model.name+".zip"){picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}
     }
 }

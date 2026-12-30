@@ -42,16 +42,16 @@ private data class ChangeFeed(val records:List<DeviceChange>,val net:List<Device
     val grouped=records.groupBy {it.author.thread}
     val directories=byFile.values.count {it.first().directory}
     val reversed=records.count {it.undone}
-    val impactSummary=listOfNotNull(
-        (byFile.size-directories).toString()+" 个文件",
-        if(directories>0)"$directories 个目录" else null,
-        records.size.toString()+" 次操作"
+    val impactSummary get()=listOfNotNull(
+        uiString(R.string.work_file_count, byFile.size-directories),
+        if(directories>0)uiString(R.string.work_folders, directories) else null,
+        uiString(R.string.work_action_count, records.size)
     ).joinToString(" · ")
 }
 private val emptyFeed=ChangeFeed(emptyList(),emptyList(),emptyMap(),emptyMap(),emptyMap(),false)
 
 private fun SharedPreferences.describeThread(thread:String,rounds:MutableMap<String,Int>):String{
-    if(thread.isEmpty())return "手动操作"
+    if(thread.isEmpty())return uiString(R.string.work_manual)
     val key=if(thread==getString("chatThread","first"))"chat" else "thread."+thread
     val chat=getString(key,null).orEmpty()
     // Count all user turns, including those that did not edit anything. The
@@ -66,7 +66,7 @@ private fun SharedPreferences.describeThread(thread:String,rounds:MutableMap<Str
         val next=chat.indexOf("\n\n你 · ",offset+4)
         offset=if(next<0)-1 else next+2
     }
-    return first?.takeIf {it.isNotEmpty()} ?: "对话 "+thread.take(6)
+    return first?.takeIf {it.isNotEmpty()} ?: uiString(R.string.work_chat)+thread.take(6)
 }
 
 private fun DeviceJournal.historyPage(limit:Int,thread:String?=null,liveTurn:String?=null):ChangeFeed{
@@ -80,33 +80,33 @@ private fun DeviceJournal.historyPage(limit:Int,thread:String?=null,liveTurn:Str
     // A long running task may write frequently. Avoid reparsing its complete,
     // still streaming transcript on every write just to assign a turn number.
     val live=liveTurn.takeIf {thread!=null}
-    val names=if(live!=null && thread!=null)mapOf(thread to "当前对话")
+    val names=if(live!=null && thread!=null)mapOf(thread to uiString(R.string.work_current_chat))
         else records.map {it.author.thread}.distinct().associateWith {files.ws.preferences.describeThread(it,rounds)}
-    return ChangeFeed(records,net,runCatching {files.list("").associate {it.path to it.name}}.getOrDefault(emptyMap()),names,rounds,more,live)
+    return ChangeFeed(records,net,runCatching {files.list("").associate {it.path to it.displayName()}}.getOrDefault(emptyMap()),names,rounds,more,live)
 }
 
 private fun DeviceChange.kindName()=when {
-    inverse!=null->"撤销"
-    kind=="A"->"新建"
-    kind=="D"->"删除"
-    kind=="R"->"移动"
-    else->"修改"
+    inverse!=null->uiString(R.string.work_undo)
+    kind=="A"->uiString(R.string.work_create_action)
+    kind=="D"->uiString(R.string.work_delete)
+    kind=="R"->uiString(R.string.work_move)
+    else->uiString(R.string.work_edit)
 }
 private fun stateName(state:String)=when(state){
-    "conflict"->"版本冲突"
-    "unavailable"->"位置不可用"
-    "recovered"->"中断待核对"
-    "superseded"->"有更新版本"
-    "pending"->"写入中"
+    "conflict"->uiString(R.string.work_version_conflict)
+    "unavailable"->uiString(R.string.work_location_unavailable_state)
+    "recovered"->uiString(R.string.work_interrupted_check_needed)
+    "superseded"->uiString(R.string.work_newer_version)
+    "pending"->uiString(R.string.work_writing)
     else->""
 }
 private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
-    if(inverse!=null)return "撤销 #"+inverse
+    if(inverse!=null)return uiString(R.string.work_undo_prefix)+inverse
     val who=author
-    val label=reviewTool(who.tool)?.title ?: who.tool
+    val label=reviewTool(who.tool)?.title?.let {chatLabel(it)} ?: workLabel(who.tool)
     if(who.thread.isEmpty() || who.turn.isEmpty())return label
     val round=feed.rounds[who.turn]
-    val id=when{who.turn==feed.liveTurn->"本轮";round==null->"#"+who.turn.take(6);else->"第 "+round+" 轮"}
+    val id=when{who.turn==feed.liveTurn->uiString(R.string.work_this_turn);round==null->"#"+who.turn.take(6);else->uiString(R.string.work_turn_number, round)}
     return id+" · "+label
 }
 
@@ -141,13 +141,13 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             if(assistant)assistantFeed=fresh else feed=fresh
         }
         catch(e:CancellationException){throw e}
-        catch(e:Exception){failure=e.localizedMessage ?: "未能加载项目变更"}
+        catch(e:Exception){failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_load_changes)}
     }
     val current=if(assistant)assistantFeed else feed
     val data=current ?: emptyFeed
     val back=rememberBackPreview(!compact && active && selected==null && clear==null){if(focus.isNotBlank())focus="" else editor()}
     Column(modifier.fillMaxSize().backPreview(back)){
-        if(failure.isNotBlank())DeviceRetry("重新加载",failure){refresh++}
+        if(failure.isNotBlank())DeviceRetry(uiString(R.string.work_reload),failure){refresh++}
         val history=feed ?: emptyFeed
         val events=history.records
         val byFile=history.byFile
@@ -158,12 +158,12 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             events.filter {it.state!="applied" && it.id !in verified}
         }
         val summary=when{
-            current==null->if(failure.isBlank())"正在读取历史…" else "未能读取记录"
-            assistant->(if(liveTurn!=null)"本轮写入 " else "最近写入 ")+data.impactSummary
+            current==null->if(failure.isBlank())uiString(R.string.work_loading_history) else uiString(R.string.work_could_not_read_history)
+            assistant->(if(liveTurn!=null)uiString(R.string.work_current_writes) else uiString(R.string.work_latest))+data.impactSummary
             else->listOfNotNull(
-                "净变更 "+history.net.size+" 项",
-                grouped.keys.count {it.isNotBlank()}.takeIf {it>0}?.let {"$it 段对话"},
-                grouped[""]?.size?.let {"手动 $it 次"}
+                uiString(R.string.work_net_change_count, history.net.size),
+                grouped.keys.count {it.isNotBlank()}.takeIf {it>0}?.let {uiString(R.string.work_chats, it)},
+                grouped[""]?.size?.let {uiString(R.string.work_manual_change_count, it)}
             ).joinToString(" · ")
         }
         fun verify(){
@@ -181,40 +181,40 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                     if(feed===data){
                         checks=results
                         val issues=results.values.count {it=="conflict" || it=="unavailable"}
-                        note=if(issues>0)issues.toString()+" 项需要检查，请查看变更详情" else "已核对 "+results.size+" 项净变更"
+                        note=if(issues>0)uiString(R.string.work_review_required_see_change_details, issues) else uiString(R.string.work_net_changes_checked, results.size)
                         if(pending.isNotEmpty())refresh++
                     }
                 }catch(e:CancellationException){throw e}
-                catch(e:Exception){failure=e.localizedMessage ?: "核对失败"}
+                catch(e:Exception){failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_check_failed)}
                 finally{checking=false}
             }
         }
         val heading:@Composable ()->Unit={
-            WorkspacePanelHeader(when{assistant->"变更监控";focus.isEmpty()->"项目变更";else->focus.substringAfterLast('/')},
+            WorkspacePanelHeader(when{assistant->uiString(R.string.work_change_monitor);focus.isEmpty()->uiString(R.string.work_project_changes);else->focus.substringAfterLast('/')},
                 if(focus.isEmpty())summary else focus.deviceParent().deviceLabel(data.roots)){
-                if(focus.isNotBlank())ActionIcon("back","返回全部变更"){focus=""}
-                ActionIcon("refresh","刷新项目变更",!checking){refresh++;note=""}
-                if(compact && focus.isEmpty())ActionIcon(if(assistant)"diff" else "skill",if(assistant)"返回全部变更" else "查看变更监控"){
+                if(focus.isNotBlank())ActionIcon("back",uiString(R.string.work_back_to_all_changes)){focus=""}
+                ActionIcon("refresh",uiString(R.string.work_refresh_project_changes),!checking){refresh++;note=""}
+                if(compact && focus.isEmpty())ActionIcon(if(assistant)"diff" else "skill",if(assistant)uiString(R.string.work_back_to_all_changes) else uiString(R.string.work_view_tracked_changes)){
                     selectedTab=if(assistant)DeviceChangePage.Files else DeviceChangePage.Monitor
                     touch?.play(TouchCue.Detent)
                 }
                 if(!compact && !assistant)Box {
-                    ActionIcon("more","变更选项"){options=true}
+                    ActionIcon("more",uiString(R.string.work_change_options)){options=true}
                     WorkbenchMenu(options,{options=false},listOf(
-                        WorkbenchChoice("核对文件状态",!checking && !busy && events.isNotEmpty()){verify()},
-                        WorkbenchChoice("清理变更历史",!checking && !busy && events.isNotEmpty()){clear=events.first().id}
+                        WorkbenchChoice(uiString(R.string.work_check_file_status),!checking && !busy && events.isNotEmpty()){verify()},
+                        WorkbenchChoice(uiString(R.string.work_clear_change_history),!checking && !busy && events.isNotEmpty()){clear=events.first().id}
                     ),alignEnd=true)
                 }
             }
             if(!compact && focus.isEmpty()){
-                TabRowWithContour(changeTabs,page,
+                TabRowWithContour(changeTabs.map(::workLabel),page,
                     onTabSelected={selectedTab=DeviceChangePage.entries[it];touch?.play(TouchCue.Detent)},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=10.dp),height=42.dp)
             }
         }
         if(compact)heading() else WorkspaceSurface {heading()}
         PanelExpansion(note.isNotBlank() || checking){
-            Text(if(checking)"正在核对已修改的文件…" else note,Modifier.padding(horizontal=14.dp,vertical=6.dp),color=MaterialTheme.colorScheme.primary,style=workspaceMeta())
+            Text(if(checking)uiString(R.string.work_checking_modified_files) else note,Modifier.padding(horizontal=14.dp,vertical=6.dp),color=MaterialTheme.colorScheme.primary,style=workspaceMeta())
         }
         PanelSwap(mode,Modifier.weight(1f).fillMaxWidth(),direction={from,to->if(from>to)-1 else 1},fixedSize=true){shown->
             val scoped=shown==assistantPage
@@ -234,10 +234,10 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                         val subtitle=remember(record,visible,count,status){
                             val items=listOfNotNull(
                                 stateName(status).ifEmpty {null},
-                                if(record.undone)"已撤销" else null,
-                                if(count>1)"$count 次操作" else null,
+                                if(record.undone)uiString(R.string.work_undone) else null,
+                                if(count>1)uiString(R.string.work_action_count, count) else null,
                                 if(shown==0)record.path.deviceParent().deviceLabel(visible.roots)
-                                else if(scoped)(reviewTool(record.author.tool)?.title ?: record.author.tool)+" · "+record.path.deviceParent().deviceLabel(visible.roots)
+                                else if(scoped)(reviewTool(record.author.tool)?.title?.let {chatLabel(it)} ?: workLabel(record.author.tool))+" · "+record.path.deviceParent().deviceLabel(visible.roots)
                                 else record.sourceLabel(visible),
                                 deviceDate(record.time)
                             )
@@ -255,15 +255,15 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                             Modifier.animateItem(),mark=mark,warning=status=="conflict" || status=="unavailable" || status=="recovered",
                             choices={
                                 buildList {
-                                    if(!record.directory)add(WorkbenchChoice(if(record.baselineEvent!=null)"查看净差异" else "查看当次差异"){inspect()})
-                                    add(WorkbenchChoice("变更详情"){ask(ChangeView.Info)})
-                                    if(record.state=="recovered")add(WorkbenchChoice("确认中断记录",!busy){ask(ChangeView.Confirm)})
+                                    if(!record.directory)add(WorkbenchChoice(if(record.baselineEvent!=null)uiString(R.string.work_view_net_diff) else uiString(R.string.work_view_this_diff)){inspect()})
+                                    add(WorkbenchChoice(uiString(R.string.work_change_details)){ask(ChangeView.Info)})
+                                    if(record.state=="recovered")add(WorkbenchChoice(uiString(R.string.work_verify_interrupted_entry),!busy){ask(ChangeView.Confirm)})
                                     if(canRead){
-                                        add(WorkbenchChoice("逐行归属"){ask(ChangeView.Blame)})
-                                        add(WorkbenchChoice("打开当前文件"){open(record.path)})
+                                        add(WorkbenchChoice(uiString(R.string.work_line_history)){ask(ChangeView.Blame)})
+                                        add(WorkbenchChoice(uiString(R.string.work_open_file)){open(record.path)})
                                     }
-                                    if(shown!=pathPage && !scoped)add(WorkbenchChoice("该路径的历史"){focus=record.path})
-                                    if(mayRevert)add(WorkbenchChoice("撤销这次修改",!busy){ask(ChangeView.Undo)})
+                                    if(shown!=pathPage && !scoped)add(WorkbenchChoice(uiString(R.string.work_path_history)){focus=record.path})
+                                    if(mayRevert)add(WorkbenchChoice(uiString(R.string.work_undo_this_change),!busy){ask(ChangeView.Undo)})
                                 }
                             },click=::inspect)
                     }
@@ -274,36 +274,36 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                 }
                 if(scoped)item(key="agent-activity"){AgentActivitySummary(journal,liveTurn)}
                 if(source==null){
-                    if(failure.isBlank())item {DeviceNotice("正在读取历史…")}
+                    if(failure.isBlank())item {DeviceNotice(uiString(R.string.work_loading_history))}
                 }else if(scoped){
                     val actions=visible.records
                     if(actions.isEmpty())item {
-                        if(liveTurn!=null)WorkspaceEmpty("history","本轮暂未写入文件","核验通过后，变更会自动显示在这里。")
-                        else WorkspaceEmpty("files","当前对话还没有文件变更","在工作区打开目录，或从对话选择文件交给助手编辑。这里只统计助手已完成的写入。")
+                        if(liveTurn!=null)WorkspaceEmpty("history",uiString(R.string.work_no_writes_this_turn),uiString(R.string.work_verified_changes_appear_here))
+                        else WorkspaceEmpty("files",uiString(R.string.work_no_file_changes_in_this_chat),uiString(R.string.work_open_a_folder_or_select_files))
                     }else{
                         val round=visible.rounds[actions.first().author.turn]
-                        val label=if(liveTurn!=null)"本轮写入 · 进行中" else "当前对话 · 最近写入"
+                        val label=if(liveTurn!=null)uiString(R.string.work_this_turn_in_progress) else uiString(R.string.work_current_chat_latest_writes)
                         val state=when(visible.reversed){
                             0->""
-                            actions.size->"全部已撤销"
-                            else->"已撤销 "+visible.reversed+" 次"
+                            actions.size->uiString(R.string.work_all_undone)
+                            else->uiString(R.string.work_undo_count, visible.reversed)
                         }
-                        item(key="agent-turn"){DeviceSection(label+if(round==null)"" else " · 第 $round 轮",state)}
+                        item(key="agent-turn"){DeviceSection(label+if(round==null)"" else uiString(R.string.work_turn_suffix, round),state)}
                         rows(actions)
                     }
-                }else if(events.isEmpty() && history.net.isEmpty())item {WorkspaceEmpty("history","没有主动修改","保存文件或让助手修改后，记录将按文件和对话归集。")}
+                }else if(events.isEmpty() && history.net.isEmpty())item {WorkspaceEmpty("history",uiString(R.string.work_no_edits_yet),uiString(R.string.work_saved_changes_are_grouped_by_file))}
                 else when(shown){
                     0->{
                         if(pending.isNotEmpty()){
-                            item {DeviceSection("需要核对",pending.size.toString()+" 项")}
+                            item {DeviceSection(uiString(R.string.work_review_needed),uiString(R.string.work_item_count, pending.size))}
                             rows(pending)
-                            item {DeviceSection("净变更")}
+                            item {DeviceSection(uiString(R.string.work_net_changes_label))}
                         }
-                        if(history.net.isEmpty())item {WorkspaceEmpty("check","暂无净变更","已还原的修改仍可在时间线查看。")}
+                        if(history.net.isEmpty())item {WorkspaceEmpty("check",uiString(R.string.work_no_net_changes),uiString(R.string.work_see_the_timeline_for_reverted_changes))}
                         else rows(history.net)
                     }
                     1->grouped.forEach {(thread,records)->
-                        item(key="thread-"+thread){DeviceSection(history.titles[thread] ?: "手动操作",records.size.toString()+" 次")}
+                        item(key="thread-"+thread){DeviceSection(history.titles[thread] ?: uiString(R.string.work_manual),uiString(R.string.work_action_count, records.size))}
                         rows(records)
                     }
                     2->rows(events)
@@ -311,7 +311,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                 }
                 if(visible.more && shown!=0)item {
                     WorkbenchButton({limit=(limit+240).coerceAtMost(5000)},Modifier.fillMaxWidth()){
-                        Text("加载更早的记录",style=workspaceBody())
+                        Text(uiString(R.string.work_load_earlier_entries),style=workspaceBody())
                     }
                 }
             }
@@ -320,9 +320,9 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             var clearing by remember {mutableStateOf(false)}
             var reason by remember {mutableStateOf("")}
             fun dismiss(){if(!clearing)clear=null}
-            WorkspaceDialog(onDismissRequest=::dismiss,title="清理变更历史？",text={
+            WorkspaceDialog(onDismissRequest=::dismiss,title=uiString(R.string.work_clear_history_question),text={
                 Column(verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                    Text("仅移除此项目的历史记录和私有版本，实际文件和对话会保留。清理后无法再查看这些差异、归属或撤销修改。")
+                    Text(uiString(R.string.work_deletes_this_project_s_history_and))
                     if(reason.isNotBlank())Text(reason,color=MaterialTheme.colorScheme.error)
                 }
             },confirmButton={
@@ -334,19 +334,19 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                                 val count=withContext(Dispatchers.IO){journal.clearHistory(head)}
                                 clear=null
                                 focus=""
-                                note="已清理 "+count+" 条记录"
+                                note=uiString(R.string.work_entries_removed, count)
                                 refresh++;changed()
                             }catch(e:CancellationException){throw e}
-                            catch(e:Exception){reason=e.localizedMessage ?: "清理失败"}
+                            catch(e:Exception){reason=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_clear_history)}
                             finally{clearing=false}
                         }
                     }
-                },enabled=!busy && !clearing && reason.isBlank()){Text(if(clearing)"清理中…" else "清理历史")}
-            },dismissButton={WorkbenchButton(::dismiss,enabled=!clearing){Text("取消")}})
+                },enabled=!busy && !clearing && reason.isBlank()){Text(if(clearing)uiString(R.string.work_clearing) else uiString(R.string.work_clear_history))}
+            },dismissButton={WorkbenchButton(::dismiss,enabled=!clearing){Text(uiString(R.string.work_cancel))}})
         }
         DialogRequest(selected){request->
             key(request){DeviceRecordDialog(journal,request,data,busy,showDiff,close={selected=null}){
-                note=if(request.view==ChangeView.Confirm)"已核对并确认中断记录" else "已撤销这次修改，历史记录仍可查看"
+                note=if(request.view==ChangeView.Confirm)uiString(R.string.work_interrupted_entry_verified) else uiString(R.string.work_change_undone_history_kept)
                 selected=null
                 refresh++;changed()
             }}
@@ -373,7 +373,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             if(blame)owners=withContext(Dispatchers.IO){journal.blame(record.path)}
             else status=withContext(Dispatchers.IO){journal.status(record)}
         }catch(e:CancellationException){throw e}
-        catch(e:Exception){failure=e.localizedMessage ?: "无法检查此文件"}
+        catch(e:Exception){failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_check_file)}
         finally{loading=false}
     }
     fun inspect(id:DeviceChange){
@@ -381,17 +381,17 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
         close()
     }
     val veto=if(confirm)status!="recovered" else status in setOf("conflict","unavailable","pending","recovered")
-    WorkspaceDialog(onDismissRequest={if(!saving)close()},title=request.view.label,
+    WorkspaceDialog(onDismissRequest={if(!saving)close()},title=workLabel(request.view.label),
         text={
             if(blame){
                 Column(Modifier.fillMaxWidth()){
-                    DetailField("当前版本",record.path.deviceLabel(feed.roots),true)
+                    DetailField(uiString(R.string.work_current_version),record.path.deviceLabel(feed.roots),true)
                     when {
-                        loading->Text("正在比对版本…")
+                        loading->Text(uiString(R.string.work_comparing_versions))
                         failure.isNotBlank()->Text(failure,color=MaterialTheme.colorScheme.error)
-                        owners.isEmpty()->Text("当前文件为空")
+                        owners.isEmpty()->Text(uiString(R.string.work_empty_file))
                         else->{
-                            Text("点按有归属的行，查看当时的修改",Modifier.padding(vertical=8.dp),
+                            Text(uiString(R.string.work_tap_an_attributed_line_to_view),Modifier.padding(vertical=8.dp),
                                 style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant)
                             LazyColumn(Modifier.heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 items(owners,key={it.number}){line->
@@ -411,9 +411,9 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                                         Text(line.text.take(512),Modifier.weight(1f),fontFamily=FontFamily.Monospace,fontSize=12.sp,
                                             lineHeight=17.sp,maxLines=5,overflow=TextOverflow.Ellipsis)
                                         val label=when{
-                                            by==null->"原有 / 外部"
-                                            by.author.thread.isBlank()->"手动 · #"+by.id
-                                            else->(feed.titles[by.author.thread] ?: "对话").take(6)+" · #"+by.id
+                                            by==null->uiString(R.string.work_original_external)
+                                            by.author.thread.isBlank()->uiString(R.string.work_manual_prefix)+by.id
+                                            else->(feed.titles[by.author.thread] ?: uiString(R.string.work_chat_label)).take(6)+" · #"+by.id
                                         }
                                         Text(label,Modifier.widthIn(max=108.dp).background(tint.copy(alpha=.10f),RoundedCornerShape(9.dp))
                                             .padding(horizontal=8.dp,vertical=3.dp),style=workspaceMeta(),fontSize=11.sp,lineHeight=15.sp,
@@ -425,24 +425,24 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                     }
                 }
             }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                if(record.previousPath.isNotBlank())DetailField("原位置",record.previousPath.deviceLabel(feed.roots),true)
-                DetailField("位置",record.path.deviceLabel(feed.roots),true)
-                DetailField("操作",record.kindName()+" · "+deviceDate(record.time)+" · #"+record.id)
-                if(record.author.thread.isNotBlank())DetailField("对话",feed.titles[record.author.thread] ?: "历史对话")
-                DetailField("来源",record.sourceLabel(feed))
-                if(record.author.call.isNotBlank())DetailField("工具调用",record.author.call,true)
-                if(record.author.batch.isNotBlank())DetailField("并行批次",record.author.batch,true)
+                if(record.previousPath.isNotBlank())DetailField(uiString(R.string.work_previous_location),record.previousPath.deviceLabel(feed.roots),true)
+                DetailField(uiString(R.string.work_location),record.path.deviceLabel(feed.roots),true)
+                DetailField(uiString(R.string.work_action),record.kindName()+" · "+deviceDate(record.time)+" · #"+record.id)
+                if(record.author.thread.isNotBlank())DetailField(uiString(R.string.work_chat_label),feed.titles[record.author.thread] ?: uiString(R.string.work_past_chat))
+                DetailField(uiString(R.string.work_source),record.sourceLabel(feed))
+                if(record.author.call.isNotBlank())DetailField(uiString(R.string.work_tool_call),record.author.call,true)
+                if(record.author.batch.isNotBlank())DetailField(uiString(R.string.work_batch),record.author.batch,true)
                 val detail=when {
-                    loading->"正在核对当前版本…"
-                    record.undone->"这次修改已经撤销"
-                    status=="conflict"->"当前内容已变化，不能自动覆盖。可先查看差异。"
-                    status=="unavailable"->"文件不可访问，请重新授权或连接存储设备。"
-                    confirm && status=="recovered"->"操作曾意外中断。确认此记录后会重新核验文件并计入项目，不会再次写入文件。"
-                    status=="recovered"->"写入曾中断，请手动核对最新内容。"
-                    status=="superseded" && mutate->"后续还有修改，仅在能够安全保留后续内容时撤销。"
-                    status=="superseded"->"另有更新的版本"
-                    mutate->"撤销会修改实际文件，原记录将保留。确认继续？"
-                    else->"已核对版本"
+                    loading->uiString(R.string.work_checking_version)
+                    record.undone->uiString(R.string.work_already_undone)
+                    status=="conflict"->uiString(R.string.work_file_changed_review_the_diff_before)
+                    status=="unavailable"->uiString(R.string.work_grant_access_again_or_reconnect_the)
+                    confirm && status=="recovered"->uiString(R.string.work_check_and_record_this_interrupted_operation)
+                    status=="recovered"->uiString(R.string.work_write_interrupted_check_the_latest_version)
+                    status=="superseded" && mutate->uiString(R.string.work_undo_only_if_later_changes_can)
+                    status=="superseded"->uiString(R.string.work_newer_version_available)
+                    mutate->uiString(R.string.work_undo_changes_to_the_file_the)
+                    else->uiString(R.string.work_version_verified)
                 }
                 if(failure.isBlank())Text(detail,color=if(veto)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     style=MaterialTheme.typography.bodyMedium)
@@ -450,7 +450,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             }
         },confirmButton={
             when {
-                blame || record.directory && !mutate->WorkbenchButton(close){Text("关闭")}
+                blame || record.directory && !mutate->WorkbenchButton(close){Text(uiString(R.string.work_close))}
                 mutate->WorkbenchButton({
                     if(!saving){
                         saving=true
@@ -463,16 +463,16 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                                 done()
                             }catch(e:CancellationException){throw e}
                             catch(e:Exception){
-                                failure=e.localizedMessage ?: "文件有变化，撤销已停止"
+                                failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_file_changed_undo_stopped)
                                 touch?.play(TouchCue.Failure)
                                 saving=false
                             }
                         }
                     }
-                },enabled=!loading && !saving && !busy && !veto && failure.isEmpty()){Text(if(saving)"处理中…" else if(confirm)"确认记录" else "撤销")}
-                else->WorkbenchButton({inspect(record)}){Text("查看差异")}
+                },enabled=!loading && !saving && !busy && !veto && failure.isEmpty()){Text(if(saving)uiString(R.string.work_working) else if(confirm)uiString(R.string.work_confirm_entry) else uiString(R.string.work_undo))}
+                else->WorkbenchButton({inspect(record)}){Text(uiString(R.string.work_view_diff))}
             }
         },dismissButton={
-            if(mutate || !blame && !record.directory)WorkbenchButton(close,enabled=!saving){Text(if(mutate)"取消" else "关闭")}
+            if(mutate || !blame && !record.directory)WorkbenchButton(close,enabled=!saving){Text(if(mutate)uiString(R.string.work_cancel) else uiString(R.string.work_close))}
         })
 }

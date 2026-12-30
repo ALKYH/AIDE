@@ -45,10 +45,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
     val ready by session.canResume.collectAsState()
     val paused by session.paused.collectAsState()
     return when {
-        prompt!=null->"待确认"
-        manual->if(ready)"已接管" else "接管中"
-        paused!=null->"已暂停"
-        else->"执行中"
+        prompt!=null->uiString(R.string.chat_phone_pending)
+        manual->if(ready)uiString(R.string.chat_phone_manual) else uiString(R.string.chat_phone_taking)
+        paused!=null->uiString(R.string.chat_paused)
+        else->uiString(R.string.chat_executing)
     }
 }
 
@@ -59,13 +59,13 @@ import top.yukonga.miuix.kmp.basic.IconButton
     val prompt by session.prompt.collectAsState()
     val colors=MaterialTheme.colorScheme
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        Text(prompt ?: paused ?: status.ifBlank {"正在准备虚拟屏"},Modifier.weight(1f),
+        Text(prompt ?: paused ?: chatLabel(status).ifBlank {uiString(R.string.chat_phone_preparing)},Modifier.weight(1f),
             style=chatLabel(),color=colors.onSurfaceVariant,maxLines=3,overflow=TextOverflow.Ellipsis)
         Row(Modifier.background(colors.primary.copy(alpha=.08f),RoundedCornerShape(14.dp))
             .padding(horizontal=11.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(5.dp)){
             Glyph("expand",14,tint=colors.primary)
-            Text(if(prompt==null)"实时预览" else "查看请求",style=chatLabel(),color=colors.primary)
+            Text(if(prompt==null)uiString(R.string.chat_phone_live) else uiString(R.string.chat_phone_request),style=chatLabel(),color=colors.primary)
         }
     }
 }
@@ -91,18 +91,18 @@ import top.yukonga.miuix.kmp.basic.IconButton
                 PanelSwap(inspect,Modifier.fillMaxWidth().weight(1f),fixedSize=true){showFrame->
                     if(showFrame)PhoneFrame(session,enabled && inspect,false,zoom)
                     else Column(Modifier.fillMaxWidth().padding(start=inset).verticalScroll(rememberScrollState())){
-                        Text("需要确认",style=chatLabel(),color=colors.primary)
+                        Text(uiString(R.string.chat_phone_confirm),style=chatLabel(),color=colors.primary)
                         Text(question,Modifier.semantics {liveRegion=LiveRegionMode.Polite},style=chatBody(),color=colors.onSurface)
                     }
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    ActionIcon("stop","停止手机操作",enabled){session.stop()}
-                    if(!inspect)ActionIcon("device","核对虚拟屏画面",enabled){inspect=true}
+                    ActionIcon("stop",uiString(R.string.chat_phone_stop),enabled){session.stop()}
+                    if(!inspect)ActionIcon("device",uiString(R.string.chat_phone_check),enabled){inspect=true}
                     Spacer(Modifier.weight(1f))
-                    if(inspect)WorkbenchButton({inspect=false},enabled=enabled){Text("返回请求")}
+                    if(inspect)WorkbenchButton({inspect=false},enabled=enabled){Text(uiString(R.string.chat_phone_back))}
                     else {
-                        WorkbenchButton({session.approve(false,question)},enabled=enabled){Text("拒绝")}
-                        WorkbenchButton({session.approve(true,question)},enabled=enabled,emphasis=WorkbenchEmphasis.Primary){Text("允许一次")}
+                        WorkbenchButton({session.approve(false,question)},enabled=enabled){Text(uiString(R.string.chat_reject))}
+                        WorkbenchButton({session.approve(true,question)},enabled=enabled,emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.chat_phone_once))}
                     }
                 }
             }
@@ -112,29 +112,29 @@ import top.yukonga.miuix.kmp.basic.IconButton
                 else PhoneFrame(session,enabled && !logs,manual && ready,zoom){displayedWindow=it}
             }
             val note=when{
-                manual && ready && !logs && displayedWindow!=null->"$status · 在画面内点按或滑动"
-                manual->status
+                manual && ready && !logs && displayedWindow!=null->chatLabel(status)+" · "+uiString(R.string.chat_overlay_manual)
+                manual->chatLabel(status)
                 paused!=null->paused.orEmpty()
-                else->status
+                else->chatLabel(status)
             }
             if(note.isNotBlank())Text(note,style=chatLabel(),color=colors.onSurfaceVariant,
                 maxLines=if(paused==null)1 else 2,overflow=TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                ActionIcon(if(logs)"device" else "term",if(logs)"返回虚拟屏" else "查看操作记录",enabled){
+                ActionIcon(if(logs)"device" else "term",if(logs)uiString(R.string.chat_phone_back_live) else uiString(R.string.chat_phone_log),enabled){
                     touch?.play(TouchCue.Detent);logs=!logs
                 }
                 if(manual)key(displayedWindow){
                     val window=displayedWindow
-                    ActionIcon("back","虚拟屏返回",enabled && ready && !logs && window!=null){
+                    ActionIcon("back",uiString(R.string.chat_phone_back_action),enabled && ready && !logs && window!=null){
                         if(window!=null && session.windowToken==window)session.back()
                     }
                 }
-                ActionIcon("stop","停止手机操作",enabled){session.stop()}
+                ActionIcon("stop",uiString(R.string.chat_phone_stop),enabled){session.stop()}
                 Spacer(Modifier.weight(1f))
                 if(!manual)WorkbenchButton({touch?.play(TouchCue.On);session.takeover()},enabled=enabled,
-                    emphasis=if(paused==null)WorkbenchEmphasis.Secondary else WorkbenchEmphasis.Quiet){Text("接管",style=chatLabel())}
+                    emphasis=if(paused==null)WorkbenchEmphasis.Secondary else WorkbenchEmphasis.Quiet){Text(uiString(R.string.chat_phone_take),style=chatLabel())}
                 if(manual || paused!=null)WorkbenchButton({touch?.play(TouchCue.Off);session.resume()},enabled=enabled && ready,
-                    emphasis=WorkbenchEmphasis.Primary){Text("继续",style=chatLabel())}
+                    emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.chat_continue),style=chatLabel())}
             }
         }
     }
@@ -147,7 +147,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
     fun hint(text:String)=Toast.makeText(context,text,Toast.LENGTH_SHORT).show()
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){
         if(PhoneDisplayControl.session.value===session && !session.floating.value){
-            hint(if(phoneOverlayAllowed(context))"已允许，请再次点按打开虚拟屏悬浮窗" else "未允许悬浮窗，仍可从工具卡片操作")
+            hint(if(phoneOverlayAllowed(context))uiString(R.string.chat_overlay_allowed) else uiString(R.string.chat_overlay_denied))
         }
     }
     return {
@@ -156,7 +156,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
                 session.floating.value->{touch?.play(TouchCue.Close);session.hideFloating()}
                 phoneOverlayAllowed(context)->{touch?.play(TouchCue.Open);session.showFloating()}
                 else->if(!openPhoneOverlaySettings(context){permission.launch(it)}){
-                    hint("请在系统设置中允许 AIDE 显示悬浮窗")
+                    hint(uiString(R.string.chat_overlay_settings))
                 }
             }
         }
@@ -165,7 +165,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 
 @Composable private fun FloatingPreviewButton(session:PhoneDisplaySession,enabled:Boolean,toggle:()->Unit){
     val floating by session.floating.collectAsState()
-    val label=if(floating)"关闭虚拟屏悬浮窗" else "打开虚拟屏悬浮窗"
+    val label=if(floating)uiString(R.string.chat_overlay_close) else uiString(R.string.chat_overlay_open)
     val colors=MaterialTheme.colorScheme
     val tint by androidx.compose.animation.animateColorAsState(
         if(floating)colors.primary else colors.onSurface.copy(alpha=if(enabled)1f else .38f),label="悬浮窗状态")
@@ -205,11 +205,11 @@ import top.yukonga.miuix.kmp.basic.IconButton
                 .padding(horizontal=WorkbenchGap,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Glyph("device",20,tint=colors.primary)
-                    Text("虚拟屏",Modifier.weight(1f).padding(horizontal=WorkbenchGap),
+                    Text(uiString(R.string.chat_virtual),Modifier.weight(1f).padding(horizontal=WorkbenchGap),
                         style=MaterialTheme.typography.titleMedium,color=colors.onSurface)
                     Text(phoneDisplayLabel(session),style=chatLabel(),color=colors.primary)
                     FloatingPreviewButton(session,enabled,toggle)
-                    ActionIcon("close","关闭放大预览",onClick=close)
+                    ActionIcon("close",uiString(R.string.chat_preview_close),onClick=close)
                 }
                 content(null)
             }
@@ -252,10 +252,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
                             session.windowToken==window)session.gesture(x,y,endX,endY)
                     }
                 }
-            }else Text("等待可预览画面",style=chatLabel(),color=colors.onSurfaceVariant)
+            }else Text(uiString(R.string.chat_preview_wait),style=chatLabel(),color=colors.onSurfaceVariant)
         }
         if(zoom!=null)Box(Modifier.align(Alignment.TopEnd)){
-            ActionIcon("expand","放大虚拟屏",active,zoom)
+            ActionIcon("expand",uiString(R.string.chat_preview_zoom),active,zoom)
         }
     }
 }
@@ -267,7 +267,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
         trackPhoneGestures {x,y,endX,endY->action(x,y,endX,endY)}
     }else Modifier
     Image(remember(bitmap){bitmap.asImageBitmap()},
-        if(manual)"已接管虚拟屏，点按或滑动以操作" else "虚拟屏实时预览",
+        if(manual)uiString(R.string.chat_preview_manual) else uiString(R.string.chat_preview_live),
         Modifier.aspectRatio(bitmap.width.toFloat()/bitmap.height,matchHeightConstraintsFirst=true).then(control))
 }
 

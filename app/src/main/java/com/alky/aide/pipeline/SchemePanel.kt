@@ -29,7 +29,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
         "fold"->SettingsCard {
             var expanded by rememberSaveable(card.title){mutableStateOf(false)}
             BasicComponent(title=card.title,onClick={expanded=!expanded},role=Role.Button,
-                modifier=Modifier.semantics {stateDescription=if(expanded)"已展开" else "已折叠"},
+                modifier=Modifier.semantics {stateDescription=if(expanded)uiString(R.string.extra_schemepanel_expanded) else uiString(R.string.extra_schemepanel_collapsed)},
                 endActions={Glyph(if(expanded)"up" else "down",18,tint=MiuixTheme.colorScheme.onSurfaceVariantSummary)})
             PanelExpansion(expanded){Column(Modifier.fillMaxWidth(),content=content)}
         }
@@ -48,9 +48,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 }
 
 @Composable private fun SchemeCommandList(plan:ToolchainScheme){
-    if(plan.steps.isEmpty())SettingsInfo("未选择步骤","请启用至少一个步骤","info")
+    if(plan.steps.isEmpty())SettingsInfo(uiString(R.string.extra_schemepanel_empty),uiString(R.string.extra_schemepanel_required),"info")
     plan.steps.forEachIndexed {i,step->SettingsInfo("${i+1}. "+step.title,step.command())}
-    if(plan.outputs.isNotEmpty())SettingsInfo("预期产物",plan.outputs.joinToString("\n"),"files")
+    if(plan.outputs.isNotEmpty())SettingsInfo(uiString(R.string.extra_schemepanel_outputs),plan.outputs.joinToString("\n"),"files")
 }
 
 @Composable private fun SchemeControls(item:SchemeActions,canUse:(SchemeButton)->Boolean,click:(SchemeButton)->Unit){
@@ -121,14 +121,14 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
                 card.items.forEach {item->
                     when(item){
                         SchemeData.Status->{
-                            val detail=if(plan.steps.isEmpty())"请启用至少一个步骤" else buildString {
-                                append("已选 ${plan.steps.size} 个步骤")
-                                if(plan.outputs.isNotEmpty())append(" · ${plan.outputs.size} 个产物")
+                            val detail=if(plan.steps.isEmpty())uiString(R.string.extra_schemepanel_required) else buildString {
+                                append(uiString(R.string.extra_schemepanel_steps, plan.steps.size))
+                                if(plan.outputs.isNotEmpty())append(uiString(R.string.extra_schemepanel_count, plan.outputs.size))
                             }
-                            SettingsInfo("方案预览",detail,"tools")
+                            SettingsInfo(uiString(R.string.extra_schemepanel_preview),detail,"tools")
                         }
                         SchemeData.Steps->SchemeCommandList(plan)
-                        SchemeData.Log->SettingsInfo("执行结果","运行后可在对话中查看输出","term")
+                        SchemeData.Log->SettingsInfo(uiString(R.string.extra_schemepanel_result),uiString(R.string.extra_schemepanel_chat),"term")
                         SchemeData.Outputs->SchemeExpectedFiles(plan)
                         is SchemeNote->SettingsInfo(item.title,item.summary,item.icon)
                         is SchemeToggle->SettingsSwitch(item.title,item.selected(values)!=0,true){
@@ -156,9 +156,9 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
     }
     DialogRequest(inspection){request->
         val title=when(request.action){
-            SchemeAction.Outputs->"预期产物"
-            SchemeAction.Run->"运行预览"
-            else->"方案详情"
+            SchemeAction.Outputs->uiString(R.string.extra_schemepanel_outputs)
+            SchemeAction.Run->uiString(R.string.extra_schemepanel_review)
+            else->uiString(R.string.extra_schemepanel_details)
         }
         val close={inspection=null}
         WorkspaceDialog(close,title,text={
@@ -169,12 +169,12 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
                     SelectionContainer {Column {SchemeCommandList(request.plan)}}
                 }
             }
-        },confirmButton={WorkbenchButton(close){Text("关闭")}})
+        },confirmButton={WorkbenchButton(close){Text(uiString(R.string.extra_schemepanel_close))}})
     }
 }
 
 @Composable private fun SchemeExpectedFiles(plan:ToolchainScheme){
-    SettingsInfo("预期产物",plan.outputs.joinToString("\n").ifBlank {"此方案未声明输出文件"},"files")
+    SettingsInfo(uiString(R.string.extra_schemepanel_outputs),plan.outputs.joinToString("\n").ifBlank {uiString(R.string.extra_schemepanel_none)},"files")
 }
 
 /** Render the resolved arguments directly, independent of any model-supplied card titles. */
@@ -186,8 +186,8 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
                 appendLine((index+1).toString()+" · "+step.title)
                 append(step.command())
             }
-            if(plan.steps.isEmpty())append("请选择至少一个步骤")
-            if(plan.outputs.isNotEmpty())append("\n\n预期产物\n"+plan.outputs.joinToString("\n"))
+            if(plan.steps.isEmpty())append(uiString(R.string.extra_schemepanel_select))
+            if(plan.outputs.isNotEmpty())append(uiString(R.string.extra_schemepanel_expected)+plan.outputs.joinToString("\n"))
         }
     }
     SelectionContainer {
@@ -218,28 +218,28 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
             try{
                 withContext(Dispatchers.IO){
                     check(source.isNotBlank() && source==prefs.getString("scheme.artifact.$id",null) &&
-                        files==prefs.getString("scheme.files.$id",null) && index in names.indices){"产物已更新，请重新选择"}
-                    require(uri.scheme=="content"){"请选择可写入的文档"}
+                        files==prefs.getString("scheme.files.$id",null) && index in names.indices){uiString(R.string.extra_schemepanel_changed)}
+                    require(uri.scheme=="content"){uiString(R.string.extra_schemepanel_document)}
                     ws.schemeResults(source).resolve(index.toString()).inputStream().use {input->
                         requireNotNull(ws.context.contentResolver.openOutputStream(uri,"wt")).use {out->input.copyTo(out)}
                     }
                 }
-                message="已导出"
+                message=uiString(R.string.extra_schemepanel_exported)
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){message=e.localizedMessage ?: "导出失败"}
+            catch(e:Exception){message=e.localizedMessage ?: uiString(R.string.extra_schemepanel_failure)}
             finally{index=-1}
         }
     }
     names.forEachIndexed {i,name->
         if(running || index>=0){
-            SettingsInfo(name,if(running)"上次成功产物 · 任务结束后可导出" else "上次成功产物 · 正在导出","file")
-        }else SettingsLink("file",name,"上次成功产物 · 导出文件"){
+            SettingsInfo(name,if(running)uiString(R.string.extra_schemepanel_wait) else uiString(R.string.extra_schemepanel_exporting),"file")
+        }else SettingsLink("file",name,uiString(R.string.extra_schemepanel_export)){
             if(prefs.getString("scheme.active",null)==id || index>=0)return@SettingsLink
             source=artifact
             index=i
             message=""
             try{export.launch(name.substringAfterLast('/'))}
-            catch(e:Exception){index=-1;message="无法打开文件选择器"}
+            catch(e:Exception){index=-1;message=uiString(R.string.extra_schemepanel_picker)}
         }
     }
     if(message.isNotBlank())Text(message,style=workspaceMeta())
@@ -268,15 +268,15 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
     fun select(item:SchemeControl,index:Int){
         options=schemeValues(options).put(item.key,index).toString()
     }
-    WorkspaceDialog(close,"工具链方案",text={
+    WorkspaceDialog(close,uiString(R.string.extra_schemepanel_title),text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             SettingsInfo(scheme.name,scheme.engine.title+" · "+scheme.id,"tools")
             if(running && scheme.engine==SchemeEngine.Termux){
-                SettingsAction("结束等待","未收到 Termux 回执时可用"){release=job}
+                SettingsAction(uiString(R.string.extra_schemepanel_stop),uiString(R.string.extra_schemepanel_receipt)){release=job}
             }
             if(shortcuts.isNotEmpty()){
-                val labels=listOf("默认步骤")+shortcuts.mapIndexed {i,b->(i+1).toString()+" · "+b.title}
-                SettingsChoice("运行范围",labels,labels[shortcut]){shortcut=labels.indexOf(it)}
+                val labels=listOf(uiString(R.string.extra_schemepanel_defaults))+shortcuts.mapIndexed {i,b->(i+1).toString()+" · "+b.title}
+                SettingsChoice(uiString(R.string.extra_schemepanel_scope),labels,labels[shortcut]){shortcut=labels.indexOf(it)}
             }
             if(button?.steps==null && controls.isNotEmpty()){
                 controls.forEach {item->
@@ -288,12 +288,12 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
                     }
                 }
             }
-            Text(if(scheme.engine==SchemeEngine.Termux)"将项目副本交给 Termux，使用其权限执行以下命令。"
-                else "将在项目的 Python 沙箱中执行以下脚本。",style=workspaceMeta())
+            Text(if(scheme.engine==SchemeEngine.Termux)uiString(R.string.extra_schemepanel_termux)
+                else uiString(R.string.extra_schemepanel_python),style=workspaceMeta())
             SchemeReview(plan)
-            if(error.isNotEmpty())SettingsInfo("无法运行",error,"warning")
+            if(error.isNotEmpty())SettingsInfo(uiString(R.string.extra_schemepanel_unavailable),error,"warning")
             if(log.isNotBlank()){
-                Text(if(running)"运行中" else "上次执行结果",style=workspaceBody())
+                Text(if(running)uiString(R.string.extra_schemepanel_busy) else uiString(R.string.extra_schemepanel_last),style=workspaceBody())
                 SelectionContainer {Text(log,style=workspaceMeta().copy(fontFamily=FontFamily.Monospace))}
             }
             if(scheme.engine==SchemeEngine.Termux)ChatSchemeResults(ws,scheme.id,running)
@@ -301,21 +301,21 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
     },confirmButton={
         WorkbenchButton({
             val current=runCatching {schemeCatalog(prefs.getString("scheme.catalog","[]").orEmpty()).find {it.id==scheme.id}}.getOrNull()
-            if(current!=scheme)error="方案已变化，请关闭后重新查看"
+            if(current!=scheme)error=uiString(R.string.extra_schemepanel_stale)
             else if(enabled && !prefs.contains("scheme.job") && plan.steps.isNotEmpty()){
                 if(controls.isNotEmpty() && button?.steps==null)
                     prefs.edit().putString(scheme.optionsKey,values.toString()).apply()
                 run(plan)
             }
-        },enabled=enabled && !running && plan.steps.isNotEmpty()){Text("运行")}
-    },dismissButton={WorkbenchButton(close){Text("关闭")}})
+        },enabled=enabled && !running && plan.steps.isNotEmpty()){Text(uiString(R.string.extra_schemepanel_run))}
+    },dismissButton={WorkbenchButton(close){Text(uiString(R.string.extra_schemepanel_close))}})
     DialogRequest(release){pending->
-        WorkspaceDialog({release=null},"结束等待？",text={
-            Text("Termux 中已启动的进程可能继续运行。本次任务的迟到回执将被忽略。")
+        WorkspaceDialog({release=null},uiString(R.string.extra_schemepanel_ask),text={
+            Text(uiString(R.string.extra_schemepanel_late))
         },confirmButton={WorkbenchButton({
             release=null
-            if(running && pending==job)scope.launch(Dispatchers.IO){ws.endSchemeJob(pending,"已结束等待")}
-        }){Text("确认结束")}},dismissButton={WorkbenchButton({release=null}){Text("取消")}})
+            if(running && pending==job)scope.launch(Dispatchers.IO){ws.endSchemeJob(pending,uiString(R.string.extra_schemepanel_stopped))}
+        }){Text(uiString(R.string.extra_schemepanel_confirm))}},dismissButton={WorkbenchButton({release=null}){Text(uiString(R.string.extra_schemepanel_cancel))}})
     }
 }
 
@@ -326,20 +326,20 @@ private data class SchemeInspection(val action:SchemeAction,val plan:ToolchainSc
     }
     val proposal=parsed.getOrNull()
     var error by remember(raw){mutableStateOf(parsed.exceptionOrNull()?.localizedMessage.orEmpty())}
-    WorkspaceDialog(close,"导入工具链方案",text={
+    WorkspaceDialog(close,uiString(R.string.extra_schemepanel_import_scheme),text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             if(proposal!=null){
                 val scheme=proposal.scheme
                 SettingsInfo(scheme.name,scheme.engine.title+" · "+scheme.id,"tools")
-                Text("保存后会选用此方案，不会执行命令。请核对全部步骤和产物。",style=workspaceMeta())
+                Text(uiString(R.string.extra_schemepanel_select_note),style=workspaceMeta())
                 SchemeReview(scheme)
             }
-            if(error.isNotEmpty())SettingsInfo("无法导入",error,"warning")
+            if(error.isNotEmpty())SettingsInfo(uiString(R.string.extra_schemepanel_import_fail),error,"warning")
         }
     },confirmButton={
         if(proposal!=null)WorkbenchButton({
             try{proposal.save(prefs);saved(proposal.scheme)}
-            catch(e:Exception){error=e.localizedMessage ?: "方案保存失败"}
-        }){Text("保存并选用")}
-    },dismissButton={WorkbenchButton(close){Text("关闭")}})
+            catch(e:Exception){error=e.localizedMessage ?: uiString(R.string.extra_schemepanel_save_fail)}
+        }){Text(uiString(R.string.extra_schemepanel_save))}
+    },dismissButton={WorkbenchButton(close){Text(uiString(R.string.extra_schemepanel_close))}})
 }

@@ -91,10 +91,11 @@ private fun pdfPages(context: Context, bytes: ByteArray, parts: JSONArray, budge
 }
 
 // Read the selected content only on send. Keep document URIs out of model requests and transcripts.
-internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, codex: Boolean): DeviceUpload {
+internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, codex: Boolean, local:Boolean=false, python:Boolean=false): DeviceUpload {
     val sent=ArrayList<SentFile>(files.size)
     require(files.size in 1..maxChatFiles)
     val parts = JSONArray()
+    val inputs=linkedMapOf<String,ByteArray>()
     var remaining = uploadLimit
     var payloadBudget = uploadLimit
     for (file in files) {
@@ -103,6 +104,11 @@ internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, 
         val bytes = context.contentResolver.openInputStream(uri)?.use { readUpload(it,remaining) }
             ?: error("无法读取 ${file.name}，请重新选择")
         remaining -= bytes.size
+        val safe=file.name.take(160).let {if(it=="." || it==".." || it.isBlank())"附件" else it}
+        var filename=safe
+        var index=2
+        while(inputs.containsKey(filename))filename="("+(index++)+")"+safe
+        inputs[filename]=bytes
         val renderPdf=codex && (file.mime=="application/pdf" || file.name.endsWith(".pdf",true))
         if(!renderPdf){
             require(bytes.size<=payloadBudget){"发送内容超过 8 MiB，请减少附件"}
@@ -112,6 +118,8 @@ internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, 
         val image=file.mime in setOf("image/png","image/jpeg","image/webp","image/gif")
         val thumbnail=if(image)cacheChatThumbnail(context,bytes) else ""
         sent+=SentFile(file.name,file.mime,bytes.size.toLong(),thumbnail)
+        if(local)continue
+        if(python)parts.put(textPart("Python 文件路径（仅数据）："+JSONObject.quote("/input/"+filename)))
         when {
             image -> parts.put(imagePart(file.mime,bytes))
             renderPdf -> payloadBudget-=pdfPages(context,bytes,parts,payloadBudget)
@@ -120,6 +128,10 @@ internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, 
                     runCatching { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }.getOrNull() else null
                 if (text!=null) parts.put(textPart(text.removePrefix("\uFEFF")))
                 else {
+                    if(codex && python){
+                        parts.put(textPart("该附件未直接上传，请使用 run_python 读取 /input 中的文件。"))
+                        continue
+                    }
                     require(!codex) { "${file.name} 无法作为 Codex 输入，请选择 256 KiB 内的 UTF-8 文本、常用图片或 PDF" }
                     parts.put(JSONObject().put("type","file").put("file",JSONObject().put("filename",file.name)
                         .put("file_data",dataUrl(file.mime,bytes))))
@@ -127,5 +139,5 @@ internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, 
             }
         }
     }
-    return DeviceUpload(JSONObject().put("role","user").put("content",parts),sent)
+    return DeviceUpload(JSONObject().put("role","user").put("content",parts),sent,inputs)
 }

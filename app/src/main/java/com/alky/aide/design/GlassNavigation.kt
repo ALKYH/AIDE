@@ -41,6 +41,7 @@ import kotlin.math.ceil
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositing
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -102,7 +103,19 @@ internal fun GlassNavigationLayout(tab: Int, navigate: (Int) -> Unit, modifier: 
     }
     val display=LocalDisplay.current
     val glass=display.style==VisualStyle.GLASS
-    val items=remember {destinations.map {if(it.tab==2)it.copy(label="工作流",icon="workflow") else it}}
+    // Preserve shared tab order and gestures. Android supplies the localized
+    // labels and the workflow icon for the former output tab.
+    val items=remember(LocalConfiguration.current.locales){
+        destinations.map { item ->
+            when(item.tab){
+                0->item.copy(label=uiString(R.string.aide_chat))
+                1->item.copy(label=uiString(R.string.aide_workspace))
+                2->item.copy(label=uiString(R.string.aide_flows),icon="workflow")
+                3->item.copy(label=uiString(R.string.aide_settings))
+                else->item
+            }
+        }
+    }
     val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
     val transfer=clock?.let {motion->remember(motion,items,rtl){DockTransfer(motion,items,rtl)}}
     val height=dockHeight()

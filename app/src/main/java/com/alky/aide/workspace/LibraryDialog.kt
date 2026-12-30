@@ -19,7 +19,7 @@ fun projectPrefs(id:String) = if(id=="default") "studio" else "studio-"+UUID.fro
 
 @Composable
 fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initialPage:String="项目", select:(String)->Unit) {
-    val projects=remember(prefs){(mapOf("default" to "我的项目")+prefs.all.filterKeys {it.startsWith("label.")}
+    val projects=remember(prefs){(mapOf("default" to workLabel("我的项目"))+prefs.all.filterKeys {it.startsWith("label.")}
         .mapKeys {it.key.removePrefix("label.")}.mapValues {it.value.toString()}).toList().sortedBy {it.second}}
     val context=LocalContext.current.applicationContext
     val scope=rememberCoroutineScope()
@@ -47,7 +47,7 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
         scope.launch {
             try{openProject(withContext(Dispatchers.IO){block()})}
             catch(e:CancellationException){throw e}
-            catch(e:Exception){error=e.localizedMessage ?: "打开项目失败"}
+            catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_could_not_open_project)}
             finally{busy=false}
         }
     }
@@ -58,41 +58,45 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
         if(page=="已安装应用"){
             loading=true
             try{apps=withContext(Dispatchers.IO){installedSources(context)}}
-            catch(e:Exception){error=e.localizedMessage.orEmpty()}finally{loading=false}
+            catch(e:Exception){error=e.localizedMessage?.let(::workError).orEmpty()}finally{loading=false}
         }
     }
-    WorkspaceDialog(onDismissRequest={if(!busy)close()},title=page,text={
+    WorkspaceDialog(onDismissRequest={if(!busy)close()},title=workLabel(page),text={
         PanelSwap(page,direction={_,to->if(to=="项目")-1 else 1}){shown->
         LazyColumn(Modifier.fillMaxWidth().heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             when(shown){
                 "项目" -> {
-                    item { MenuRow("plus","新建项目"){if(!busy){page="新建项目";error=""}} }
-                    item { MenuRow("graph","克隆 Git 仓库"){if(!busy){page="克隆 Git 仓库";error=""}} }
-                    item { MenuRow("code","分析已安装应用"){if(!busy){page="已安装应用";error=""}} }
-                    item { MenuRow("file","选择 APK 文件"){if(!busy)picker.launch(arrayOf("*/*"))} }
+                    item { MenuRow("plus",uiString(R.string.work_new_project)){if(!busy){page="新建项目";error=""}} }
+                    item { MenuRow("graph",uiString(R.string.work_clone_git_repository)){if(!busy){page="克隆 Git 仓库";error=""}} }
+                    item { MenuRow("code",uiString(R.string.work_inspect_installed_app)){if(!busy){page="已安装应用";error=""}} }
+                    item { MenuRow("file",uiString(R.string.work_choose_apk)){if(!busy)picker.launch(arrayOf("*/*"))} }
                     item {HorizontalDivider()}
                     items(projects,key={it.first}){(id,title)->WorkbenchButton({openProject(id)},enabled=!busy){
                         Column(Modifier.fillMaxWidth()){
-                            Text(if(id==active)"$title · 当前" else title)
-                            prefs.getString("meta.$id",null)?.let {Text(it,style=MaterialTheme.typography.bodySmall)}
+                            Text(if(id==active)uiString(R.string.work_current, title) else title)
+                            prefs.getString("meta.$id",null)?.let {Text(projectMetadata(it),style=MaterialTheme.typography.bodySmall)}
                         }
                     }}
                 }
                 "新建项目" -> {
-                    item {Field(name,{name=it.take(60)},"新项目名称")}
-                    item {SettingsChoice("项目类型",listOf("通用",deviceLabel,"Kotlin","网页"),template){template=it}}
-                    if(template==deviceLabel)item {SettingsInfo("全局模式","跨目录记录主动修改。对话不绑定项目目录，可从加号添加附件。","files")}
+                    item {Field(name,{name=it.take(60)},uiString(R.string.work_project_name))}
+                    item {
+                    val choices=listOf("通用",deviceLabel,"Kotlin","网页")
+                    val labels=choices.map(::workLabel)
+                    SettingsChoice(uiString(R.string.work_project_type),labels,workLabel(template)){template=choices[labels.indexOf(it)]}
+                }
+                    if(template==deviceLabel)item {SettingsInfo(uiString(R.string.work_global_mode),uiString(R.string.work_track_edits_across_folders_use_to),"files")}
                 }
                 "克隆 Git 仓库" -> {
-                    item {Field(address,{address=it},"HTTPS 仓库地址或 owner/repo")}
-                    if(address.trim().startsWith("git@"))item {Text("将使用对应的 HTTPS 地址克隆",style=MaterialTheme.typography.bodySmall)}
-                    item {Field(branch,{branch=it},"分支（可选）")}
+                    item {Field(address,{address=it},uiString(R.string.work_https_url_or_owner_repo))}
+                    if(address.trim().startsWith("git@"))item {Text(uiString(R.string.work_clones_over_https),style=MaterialTheme.typography.bodySmall)}
+                    item {Field(branch,{branch=it},uiString(R.string.work_branch_optional))}
                 }
                 "已安装应用" -> {
-                    item {Field(filter,{filter=it},"搜索应用名或包名")}
-                    item {ToggleRow("显示系统应用",system){system=it}}
+                    item {Field(filter,{filter=it},uiString(R.string.work_search_by_app_or_package))}
+                    item {ToggleRow(uiString(R.string.work_show_system_apps),system){system=it}}
                     val shown=apps.filter {(system || !it.system) && (it.name.contains(filter,true)||it.pkg.contains(filter,true))}
-                    if(shown.isEmpty())item {Text(if(loading)"正在读取应用…" else "没有匹配的可见应用")}
+                    if(shown.isEmpty())item {Text(if(loading)uiString(R.string.work_loading_apps) else uiString(R.string.work_no_matching_apps))}
                     items(shown,key={it.pkg}){app->
                         WorkbenchButton({open {importApk(context,installed=app.pkg)}},enabled=!busy){
                             Column(Modifier.fillMaxWidth()){Text(app.name);Text(app.pkg,style=MaterialTheme.typography.bodySmall)}
@@ -110,7 +114,7 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
                 open {val remote=repositoryAddress(url)
                     val token=if(remote.host.equals("github.com",true) && remote.port in listOf(-1,443))GitHubConnection(context).read() else ""
                     cloneRemoteProject(context,url,ref,token,progress={cloneProgress=it})}
-            },enabled=!busy && address.isNotBlank(),emphasis=WorkbenchEmphasis.Primary){Text("克隆并打开")}
+            },enabled=!busy && address.isNotBlank(),emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.work_clone_and_open))}
             if(page=="新建项目")WorkbenchButton({
                 val label=name.trim();val kind=template
                 open {if(kind==deviceLabel)createDeviceProject(context,prefs,label) else if(kind=="Kotlin")createKotlinProject(context,label) else UUID.randomUUID().toString().also {id->
@@ -120,7 +124,7 @@ fun LibraryDialog(prefs:SharedPreferences, active:String, close:()->Unit, initia
                         .putString("scheme.selection",if(general)unboundScheme else "android").commit())
                     prefs.edit().putString("label.$id",label).apply()
                 }}
-            },enabled=!busy && name.isNotBlank() && projects.none {it.second==name.trim()},emphasis=WorkbenchEmphasis.Primary){Text("创建项目")}
+            },enabled=!busy && name.isNotBlank() && projects.none {it.second==name.trim()},emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.work_create_project))}
         }
-    },dismissButton={WorkbenchButton({if(page=="项目")close() else {page="项目";error=""}},enabled=!busy){Text(if(page=="项目")"关闭" else "返回")}})
+    },dismissButton={WorkbenchButton({if(page=="项目")close() else {page="项目";error=""}},enabled=!busy){Text(if(page=="项目")uiString(R.string.work_close) else uiString(R.string.work_back))}})
 }

@@ -37,14 +37,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 private data class AttachmentKind(val icon:String,val label:String)
 
 private fun attachmentKind(mime:String,name:String)=when{
-    mime=="folder"->AttachmentKind("files","文件夹 · 本轮只读")
-    mime=="project"->AttachmentKind("file","工作区文件")
-    mime=="selection"->AttachmentKind("code","编辑器选区")
+    mime=="folder"->AttachmentKind("files",uiString(R.string.chat_attach_folder))
+    mime=="project"->AttachmentKind("file",uiString(R.string.chat_attach_workspace))
+    mime=="selection"->AttachmentKind("code",uiString(R.string.chat_selection))
     mime=="application/pdf"->AttachmentKind("file","PDF")
-    mime.startsWith("image/")->AttachmentKind("picture","图片")
-    mime.startsWith("text/")->AttachmentKind("file","文本")
+    mime.startsWith("image/")->AttachmentKind("picture",uiString(R.string.chat_image))
+    mime.startsWith("text/")->AttachmentKind("file",uiString(R.string.chat_plain))
     else->AttachmentKind("file",name.substringAfterLast('.',"").takeIf {it.length in 1..6 && it.all(Char::isLetterOrDigit)}
-        ?.uppercase() ?: "文件")
+        ?.uppercase() ?: uiString(R.string.chat_file))
 }
 
 @Composable private fun AttachmentMark(icon:String,size:Dp,preview:Bitmap?=null){
@@ -62,25 +62,25 @@ private data class DraftAttachment(val key:String,val title:String,val kind:Atta
 @Composable internal fun ChatAttachments(c:ChatControls){
     val colors=MiuixTheme.colorScheme
     PanelExpansion(c.preparingFiles){
-        Text("正在读取附件…",Modifier.padding(horizontal=8.dp,vertical=3.dp),
+        Text(uiString(R.string.chat_attachment_loading),Modifier.padding(horizontal=8.dp,vertical=3.dp),
             style=chatLabel(),color=colors.onSurfaceVariantSummary)
     }
     // Never read documents or decode draft media before attachment review.
     val files=buildList {
         c.folder?.let {folder->
             add(DraftAttachment("folder",folder.name,attachmentKind("folder",folder.name),
-                "移除文件夹附件 "+folder.name,c.removeFolder))
+                uiString(R.string.chat_remove_folder, folder.name),c.removeFolder))
         }
         c.deviceFiles.forEachIndexed {index,entry->
             val occurrence=c.deviceFiles.take(index).count {it.uri==entry.uri}
             add(DraftAttachment("device:$occurrence:"+entry.uri,entry.name,attachmentKind(entry.mime,entry.name),
-                "移除设备附件 "+entry.name){c.removeDevice(entry)})
+                uiString(R.string.chat_remove_device, entry.name)){c.removeDevice(entry)})
         }
         c.attachments.forEach {entry->
             val name=entry.path.substringAfterLast('/')
             val kind=if(entry.label==entry.path)attachmentKind("project",name)
-                else AttachmentKind("code","选区"+entry.label.removePrefix(entry.path))
-            add(DraftAttachment("path:"+entry.path,name,kind,"移除附件 "+entry.label){c.remove(entry)})
+                else AttachmentKind("code",uiString(R.string.chat_selection_range, entry.label.removePrefix(entry.path)))
+            add(DraftAttachment("path:"+entry.path,name,kind,uiString(R.string.chat_remove_attachment, entry.label)){c.remove(entry)})
         }
     }
     ChatSlot(files.takeIf {it.isNotEmpty()}){items->
@@ -95,7 +95,7 @@ private data class DraftAttachment(val key:String,val title:String,val kind:Atta
         }
         BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical=2.dp)){
             val width=(maxWidth-if(items.size>1)26.dp else 0.dp).coerceIn(132.dp,258.dp)
-            LazyRow(Modifier.fillMaxWidth().semantics {contentDescription="已添加的附件"},
+            LazyRow(Modifier.fillMaxWidth().semantics {contentDescription=uiString(R.string.chat_attach_added)},
                 state,horizontalArrangement=Arrangement.spacedBy(7.dp)){
                 items(items,key={it.key}){entry->
                     Box(Modifier.animateItem().widthIn(max=width)){
@@ -156,10 +156,10 @@ private val thumbnailName=Regex("[a-f0-9-]{36}[.]jpg")
     }
     val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="附件详情")
     val action=if(!canExpand)Modifier else Modifier.clickable(role=Role.Button,
-        onClickLabel=if(expanded)"收起附件" else "展开附件"){
+        onClickLabel=if(expanded)uiString(R.string.chat_attach_close) else uiString(R.string.chat_attach_open)){
         expanded=!expanded
         touch?.play(if(expanded)TouchCue.Open else TouchCue.Close)
-    }.semantics {stateDescription=if(expanded)"已展开" else "已收起"}
+    }.semantics {stateDescription=if(expanded)uiString(R.string.chat_expanded) else uiString(R.string.chat_collapsed)}
     Column(Modifier.widthIn(max=276.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(lerp(colors.surfaceContainer,colors.primary,.035f).copy(alpha=.92f))
         .then(action).padding(horizontal=11.dp,vertical=9.dp)){
@@ -178,7 +178,7 @@ private val thumbnailName=Regex("[a-f0-9-]{36}[.]jpg")
         }
         PanelExpansion(expanded && file.bytes>=0){
             Column(Modifier.fillMaxWidth().padding(top=9.dp)){
-                if(thumbnail!=null)Image(thumbnail.asImageBitmap(),"图片预览 "+file.name,
+                if(thumbnail!=null)Image(thumbnail.asImageBitmap(),uiString(R.string.chat_preview_image, file.name),
                     Modifier.fillMaxWidth().heightIn(max=205.dp).clip(RoundedCornerShape(11.dp)),contentScale=ContentScale.Fit)
                 else Text(file.kind+" · "+file.bytes+" B",style=chatLabel(),color=colors.onSurfaceVariantSummary)
             }

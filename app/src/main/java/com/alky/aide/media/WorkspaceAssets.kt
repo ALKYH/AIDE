@@ -31,7 +31,7 @@ internal object WorkspaceAssets {
         return f
     }
 
-    internal fun publish(root:File,path:String,write:(File)->String):String {
+    internal fun publish(root:File,path:String,publisher:WorkspaceFiles?=null,write:(File)->String):String {
         val parts=path.split('/')
         require(path.length in 1..512 && parts.none {it.isBlank() || it=="." || it==".." || it.equals(".git",true)} &&
             path.none {it.isISOControl() || it=='\\'}){"无效的产物路径"}
@@ -51,7 +51,7 @@ internal object WorkspaceAssets {
             require(bytes in 1L..limit){"产物为空或超过 128 MiB"}
             if(Thread.currentThread().isInterrupted)throw InterruptedException()
             verify()
-            Files.move(temp,file.toPath())
+            if(publisher!=null)publisher.publish(path,temp.toFile()) else Files.move(temp,file.toPath())
             return "已创建并核验 $path · $detail · $bytes 字节\n工作区已变化，交付 APK 请在所有文件写入后构建。"
         }finally{Files.deleteIfExists(temp)}
     }
@@ -77,7 +77,7 @@ internal object WorkspaceAssets {
         return normalized
     }
 
-    fun execute(ws:Workspace,name:String,args:JSONObject,stage:File?=null):String=ws.checkoutLock.write {
+    fun execute(ws:Workspace,name:String,args:JSONObject,stage:File?=null,publisher:WorkspaceFiles?=null):String=ws.checkoutLock.write {
         require(name in tools){"不支持的文件工具"}
         check(WorkspaceStorage.prefs(ws.context).getString("root."+ws.projectId,null)==ws.root.path){"工作区位置已改变，请重新打开"}
         fun source(path:String):File{
@@ -104,7 +104,7 @@ internal object WorkspaceAssets {
         if(source==null)require(type in documents){"文档请使用 .docx、.xlsx 或 .pdf"}
         else require((ext in images || ext in videos || ext=="pdf") &&
             type in setOf("jpg","jpeg","png","webp","mp4")){"请提供受支持的媒体类型和输出格式"}
-        publish(stage ?: ws.root,output){temp->
+        publish(stage ?: ws.root,output,publisher){temp->
             val detail=if(source==null){
                 val text=documentText(args.required("content"))
                 val layout=args.optString("layout").trim()

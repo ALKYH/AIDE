@@ -43,19 +43,18 @@ internal class FlowUiTools(
         return checkNotNull(host()?.takeIf {it.visible(thread)}){"请返回工作流对话继续"}
     }
 
-    suspend fun phone(card:String,args:JSONObject,history:String,meter:TurnMeter,checkPermission:()->Boolean):String {
+    suspend fun phone(card:String,args:JSONObject,history:String,meter:TurnMeter,screen:PhoneScreen,checkPermission:()->Boolean):PhoneReceipt {
         val app=ws.context
         if(binding!=SkyBinding.current(app) || !SkyDeviceService.inConversation(app))window()
         check(binding==SkyBinding.current(app) && settings.phoneAccess()!=phoneOff && checkPermission()){"手机操作会话或权限已变化"}
         val receipt=invokePhoneTool(app,timeline,card,args,delegated,PhoneParent(binding,history),
-            false,model.address,model.model,model.backend,meter::record){request->
+            false,model.address,model.model,model.backend,meter::record,screen){request->
             if(!checkNotNull(request.handoff).started){
                 val ui=checkNotNull(host()?.takeIf {it.visible(thread)}){"请回到工作流对话授权手机操作"}
                 ui.phone(request)
             }
         }
-        check(receipt.state=="ok"){receipt.detail}
-        return receipt.detail
+        return receipt
     }
 
     suspend fun install(approve:suspend (String)->Unit,permitted:()->Boolean):String {

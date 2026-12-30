@@ -39,9 +39,9 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     fun data(read:Boolean)=JSONObject().put("project",project).put("type",type).put("view",view.section)
         .put("file",view.path).put("unsaved",view.dirty).put("build",build).put("branch",branch)
         .apply { if(read && view.excerpt.isNotBlank())put("visibleSource",view.excerpt.take(3200)) }
-    fun summary()=listOf(project+" · "+type,view.section+view.path.takeIf {it.isNotBlank()}?.let {" · "+it}.orEmpty()+
-        if(view.dirty)"（未保存）" else "",branch.takeIf {it.isNotBlank()}?.let {"分支 "+it}.orEmpty(),
-        "构建 · "+build.ifBlank {"暂无记录"}).filter {it.isNotBlank()}.joinToString("\n")
+    fun summary()=listOf(project+" · "+offlineLabel(type),offlineLabel(view.section)+view.path.takeIf {it.isNotBlank()}?.let {" · "+it}.orEmpty()+
+        if(view.dirty)" · "+offlineText(R.string.chat_unsaved,"未保存") else "",branch.takeIf {it.isNotBlank()}?.let {offlineText(R.string.chat_workspace_branch,"分支 %1\$s",it)}.orEmpty(),
+        offlineLabel("构建")+" · "+build.ifBlank {offlineText(R.string.chat_no_record,"暂无记录")}).filter {it.isNotBlank()}.joinToString("\n")
 }
 
 @Composable internal fun AssistantPermissions(settings:android.content.SharedPreferences,sandbox:SandboxSession){
@@ -51,9 +51,9 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     val denied=deniedSetting.split(",").filter {it.isNotEmpty()}.toSet()
     SkydiveSettings(sandbox,groups.flatMap {toolGroups[it].orEmpty()}.toSet()-denied)
     ToolGrantSettings(settings)
-    if(sandbox.ready && !sandbox.skydiveEnabled && sandbox.externalPackage==null) SettingsSection("当前沙箱会话"){
-        SettingsSwitch("允许助手观察画面和控件",sandbox.allowInspect){sandbox.allowInspect=it}
-        SettingsSwitch("允许助手操作",sandbox.allowInput){sandbox.allowInput=it}
+    if(sandbox.ready && !sandbox.skydiveEnabled && sandbox.externalPackage==null) SettingsSection(uiString(R.string.chat_sandbox_session)){
+        SettingsSwitch(uiString(R.string.chat_sandbox_inspection),sandbox.allowInspect){sandbox.allowInspect=it}
+        SettingsSwitch(uiString(R.string.chat_sandbox_control),sandbox.allowInput){sandbox.allowInput=it}
     }
 }
 
@@ -63,10 +63,10 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
     val groups=groupSetting.split(",").filter {it in toolGroups}.toSet()
     val denied=deniedSetting.split(",").filter {it.isNotEmpty()}.toSet()
     var expanded by rememberSaveable {mutableStateOf("")}
-    SettingsSection("工具权限"){
+    SettingsSection(uiString(R.string.chat_tool_permissions)){
         toolGroups.forEach { (group,tools)->
             if(phoneTool in tools)return@forEach
-            top.yukonga.miuix.kmp.basic.BasicComponent(title=group,
+            top.yukonga.miuix.kmp.basic.BasicComponent(title=chatLabel(group),
                 summary=tools.count {it !in denied && group in groups}.toString()+" / "+tools.size,
                 onClick={expanded=if(expanded==group)"" else group},
                 endActions={
@@ -74,10 +74,10 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     Spacer(Modifier.width(12.dp))
                     top.yukonga.miuix.kmp.basic.Switch(group in groups,{on->
                         groupSetting=(if(on)groups+group else groups-group).joinToString(",")
-                    },modifier=Modifier.semantics {contentDescription=group+"权限"})
+                    },modifier=Modifier.semantics {contentDescription=uiString(R.string.chat_group_permissions, chatLabel(group))})
                 })
             PanelExpansion(expanded==group){Column {tools.forEach {tool->
-                top.yukonga.miuix.kmp.preference.CheckboxPreference(title=tool,checked=group in groups && tool !in denied,
+                top.yukonga.miuix.kmp.preference.CheckboxPreference(title=reviewTool(tool)?.title?.let(::chatLabel) ?: tool,checked=group in groups && tool !in denied,
                     enabled=group in groups,onCheckedChange={on->
                         deniedSetting=(if(on)denied-tool else denied+tool).joinToString(",")
                     })
@@ -182,7 +182,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                 .then(if(open || !visible)Modifier else Modifier.blockExitingPanel()),settled=settled) {
                 Column(Modifier.fillMaxSize()){
                     val maxDrag=with(density){height.toPx()}
-                    if(!compact)PanelHandle("收起助手面板",Modifier.draggable(
+                    if(!compact)PanelHandle(uiString(R.string.chat_collapse_assistant),Modifier.draggable(
                         state=rememberDraggableState {delta->drag.floatValue=(drag.floatValue+delta).coerceIn(0f,maxDrag)},
                         orientation=Orientation.Vertical,onDragStarted={rebound?.cancel()},onDragStopped={velocity->
                             val dismiss=drag.floatValue>with(density){48.dp.toPx()} || velocity>with(density){680.dp.toPx()}
@@ -194,11 +194,11 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     val location=view.path.trimEnd('/').substringAfterLast('/').ifBlank {view.section}
                     val emptyChat=transcript.isBlank()
                     val detail=if(emptyChat)project+" · "+view.section else
-                        location+if(view.dirty)" · 未保存" else ""
-                    WorkspacePanelHeader("工作区助手",detail.takeUnless {compact},if(compact)null else "assistant"){
+                        location+if(view.dirty)" · "+uiString(R.string.chat_unsaved) else ""
+                    WorkspacePanelHeader(uiString(R.string.chat_workspace_helper),detail.takeUnless {compact},if(compact)null else "assistant"){
                         if(visible && !compact)modelPicker?.invoke()
-                        ActionIcon("expand","查看完整对话"){showFullAfterClose=true;close()}
-                        ActionIcon("close","收起工作区助手"){close()}
+                        ActionIcon("expand",uiString(R.string.chat_full_chat)){showFullAfterClose=true;close()}
+                        ActionIcon("close",uiString(R.string.chat_collapse_helper)){close()}
                     }
                     Box(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
                         val p=reveal.value.part(.18f,.88f).ease()
@@ -210,7 +210,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                             if(empty){
                                 if(!compact)Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
                                     WorkspaceStatusCard(view,location,input.isBlank() && !busy){
-                                        edit("查看工作区状态")
+                                        edit(uiString(R.string.chat_workspace_status))
                                         send()
                                     }
                                 }
@@ -231,13 +231,13 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                         Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
                             horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.CenterVertically){
                             AnimatedVisibility(!busy && context!=null){
-                                ActionIcon("plus","添加上下文与操作",!busy){finishInput();actionsOpen=true}
+                                ActionIcon("plus",uiString(R.string.chat_context_open),!busy){finishInput();actionsOpen=true}
                             }
                             val draft=rememberSpeechDraft(input,{if(it!=input)inputEvents.tryEmit(Unit);edit(it)})
-                            ChatDraftField(draft,"询问当前工作区","询问当前工作区",if(compact)1 else 3,
+                            ChatDraftField(draft,uiString(R.string.chat_ask_workspace),uiString(R.string.chat_ask_workspace),if(compact)1 else 3,
                                 Modifier.weight(1f).onFocusChanged {typing=it.isFocused;if(typing)inputEvents.tryEmit(Unit)}.padding(vertical=14.dp),fill=fill)
                             ChatDictation(draft,project to LocalTimeline.current?.data?.thread,open && visible){
-                                ChatSubmitActions(input,busy,context?.steer,context?.stop,"发送工作区消息",send)
+                                ChatSubmitActions(input,busy,context?.steer,context?.stop,uiString(R.string.chat_send_workspace),send)
                             }
                         }
                     }}
@@ -263,7 +263,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                     open=true
                 },minWidth=48.dp,minHeight=48.dp,
                     containerColor=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary){
-                    Glyph("assistant",24,"工作区助手",tint=tint)
+                    Glyph("assistant",24,uiString(R.string.chat_workspace_helper),tint=tint)
                 }
             }
         }
@@ -273,7 +273,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
 // Show what the assistant will see without replacing a draft from the full chat.
 @Composable private fun WorkspaceStatusCard(view:WorkspaceView,location:String,canAsk:Boolean,ask:()->Unit){
     val colors=MaterialTheme.colorScheme
-    val label=if(canAsk)"查看工作区状态" else "当前工作区"
+    val label=if(canAsk)uiString(R.string.chat_workspace_status) else uiString(R.string.chat_workspace)
     Row(Modifier.padding(horizontal=16.dp).widthIn(max=360.dp).fillMaxWidth()
         .clip(workspaceShape()).background(colors.onSurface.copy(alpha=.065f))
         .then(if(canAsk)Modifier.clickable(onClickLabel=label,onClick=ask) else Modifier)
@@ -290,7 +290,7 @@ internal data class WorkspaceContext(val project:String,val type:String,val view
                 Text(text,style=workspaceMeta(),color=if(canAsk)colors.primary else colors.onSurfaceVariant)
             }
         }
-        if(view.dirty)WorkspaceBadge("未保存")
+        if(view.dirty)WorkspaceBadge(uiString(R.string.chat_unsaved))
         AnimatedVisibility(canAsk,enter=fadeIn(tween(145))+expandHorizontally(panelSpring()),
             exit=fadeOut(tween(100))+shrinkHorizontally(panelDismiss())){
             Glyph("right",18,tint=colors.onSurfaceVariant)

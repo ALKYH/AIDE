@@ -28,33 +28,33 @@ import kotlinx.coroutines.withContext
             if(root !in found && found.size==1)root=found.single()
             roots=found
         }catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.localizedMessage ?: "无法读取工程目录"}
+        catch(e:Exception){error=e.localizedMessage ?: uiString(R.string.chat_gradle_error)}
     }
     val projects=roots.orEmpty()
     val selected=root in projects
     val tasksValid=validRepoTask(build) && validRepoTask(test)
-    WorkspaceDialog(close,"Gradle 任务",text={
+    WorkspaceDialog(close,uiString(R.string.chat_gradle_tasks),text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
             when {
-                error.isNotEmpty()->SettingsInfo("无法读取工程",error,"warning")
+                error.isNotEmpty()->SettingsInfo(uiString(R.string.chat_gradle_read_error),error,"warning")
                 roots==null->top.yukonga.miuix.kmp.basic.LinearProgressIndicator(Modifier.fillMaxWidth())
-                projects.isEmpty()->SettingsInfo("未找到 Gradle 工程","仓库需要包含 settings.gradle 或 settings.gradle.kts。","info")
+                projects.isEmpty()->SettingsInfo(uiString(R.string.chat_gradle_missing),uiString(R.string.chat_gradle_require),"info")
                 else->{
-                    if(projects.size==1)SettingsInfo("工程目录",root.ifEmpty {"仓库根目录"},"files")
+                    if(projects.size==1)SettingsInfo(uiString(R.string.chat_gradle_dir),root.ifEmpty {uiString(R.string.chat_gradle_root)},"files")
                     else {
                         val paths=projects.map {if(it.isEmpty())"." else "./$it"}
-                        val options=if(selected)paths else paths+"请选择目录"
-                        SettingsChoice("工程目录",options,if(selected)paths[projects.indexOf(root)] else options.last(),enabled=idle){path->
+                        val options=if(selected)paths else paths+uiString(R.string.chat_gradle_pick)
+                        SettingsChoice(uiString(R.string.chat_gradle_dir),options,if(selected)paths[projects.indexOf(root)] else options.last(),enabled=idle){path->
                             val index=paths.indexOf(path)
                             if(index>=0)root=projects[index]
                         }
                     }
-                    AideInput(build,{build=it},label="构建任务",hint="assembleDebug",enabled=idle)
-                    AideInput(test,{test=it},label="单元测试任务",hint="testDebugUnitTest",enabled=idle)
+                    AideInput(build,{build=it},label=uiString(R.string.chat_gradle_build),hint="assembleDebug",enabled=idle)
+                    AideInput(test,{test=it},label=uiString(R.string.chat_gradle_test),hint="testDebugUnitTest",enabled=idle)
                     Text(when{
-                        !idle->"当前任务运行中，结束后可修改。"
-                        !tasksValid->"每项填写一个任务名，可带模块路径，如 :app:assembleRelease。"
-                        else->"保存后发送 /build 构建，或发送 /test 测试。"
+                        !idle->uiString(R.string.chat_gradle_busy)
+                        !tasksValid->uiString(R.string.chat_gradle_format)
+                        else->uiString(R.string.chat_gradle_hint)
                     },style=workspaceMeta())
                 }
             }
@@ -69,6 +69,6 @@ import kotlinx.coroutines.withContext
                 }
                 close()
             }
-        },enabled=idle && selected && tasksValid){Text("保存")}
-    },dismissButton={WorkbenchButton(close){Text("取消")}})
+        },enabled=idle && selected && tasksValid){Text(uiString(R.string.chat_save))}
+    },dismissButton={WorkbenchButton(close){Text(uiString(R.string.chat_cancel))}})
 }

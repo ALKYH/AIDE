@@ -8,6 +8,27 @@ import org.junit.Test
 import java.io.StringWriter
 
 class SkydiveTest {
+    @Test fun privateScreenAndCaptureChoicesAreScopedToOneTool(){
+        val route=PhoneRoute()
+        assertEquals(PhoneScreen.Virtual,route.screen)
+        route.approve(PhoneScreen.Main)
+        assertEquals(PhoneScreen.Main,route.screen)
+        assertEquals(PhoneScreen.Virtual,PhoneRoute().screen)
+        for(channel in listOf("Root","Shizuku","无障碍")){
+            assertEquals(PhonePixels.Controls,phonePixels(true,true,channel,true))
+            assertEquals(PhonePixels.Controls,phonePixels(false,false,channel,true))
+            assertEquals(PhonePixels.Window,phonePixels(false,true,channel,true))
+            assertEquals(if(channel=="无障碍")PhonePixels.Projection else PhonePixels.Controls,
+                phonePixels(false,true,channel,false))
+        }
+        for(raw in listOf("已从悬浮窗打断","手机操作已停止","未共享屏幕，任务未启动","尚未完成","本轮已停止 · 锁屏")){
+            val receipt=PhoneReceipt.from(raw)
+            assertEquals("failed",receipt.state)
+            assertTrue(phoneToolPayload(receipt.detail,false).contains("不要重试"))
+        }
+        assertTrue(runCatching {phoneArguments(phoneArgs("查看").put("screen","主屏"))}.isFailure)
+    }
+
     @Test fun plansAreScopedToLiteralQueriesAndCurrentScreens(){
         val clock=SkyTarget("Clock","com.google.android.deskclock",10120).localized(listOf("时钟"))
         val calc=SkyTarget("Calculator","org.fossify.math",10121).localized(listOf("计算器"))
@@ -125,8 +146,8 @@ class SkydiveTest {
     @Test fun phoneToolReceiptsAreConservativeAndExcerptsStayLocal(){
         assertEquals("ok",PhoneReceipt.from("助手 · 已核验").state)
         assertEquals("failed",PhoneReceipt.from("本轮超时，请核对").state)
-        assertEquals("stopped",PhoneReceipt.from("已打断").state)
-        assertEquals("stopped",PhoneReceipt.from("助手 ·  ").state)
+        assertEquals("failed",PhoneReceipt.from("已打断").state)
+        assertEquals("failed",PhoneReceipt.from("助手 ·  ").state)
         assertEquals("操作完成",phoneExcerpt("**操作完成**\n附件：secret.json",80))
         assertEquals("敏感内容已隐藏",phoneExcerpt("验证码 123456",80))
         assertEquals("敏感内容已隐藏",phoneExcerpt("api_key=abc",80))

@@ -11,20 +11,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable internal fun TermuxAccess(context:Context){
     val runtime=TermuxRuntime
     val pack=remember(context){runtime.pack(context)}
     if(pack==null || !runtime.supported(context)){
-        SettingsInfo("内置 Bash 不可用","当前仅支持 ARM64 和 x86_64。可使用完整 Termux 运行命令。")
+        SettingsInfo(uiString(R.string.pref_built_in_bash_unavailable),uiString(R.string.pref_arm64_and_x86_64_only_use))
         return
     }
     val progress by runtime.status.collectAsState()
     val execution by runtime.execution.collectAsState()
     val action=progress
     val installed=remember(action?.busy,action?.label){runtime.installed(context)}
+    val scope=rememberCoroutineScope()
+    var error by remember {mutableStateOf("")}
+    fun manage(operation:RuntimeOperation,uri:Uri?=null){
+        scope.launch {
+            error=""
+            try {RuntimeRegistry.manage(context,RuntimeKind.BASH,operation,uri)}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){error=e.localizedMessage ?: uiString(R.string.pref_runtime_operation_failed)}
+        }
+    }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-        if(uri!=null)runtime.prepare(context,uri)
+        if(uri!=null)manage(RuntimeOperation.Import,uri)
     }
     var confirm by remember {mutableStateOf(false)}
     val bytes=pack.archive.size
@@ -32,38 +44,41 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
     val detail=when {
         execution!=null -> execution.orEmpty()
         action?.busy==true ->action.label
-        installed -> "已就绪 · 支持 Bash 和 Android 系统命令"
+        installed -> uiString(R.string.pref_ready_bash_and_android_commands)
         action!=null -> action.label
-        else -> "首次运行下载约 "+((bytes+1048575)/1048576)+" MiB。无需外部应用。"
+        else -> uiString(R.string.pref_terminal_download_notice, (bytes+1048575)/1048576)
     }
     Column(Modifier.fillMaxWidth()){
-        SettingsInfo(title,detail)
+        SettingsInfo(title,error.ifEmpty {detail})
         if(action?.busy==true){
             SettingsForm {
                 if(action.total>0)LinearProgressIndicator(progress=(action.received.toFloat()/action.total).coerceIn(0f,1f),modifier=Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
-                WorkbenchButton({runtime.cancel()}){Text("取消部署")}
+                WorkbenchButton({runtime.cancel()}){Text(uiString(R.string.pref_cancel_setup))}
             }
-        }else if(installed)SettingsAction("移除运行库","保留终端主目录与项目文件",enabled=execution==null){confirm=true}
+        }else if(installed)SettingsAction(uiString(R.string.pref_remove_runtime),uiString(R.string.pref_keep_the_terminal_home_directory_and),enabled=execution==null){confirm=true}
         else {
             Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                WorkbenchButton({runtime.prepare(context)},emphasis=WorkbenchEmphasis.Primary){Text("下载并部署")}
-                WorkbenchButton({picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}){Text("导入 ZIP")}
+                WorkbenchButton({manage(RuntimeOperation.Install)},emphasis=WorkbenchEmphasis.Primary){Text(uiString(R.string.pref_download_and_install))}
+                WorkbenchButton({
+                    runCatching {picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}
+                        .onFailure {error=uiString(R.string.pref_cannot_open_the_system_file_picker)}
+                }){Text(uiString(R.string.pref_import_zip))}
             }
-            SettingsInfo("离线安装包",pack.archive.name)
+            SettingsInfo(uiString(R.string.pref_offline_package),pack.archive.name)
         }
     }
-    if(confirm)WorkspaceDialog({confirm=false},"移除 Bash 运行库？",text={
-        Text("将清理内置终端的运行库。下次使用时需要重新部署。")
-    },confirmButton={WorkbenchButton({confirm=false;runtime.remove(context)}){Text("移除")}},
-        dismissButton={WorkbenchButton({confirm=false}){Text("取消")}})
+    if(confirm)WorkspaceDialog({confirm=false},uiString(R.string.pref_remove_bash_runtime),text={
+        Text(uiString(R.string.pref_the_built_in_terminal_will_need))
+    },confirmButton={WorkbenchButton({confirm=false;manage(RuntimeOperation.Remove)}){Text(uiString(R.string.pref_remove))}},
+        dismissButton={WorkbenchButton({confirm=false}){Text(uiString(R.string.pref_cancel))}})
 }
 
 @Composable internal fun TermuxInstallation(context:Context){
-    SettingsSection("内置终端"){
+    SettingsSection(uiString(R.string.pref_built_in_terminal)){
         TermuxAccess(context)
-        SettingsInfo("使用范围","以 AIDE 权限在项目目录执行手动命令。使用 pkg、JDK 或 Gradle 构建请配置完整 Termux。")
-        SettingsLink("book","运行库与源码","Termux 官方 bootstrap · Bash GPL 3.0"){
+        SettingsInfo(uiString(R.string.pref_scope),uiString(R.string.pref_commands_run_in_the_project_with))
+        SettingsLink("book",uiString(R.string.pref_runtime_and_source),uiString(R.string.pref_official_termux_bootstrap_bash_gpl_3)){
             val tag=TermuxRuntime.pack(context)?.tag.orEmpty()
             val url="https://github.com/termux/termux-packages/releases/tag/"+Uri.encode(tag)
             runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}

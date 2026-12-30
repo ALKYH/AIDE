@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aide_language">Language</string>
+    <string name="aide_system">System default</string>
+    <string name="aide_current">Selected</string>
+    <string name="aide_wait">Language change unavailable</string>
+    <string name="aide_busy">Save your files and finish the current task first.</string>
+    <string name="aide_workspace">Workspace</string>
+    <string name="aide_flows">Workflows</string>
+    <string name="aide_chat">Chat</string>
+    <string name="aide_settings">Settings</string>
+    <string name="aide_global">Global</string>
+    <string name="aide_project">Project</string>
+    <string name="aide_global_toggle">Switch to global mode</string>
+    <string name="aide_project_toggle">Switch to project mode</string>
+    <string name="aide_workflow">AIDE workflows</string>
+    <string name="aide_share">Add to AIDE chat</string>
+    <string name="aide_scheme">Preview toolchain in AIDE</string>
+    <string name="aide_browser">Research browser</string>
+</resources>

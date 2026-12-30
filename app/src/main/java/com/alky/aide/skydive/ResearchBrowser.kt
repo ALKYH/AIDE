@@ -163,7 +163,7 @@ class ResearchBrowser:ComponentActivity(){
             val theme by pref(prefs,"theme","跟随系统")
             val dark=when(theme){"深色"->true;"浅色"->false;else->isSystemInDarkTheme()}
             AideTheme(prefs,dark){
-                var saved by remember {mutableStateOf(ReaderScreen("资料笔记"))}
+                var saved by remember {mutableStateOf(ReaderScreen(uiString(R.string.chat_note_reader)))}
                 val frame=if(run!=null)run.screen.collectAsState().value else saved
                 var exporting by remember {mutableStateOf(false)}
                 val scope=rememberCoroutineScope()
@@ -174,7 +174,7 @@ class ResearchBrowser:ComponentActivity(){
                             contentResolver.openOutputStream(uri,"wt")!!.use {out->note.inputStream().use {it.copyTo(out)}}
                         }.isSuccess}
                         exporting=false
-                        android.widget.Toast.makeText(this@ResearchBrowser,if(ok)"笔记已导出" else "导出失败",0).show()
+                        android.widget.Toast.makeText(this@ResearchBrowser,if(ok)uiString(R.string.chat_note_exported) else uiString(R.string.chat_note_error),0).show()
                     }
                 }
                 LaunchedEffect(Unit){
@@ -184,7 +184,7 @@ class ResearchBrowser:ComponentActivity(){
                         finish()
                     }else if(note!=null){
                         val html=withContext(Dispatchers.IO){runCatching {note.readText()}.getOrDefault("")}
-                        saved=ReaderScreen(if(html.isEmpty())"笔记已被清理" else "资料笔记","离线阅读",html)
+                        saved=ReaderScreen(if(html.isEmpty())uiString(R.string.chat_note_gone) else uiString(R.string.chat_note_reader),uiString(R.string.chat_note_offline),html)
                     }
                 }
                 fun close(){if(run==null)finish() else run.stop()}
@@ -192,21 +192,21 @@ class ResearchBrowser:ComponentActivity(){
                 Surface(Modifier.fillMaxSize()){
                     Column(Modifier.safeDrawingPadding()){
                         Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                            if(note!=null)WorkbenchButton(::close,emphasis=WorkbenchEmphasis.Quiet){Text("返回")}
+                            if(note!=null)WorkbenchButton(::close,emphasis=WorkbenchEmphasis.Quiet){Text(uiString(R.string.chat_back))}
                             Column(Modifier.weight(1f).padding(horizontal=6.dp)){
-                                Text(frame.stage,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Text(frame.host.ifEmpty {"phone-use · 公开网页"},style=MaterialTheme.typography.labelMedium,
+                                Text(chatLabel(frame.stage),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(frame.host.ifEmpty {uiString(R.string.chat_note_public)},style=MaterialTheme.typography.labelMedium,
                                     color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
-                            if(run!=null)WorkbenchButton(::close,emphasis=WorkbenchEmphasis.Quiet){Text("停止")}
-                            else WorkbenchButton({export.launch("AIDE-资料笔记.html")},enabled=!exporting && frame.html.isNotEmpty()){Text("导出")}
+                            if(run!=null)WorkbenchButton(::close,emphasis=WorkbenchEmphasis.Quiet){Text(uiString(R.string.chat_stop))}
+                            else WorkbenchButton({export.launch(uiString(R.string.chat_note_filename))},enabled=!exporting && frame.html.isNotEmpty()){Text(uiString(R.string.chat_note_export))}
                         }
                         if(run!=null)androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(run!=null && frame.html.isEmpty()){
                             Column(Modifier.fillMaxWidth().padding(24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-                                Text("研究目标",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
+                                Text(uiString(R.string.chat_note_goal),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary)
                                 Text(run.goal,style=MaterialTheme.typography.titleLarge,maxLines=7,overflow=TextOverflow.Ellipsis)
-                                Text("搜索公开网页  ·  阅读原文  ·  核对来源",style=MaterialTheme.typography.bodyMedium,
+                                Text(uiString(R.string.chat_note_summary),style=MaterialTheme.typography.bodyMedium,
                                     color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }else AndroidView(factory={ctx->WebView(ctx).apply {

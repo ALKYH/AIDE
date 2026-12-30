@@ -53,9 +53,9 @@ internal class BrowserTask(val action:BrowserAction,val parent:String,val entry:
     val blocked=submitting || locked || (readFirst && expected==null)
     LaunchedEffect(request){
         if(readFirst)try{
-            expected=withContext(Dispatchers.IO){checkNotNull(files.read(path)){"文件已移动或删除"}}
+            expected=withContext(Dispatchers.IO){checkNotNull(files.read(path)){uiString(R.string.work_file_moved_or_deleted)}}
         }catch(e:CancellationException){throw e}
-        catch(e:Exception){failure=e.localizedMessage ?: "无法核对当前版本，请刷新目录后重试"}
+        catch(e:Exception){failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_cannot_verify_this_version_refresh_the)}
     }
     fun confirm(){
         if(blocked || submitting)return
@@ -64,7 +64,7 @@ internal class BrowserTask(val action:BrowserAction,val parent:String,val entry:
         scope.launch {
             try {
                 withContext(Dispatchers.IO){
-                    if(named)require(deviceName(value.trim()) && files.valid(destination)){"请使用有效的单个名称，不含目录分隔符"}
+                    if(named)require(deviceName(value.trim()) && files.valid(destination)){uiString(R.string.work_enter_a_name_without_path_separators)}
                     when(action){
                         BrowserAction.Create->journal.save(destination,null,byteArrayOf(),DeviceAuthor(tool="新建文件"))
                         BrowserAction.Mkdir->journal.mkdir(destination)
@@ -73,7 +73,7 @@ internal class BrowserTask(val action:BrowserAction,val parent:String,val entry:
                         BrowserAction.Move,BrowserAction.Rename->journal.move(path,destination,checkNotNull(expected),DeviceAuthor(tool=action.title))
                         BrowserAction.Copy->{
                             val source=checkNotNull(expected)
-                            check(source.contentEquals(files.read(path))){"源文件已经改变，请重新选择文件"}
+                            check(source.contentEquals(files.read(path))){uiString(R.string.work_source_changed_select_the_file_again)}
                             journal.save(destination,null,source,DeviceAuthor(tool="复制文件"))
                         }
                         BrowserAction.Forget->files.forget(path)
@@ -87,46 +87,46 @@ internal class BrowserTask(val action:BrowserAction,val parent:String,val entry:
                 }
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
-                failure=e.localizedMessage ?: "操作失败，请检查文件状态与权限"
+                failure=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_check_the_file_and_permissions)
                 touch?.play(TouchCue.Failure)
                 submitting=false
             }
         }
     }
-    WorkspaceDialog(onDismissRequest={if(!submitting)close()},title=action.title,
+    WorkspaceDialog(onDismissRequest={if(!submitting)close()},title=if(action==BrowserAction.Rename)uiString(R.string.work_rename) else workLabel(action.title),
         text={Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-            if(path.isNotEmpty())DetailField("位置",path.deviceLabel(roots),true)
+            if(path.isNotEmpty())DetailField(uiString(R.string.work_location),path.deviceLabel(roots),true)
             when(action){
                 BrowserAction.Info->if(entry!=null){
-                    DetailField("类型",if(entry.directory)"文件夹" else "文件")
-                    if(!entry.directory && entry.size>=0)DetailField("大小",Formatter.formatFileSize(files.ws.context,entry.size)+" · "+entry.size+" B")
-                    if(entry.modified>0)DetailField("修改时间",DateFormat.getDateTimeInstance().format(Date(entry.modified)))
-                    DetailField("访问",when{!entry.available->"不可用";entry.writable->"可读写";else->"只读"})
-                    if(entry.detail.isNotBlank())DetailField("说明",entry.detail)
-                    DetailField("工作区路径",path,true)
+                    DetailField(uiString(R.string.work_type),if(entry.directory)uiString(R.string.work_folder) else uiString(R.string.work_files_tab))
+                    if(!entry.directory && entry.size>=0)DetailField(uiString(R.string.work_size),Formatter.formatFileSize(files.ws.context,entry.size)+" · "+entry.size+" B")
+                    if(entry.modified>0)DetailField(uiString(R.string.work_modified),DateFormat.getDateTimeInstance().format(Date(entry.modified)))
+                    DetailField(uiString(R.string.work_access),when{!entry.available->uiString(R.string.work_unavailable);entry.writable->uiString(R.string.work_read_and_write);else->uiString(R.string.work_read_only_badge)})
+                    if(entry.detail.isNotBlank())DetailField(uiString(R.string.work_description_label),workDeviceDetail(entry.detail))
+                    DetailField(uiString(R.string.work_workspace_path),path,true)
                 }
-                BrowserAction.Delete->Text(if(entry?.directory==true)"仅可删除空文件夹。确认删除？" else "确认删除此文件？删除记录将保存在项目变更中。")
-                BrowserAction.Forget->Text("从本项目移除此位置。已有记录会保留，后续读写和撤销需要重新授权。")
+                BrowserAction.Delete->Text(if(entry?.directory==true)uiString(R.string.work_delete_this_folder_it_must_be) else uiString(R.string.work_delete_this_file_the_deletion_will))
+                BrowserAction.Forget->Text(uiString(R.string.work_remove_this_location_from_the_project))
                 else->{
-                    if(action!=BrowserAction.Rename)DetailField("目标目录",request.parent.deviceLabel(roots),true)
-                    AideInput(value,{value=it;failure=""},label=if(action==BrowserAction.Mkdir)"文件夹名称" else "文件名称",
+                    if(action!=BrowserAction.Rename)DetailField(uiString(R.string.work_destination_folder),request.parent.deviceLabel(roots),true)
+                    AideInput(value,{value=it;failure=""},label=if(action==BrowserAction.Mkdir)uiString(R.string.work_folder_name) else uiString(R.string.work_file_name),
                         enabled=!submitting && (!readFirst || expected!=null),clearable=true)
-                    if(readFirst && expected==null && failure.isBlank())Text("正在核对当前版本…",style=MaterialTheme.typography.bodySmall)
+                    if(readFirst && expected==null && failure.isBlank())Text(uiString(R.string.work_checking_version),style=MaterialTheme.typography.bodySmall)
                 }
             }
             if(failure.isNotEmpty())Text(failure,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)
         }},
         confirmButton={
-            if(action==BrowserAction.Info)WorkbenchButton(close){Text("关闭")}
+            if(action==BrowserAction.Info)WorkbenchButton(close){Text(uiString(R.string.work_close))}
             else WorkbenchButton(::confirm,enabled=!blocked && (!named || value.isNotBlank() && destination!=path)){
-                Text(if(submitting)"处理中…" else when(action){
-                    BrowserAction.Delete->"删除"
-                    BrowserAction.Forget->"移除"
-                    BrowserAction.Copy->"复制"
-                    BrowserAction.Move->"移动"
-                    else->"确定"
+                Text(if(submitting)uiString(R.string.work_working) else when(action){
+                    BrowserAction.Delete->uiString(R.string.work_delete)
+                    BrowserAction.Forget->uiString(R.string.work_remove)
+                    BrowserAction.Copy->uiString(R.string.work_copy)
+                    BrowserAction.Move->uiString(R.string.work_move)
+                    else->uiString(R.string.work_ok)
                 })
             }
         },
-        dismissButton={if(action!=BrowserAction.Info)WorkbenchButton(close,enabled=!submitting){Text("取消")}})
+        dismissButton={if(action!=BrowserAction.Info)WorkbenchButton(close,enabled=!submitting){Text(uiString(R.string.work_cancel))}})
 }

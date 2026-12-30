@@ -86,16 +86,16 @@ private fun Modifier.fileArrival(clock:State<Float>?,start:Float,end:Float,lift:
                     color=colors.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
                 androidx.compose.animation.AnimatedVisibility(dirty){
                     Spacer(Modifier.padding(start=6.dp).size(6.dp).background(colors.primary,RoundedCornerShape(50))
-                        .semantics {contentDescription="未保存"})
+                        .semantics {contentDescription=uiString(R.string.work_unsaved)})
                 }
             }
             val parent=path.substringBeforeLast('/',"")
             if(parent.isNotBlank())Text(parent,style=workspaceMeta(),color=colors.onSurfaceVariant,maxLines=1,
                 overflow=TextOverflow.StartEllipsis)
         }
-        if(ask!=null)ActionIcon("skill","问助手",onClick=ask)
-        ActionIcon("search","查找与替换"){command("查找与替换")}
-        ActionIcon("save","保存文件",dirty){command("保存文件")}
+        if(ask!=null)ActionIcon("skill",uiString(R.string.work_ask_assistant),onClick=ask)
+        ActionIcon("search",uiString(R.string.work_find_and_replace)){command("查找与替换")}
+        ActionIcon("save",uiString(R.string.work_save_file),dirty){command("保存文件")}
     }
     HorizontalDivider(Modifier.padding(horizontal=12.dp),color=colors.onSurface.copy(alpha=.075f))
 }
@@ -123,7 +123,7 @@ private fun Modifier.fileArrival(clock:State<Float>?,start:Float,end:Float,lift:
         feedback={touch?.play(if(it)TouchCue.On else TouchCue.Off)},
         suggestionBar={ghost,accept,ignore->selectionBar();InlineActions(ghost,accept,ignore)},
         shortcuts = { adjust ->
-            Modifier.onPreviewKeyEvent { event->
+            Modifier.semantics {contentDescription=uiString(R.string.work_code_editor)}.onPreviewKeyEvent { event->
                 if(event.type!=KeyEventType.KeyDown || event.isAltPressed || event.isMetaPressed)return@onPreviewKeyEvent false
                 if(event.key==Key.Tab && !event.isCtrlPressed){
                     adjust(event.isShiftPressed)
@@ -183,7 +183,7 @@ private fun Modifier.fileArrival(clock:State<Float>?,start:Float,end:Float,lift:
             .clip(workspaceShape()).background(workspacePaper())){
             val width=maxWidth
             Row(Modifier.horizontalScroll(rememberScrollState()).widthIn(min=width),verticalAlignment=Alignment.CenterVertically){
-                val target=if(command!=null)Modifier.clickable(onClickLabel="跳至行"){command("跳至行")} else Modifier
+                val target=if(command!=null)Modifier.clickable(onClickLabel=uiString(R.string.work_go_to_line)){command("跳至行")} else Modifier
                 val stacked=width<144.dp+with(density){(position.length*7.4f).sp.toDp()}+24.dp
                 Box(target.heightIn(min=48.dp).padding(horizontal=if(stacked)10.dp else 12.dp),contentAlignment=Alignment.CenterStart){
                     Text(if(stacked)position.replace("   ","\n") else position,Modifier.fileArrival(arrival,0f,.76f,4.dp),
@@ -191,9 +191,9 @@ private fun Modifier.fileArrival(clock:State<Float>?,start:Float,end:Float,lift:
                         color=if(command!=null)accent else ink)
                 }
                 Spacer(Modifier.weight(1f))
-                if(command==null && askSelection!=null)ActionIcon("skill","问助手",onClick=askSelection)
+                if(command==null && askSelection!=null)ActionIcon("skill",uiString(R.string.work_ask_assistant),onClick=askSelection)
                 actions()
-                ActionIcon("indent","增加缩进"){insertIndent()}
+                ActionIcon("indent",uiString(R.string.work_indent)){insertIndent()}
             }
         }
     }

@@ -69,30 +69,30 @@ private const val speechPage="语音识别"
     val bundled=remember(context){codexPackaged(context)}
     val local=current==offlineModel || current.isBlank() || url.isBlank()
     SettingsCard {
-        RadioButtonPreference(title=offlineModel,summary="离线运行内置指令，查看文件、生成报告或运行 Python。无需密钥。",
+        RadioButtonPreference(title=prefLabel(offlineModel),summary=uiString(R.string.pref_browse_files_create_reports_or_run),
             selected=local,onClick={current=offlineModel})
     }
-    SettingsSection("在线模型") {
+    SettingsSection(uiString(R.string.pref_online_model)) {
         ModelEngine.entries.forEach { option ->
             val active=!local && engine==option.name
             val support=when {
-                option==ModelEngine.Native -> "Chat Completions · 内置，无需下载引擎"
-                bundled -> "Responses · 内置 Rust 引擎"
-                pack==null -> "当前架构暂无可用的 Codex 引擎包"
-                CodexRuntime.installed(context,pack) -> "Responses · Rust 引擎已安装"
-                else -> "Responses · 首次连接需下载约 ${pack.archive.size/1048576} MiB"
+                option==ModelEngine.Native -> uiString(R.string.pref_chat_completions_built_in)
+                bundled -> uiString(R.string.pref_responses_built_in_rust_engine)
+                pack==null -> uiString(R.string.pref_codex_is_unavailable_for_this_architecture)
+                CodexRuntime.installed(context,pack) -> uiString(R.string.pref_responses_rust_engine_installed)
+                else -> uiString(R.string.pref_responses_about_mib_on_first_use, pack.archive.size/1048576)
             }
             RadioButtonPreference(title=option.title,selected=active,
-                summary=if(active)"$current · 点击编辑连接" else support,
+                summary=if(active)uiString(R.string.pref_edit_connection, current) else support,
                 enabled=option==ModelEngine.Native || bundled || pack!=null,
                 onClick={open(option.title)})
         }
     }
-    GuideNote("lock","选择在线引擎后填写 HTTPS 地址、密钥和模型 ID。请求会发给所选服务，可能产生费用。")
+    GuideNote("lock",uiString(R.string.pref_enter_an_https_endpoint_key_and))
     var suggest by pref(settings,"chatSuggestions","开")
     PanelExpansion(!local) {
         SettingsCard {
-            SettingsSwitch("输入联想",suggest=="开",summary="将短草稿和最近对话片段发送给模型，生成灰字建议。") {
+            SettingsSwitch(uiString(R.string.pref_input_suggestions),suggest=="开",summary=uiString(R.string.pref_send_short_drafts_and_recent_chat)) {
                 suggest=if(it)"开" else "关"
             }
         }
@@ -100,27 +100,27 @@ private const val speechPage="语音识别"
 }
 
 @Composable internal fun GuideAssistant(settings: SharedPreferences, knowledge: KnowledgeStore, open: (String) -> Unit) {
-    GuideLibrary(knowledge.skills,"自定义技能","按用途匹配，或输入 /名称 调用。",
-        "允许助手维护技能","skill","创建或导入技能") { open(skillsPage) }
-    GuideLibrary(knowledge.memory,"持久记忆","跨对话引用偏好。自动整理可保存你明确表达的长期偏好。",
-        "自动整理记忆","book","查看与编辑记忆") { open(memoryPage) }
+    GuideLibrary(knowledge.skills,uiString(R.string.pref_custom_skills),uiString(R.string.pref_match_automatically_or_type_name),
+        uiString(R.string.pref_let_the_assistant_manage_skills),"skill",uiString(R.string.pref_create_or_import_skills)) { open(skillsPage) }
+    GuideLibrary(knowledge.memory,uiString(R.string.pref_long_term_memory),uiString(R.string.pref_use_preferences_across_chats_auto_save),
+        uiString(R.string.pref_manage_memory_automatically),"book",uiString(R.string.pref_view_and_edit_memories)) { open(memoryPage) }
     var trace by pref(settings,"trace","开")
     SettingsCard {
-        SettingsSwitch("显示工具记录",trace=="开") {
+        SettingsSwitch(uiString(R.string.pref_show_tool_history),trace=="开") {
             trace=if(it)"开" else "关"
         }
     }
     val model by pref(settings,"model","")
     val selected by pref(settings,"chatModel",model.ifBlank {offlineModel})
-    if(selected==offlineModel) GuideNote("info","接入在线模型后，技能和记忆才会参与对话。")
+    if(selected==offlineModel) GuideNote("info",uiString(R.string.pref_connect_an_online_model_to_use))
 }
 
 @Composable internal fun GuideWorkspace(ws: Workspace, settings: SharedPreferences, open: (String) -> Unit) {
     StorageSettings(ws,canMove=false,newProjectsOnly=true)
     SettingsCard {
-        SettingsLink("code","编辑器","字号、缩进和行内补全") { open("编辑器") }
+        SettingsLink("code",uiString(R.string.pref_editor),uiString(R.string.pref_font_size_indentation_and_inline_completion)) { open("编辑器") }
         ExecutionAccessPicker(settingsPage=true,persistentOnly=true)
-        SettingsLink("device","手机操作 · phone-use","${settings.phoneAccess()} · 无障碍与悬浮窗") {
+        SettingsLink("device",uiString(R.string.pref_phone_use),uiString(R.string.pref_main_and_virtual_displays, prefLabel(settings.phoneAccess()))) {
             open(phonePage)
         }
     }
@@ -144,8 +144,8 @@ private const val speechPage="语音识别"
         alerts=if(ok)"开" else "关"
     }
     SettingsCard {
-        SettingsSwitch("任务通知",alerts=="开" && allowed,
-            summary=if(allowed)"后台任务完成、失败或需要确认时提醒。" else "未获系统授权，开启后可接收任务提醒。") { on ->
+        SettingsSwitch(uiString(R.string.pref_task_notifications),alerts=="开" && allowed,
+            summary=if(allowed)uiString(R.string.pref_get_notified_when_tasks_finish_fail) else uiString(R.string.pref_allow_notifications_to_receive_task_alerts_225)) { on ->
             when {
                 !on -> alerts="关"
                 allowed -> alerts="开"
@@ -173,16 +173,16 @@ private const val speechPage="语音识别"
     }
     val runtime=when {
         pythonVersion!=null && engine!="MicroPython" -> "CPython $pythonVersion"
-        engine=="CPython" -> "请先安装 CPython"
-        else -> "内置 MicroPython"
+        engine=="CPython" -> uiString(R.string.pref_install_cpython_first)
+        else -> uiString(R.string.pref_built_in_micropython)
     }
     SettingsCard {
         PythonPermission(settings)
-        SettingsSwitch("跨次保留虚拟文件",persist=="开") {
+        SettingsSwitch(uiString(R.string.pref_keep_virtual_files_between_runs),persist=="开") {
             persist=if(it)"开" else "关"
         }
-        SettingsLink("code","Python 扩展","$runtime · 扩展库与项目工具") { open(pythonExtensionsPage) }
-        SettingsLink("term",terminalPage,"Bash、Termux 和安装权限") { open(terminalPage) }
+        SettingsLink("code",uiString(R.string.pref_python_extensions),uiString(R.string.pref_libraries_and_project_tools, runtime)) { open(pythonExtensionsPage) }
+        SettingsLink("term",prefLabel(terminalPage),uiString(R.string.pref_bash_termux_and_installation_access)) { open(terminalPage) }
     }
     val project=ws.preferences
     val catalog by pref(project,"scheme.catalog","[]")
@@ -193,9 +193,9 @@ private const val speechPage="语音识别"
         val schemes=remember(catalog){runCatching {schemeCatalog(catalog)}.getOrDefault(builtinSchemes)}
         val selected=schemes.firstOrNull { it.id==saved }
         SettingsCard {
-            SettingsChoice("项目工具链",listOf(unboundTitle)+schemes.map {it.name},selected?.name ?: unboundTitle,
+            SettingsChoice(uiString(R.string.pref_project_toolchain),listOf(prefLabel(unboundTitle))+schemes.map {it.name},selected?.name ?: prefLabel(unboundTitle),
                 summary=when {
-                    job.isNotEmpty() -> "运行结束后可在对话中切换"
+                    job.isNotEmpty() -> uiString(R.string.pref_switch_in_chat_after_the_run)
                     selected==null -> null
                     else -> selected.engine.title
                 },enabled=job.isEmpty()) { label ->
@@ -203,10 +203,10 @@ private const val speechPage="语音识别"
                 if(project.getString("scheme.job","").isNullOrBlank())
                     project.edit().putString("scheme.selection",id).apply()
             }
-            SettingsLink("skill","生成你的工具链","完成引导，用在线模型设计方案。",
+            SettingsLink("skill",uiString(R.string.pref_generate_your_toolchain),uiString(R.string.pref_finish_setup_to_design_a_toolchain),
                 enabled=job.isEmpty(),open=generate)
         }
-    } else GuideNote("info","在源码项目中可选择或生成构建工具链。")
+    } else GuideNote("info",uiString(R.string.pref_select_or_generate_a_build_toolchain))
 }
 
 @Composable private fun GuideTerminal(ws: Workspace) {
@@ -219,11 +219,11 @@ private const val speechPage="语音识别"
         onPauseOrDispose {}
     }
     SettingsCard {
-        SettingsLink("release","安装项目 APK",if(allowed)"已允许调用系统安装器" else "仅在安装应用时需要",!allowed) {
+        SettingsLink("release",uiString(R.string.pref_install_project_apk),if(allowed)uiString(R.string.pref_system_installer_allowed) else uiString(R.string.pref_only_needed_to_install_apps),!allowed) {
             host.openGuideSettings(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+host.packageName)))
         }
     }
-    TermuxWizard(ws,sdk,"配置构建工具",requireGrant=true) {
+    TermuxWizard(ws,sdk,uiString(R.string.pref_set_up_build_tools_241),requireGrant=true) {
         scope.launch(Dispatchers.IO){ws.guideCommand(true,sdk)}
     }
 }
@@ -238,6 +238,6 @@ private const val speechPage="语音识别"
 
 private fun Context.openGuideSettings(intent: Intent): Boolean {
     return runCatching { startActivity(intent) }.onFailure {
-        android.widget.Toast.makeText(this,"请在系统设置中手动授权",android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(this,uiString(R.string.pref_grant_access_in_system_settings),android.widget.Toast.LENGTH_SHORT).show()
     }.isSuccess
 }

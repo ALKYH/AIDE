@@ -37,12 +37,12 @@ private const val monitorPageSize=3
     WorkspaceSurface(Modifier.padding(top=4.dp,bottom=6.dp)){
         BasicComponent(
             modifier=Modifier.semantics {
-                if(!empty)stateDescription=if(expanded)"已展开" else "已收起"
+                if(!empty)stateDescription=if(expanded)uiString(R.string.work_expanded) else uiString(R.string.work_collapsed_state)
             },
             insideMargin=PaddingValues(start=WorkbenchGutter,end=2.dp,top=6.dp,bottom=6.dp),
             endActions={
-                ActionIcon("plus","添加监控文件",!busy,add)
-                ActionIcon("chat","选择文件加入对话",!busy && !empty,inject)
+                ActionIcon("plus",uiString(R.string.work_add_tracked_files),!busy,add)
+                ActionIcon("chat",uiString(R.string.work_add_files_to_chat),!busy && !empty,inject)
             },
             onClick=if(empty)null else ({
                 expanded=!expanded
@@ -51,13 +51,13 @@ private const val monitorPageSize=3
         ){
             Column {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                    Text("监控文件",style=workspaceBody(),color=colors.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
+                    Text(uiString(R.string.work_tracked_files),style=workspaceBody(),color=colors.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
                     ChatSwap(paths.size,align=Alignment.Center){WorkspaceBadge(it.toString())}
                     if(!empty)Box(Modifier.graphicsLayer {rotationZ=angle.value}){
                         Glyph("down",16,tint=colors.onSurfaceVariantSummary)
                     }
                 }
-                Text(if(empty)"助手写入后自动收录" else "选择文件加入对话",style=workspaceMeta(),color=colors.onSurfaceVariantSummary,
+                Text(if(empty)uiString(R.string.work_assistant_edits_are_added_automatically) else uiString(R.string.work_add_files_to_chat),style=workspaceMeta(),color=colors.onSurfaceVariantSummary,
                     maxLines=1,overflow=TextOverflow.Ellipsis)
             }
         }
@@ -74,13 +74,13 @@ private const val monitorPageSize=3
                                 BasicComponent(
                                     insideMargin=PaddingValues(start=12.dp,end=2.dp,top=2.dp,bottom=2.dp),
                                     startAction={WorkspaceFileIcon(name,false,Modifier.padding(end=10.dp),compact=true)},
-                                    endActions={ActionIcon("close","移出监控 "+name,!busy){remove(path)}},
+                                    endActions={ActionIcon("close",uiString(R.string.work_stop_tracking)+name,!busy){remove(path)}},
                                     onClick={open(path)}
                                 ){
                                     Column {
                                         Text(name,style=workspaceBody(),color=colors.onSurface,
                                             maxLines=1,overflow=TextOverflow.MiddleEllipsis)
-                                        Text(path.deviceParent().deviceLabel(roots).ifEmpty {"工作区根目录"},
+                                        Text(path.deviceParent().deviceLabel(roots).ifEmpty {uiString(R.string.work_workspace_root)},
                                             style=workspaceMeta(),color=colors.onSurfaceVariantSummary,
                                             maxLines=1,overflow=TextOverflow.MiddleEllipsis)
                                     }
@@ -90,12 +90,12 @@ private const val monitorPageSize=3
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(start=WorkbenchGutter,end=2.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text("移出监控不会删除文件",Modifier.weight(1f).padding(vertical=7.dp),
+                    Text(uiString(R.string.work_removing_a_file_here_keeps_it),Modifier.weight(1f).padding(vertical=7.dp),
                         style=workspaceMeta(),color=colors.onSurfaceVariantSummary)
                     if(lastPage>0){
-                        ActionIcon("back","上一页监控文件",page>0){requestedPage=page-1;touch?.play(TouchCue.Detent)}
+                        ActionIcon("back",uiString(R.string.work_previous_tracked_files),page>0){requestedPage=page-1;touch?.play(TouchCue.Detent)}
                         Text("${page+1} / ${lastPage+1}",style=workspaceMeta(),color=colors.onSurfaceVariantSummary)
-                        ActionIcon("right","下一页监控文件",page<lastPage){requestedPage=page+1;touch?.play(TouchCue.Detent)}
+                        ActionIcon("right",uiString(R.string.work_next_tracked_files),page<lastPage){requestedPage=page+1;touch?.play(TouchCue.Detent)}
                     }
                 }
             }

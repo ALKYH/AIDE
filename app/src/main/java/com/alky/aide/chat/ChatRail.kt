@@ -262,10 +262,10 @@ internal class RailSnapshot(val index:RailIndex,val width:Dp,val density:Float,v
         val handle=if(pinned)bounds.chart else 28.dp
         Box(railBounds.padding(top=if(pinned)bounds.reserve else 0.dp).width(handle)
             .semantics {
-                contentDescription="对话时间线"
+                contentDescription=uiString(R.string.chat_timeline)
                 stateDescription=when {
-                    pinned && selection==null->"对话总览，共 ${index.count} 轮"
-                    else->"第 ${(selection ?: progress)+1} 轮，共 ${index.count} 轮"
+                    pinned && selection==null->uiString(R.string.chat_turn_sum, index.count)
+                    else->uiString(R.string.chat_turn_of, (selection ?: progress)+1, index.count)
                 }
                 progressBarRangeInfo=ProgressBarRangeInfo(progress.toFloat(),0f..(index.count-1).coerceAtLeast(1).toFloat())
                 setProgress {requested->
@@ -274,7 +274,7 @@ internal class RailSnapshot(val index:RailIndex,val width:Dp,val density:Float,v
                     val p=index.point(turn)
                     position=p;seek=p;true
                 }
-                onClick(if(pinned)"收起用量" else "展开用量热力图"){
+                onClick(if(pinned)uiString(R.string.chat_collapse_usage) else uiString(R.string.chat_expand_usage)){
                     if(pinned)close() else {selected=null;position=index.progress(list);pinned=true;touch?.play(TouchCue.Open)}
                     true
                 }

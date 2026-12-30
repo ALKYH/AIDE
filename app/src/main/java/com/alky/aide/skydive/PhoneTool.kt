@@ -10,6 +10,21 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal const val phoneTool="operate_phone"
+
+// Only the reviewer may redirect a call to the primary display. Never accept
+// this decision from model arguments or persist it on a conversation grant.
+internal enum class PhoneScreen(val label:String) {
+    Virtual("虚拟屏"), Main("主屏");
+    companion object {
+        fun preference(value:String?)=if(value==Main.label)Main else Virtual
+    }
+}
+
+internal class PhoneRoute {
+    var screen=PhoneScreen.Virtual
+        private set
+    fun approve(target:PhoneScreen){screen=target}
+}
 internal fun phoneArguments(args:JSONObject):Pair<String,String>{
     require(args.keys().asSequence().all {it=="task" || it=="app"}){"手机任务参数无效"}
     val task=(args.opt("task") as? String)?.trim().orEmpty()
@@ -41,14 +56,19 @@ internal data class PhoneReceipt(val state:String,val detail:String){
     companion object {
         fun from(raw:String):PhoneReceipt {
             val text=raw.removePrefix("助手 · ").trim()
-            val state=when {
-                raw.startsWith("助手 · ") && text.isNotBlank() -> "ok"
-                raw.startsWith("本轮已停止") || raw.startsWith("本轮超时") || raw.startsWith("失败：") -> "failed"
-                else -> "stopped"
-            }
-            return PhoneReceipt(state,text.ifBlank {"手机操作已停止"})
+            if(raw.startsWith("助手 · ") && text.isNotBlank())return PhoneReceipt("ok",text)
+            return failed(text)
+        }
+        fun failed(reason:String):PhoneReceipt {
+            val detail=reason.removePrefix("失败：").removePrefix("本轮已停止 · ").ifBlank {"手机操作已中断"}
+            return PhoneReceipt("failed","手机操作失败 · $detail")
         }
     }
+}
+
+internal fun phoneToolPayload(raw:String,success:Boolean):String {
+    val detail=ResearchFiles.display(raw).take(12000)
+    return if(success)detail else "手机工具未完成。请保留已完成的步骤，不要重试或重放未核实的操作，继续处理其他要求。\n"+detail
 }
 
 private fun CoroutineScope.trackPhone(transfer:PhoneHandoff,timeline:ChatTimeline,card:String)=
@@ -61,21 +81,27 @@ private fun CoroutineScope.trackPhone(transfer:PhoneHandoff,timeline:ChatTimelin
 internal suspend fun invokePhoneTool(context:Context,timeline:ChatTimeline,card:String,
     args:JSONObject,delegated:MutableSet<Pair<String,String>>,parent:PhoneParent,
     explicit:Boolean,endpoint:String,model:String,engine:ModelEngine,
-    meter:(ContextUsage)->Unit,launch:(SkyRequest)->Unit):PhoneReceipt=coroutineScope {
+    meter:(ContextUsage)->Unit,screen:PhoneScreen,launch:(SkyRequest)->Unit):PhoneReceipt=coroutineScope {
     val (task,app)=phoneArguments(args)
     require(delegated.add(task to app)){"该手机任务已经请求过，请使用已有回执，避免重复操作。"}
     check(parent.binding==SkyBinding.current(context)){"当前对话已切换"}
-    val transfer=PhoneHandoff(app,parent,explicit,meter,card)
+    val transfer=PhoneHandoff(app,parent,explicit,meter,card,screen)
     val request=SkyRequest(task,transfer)
     val progress=trackPhone(transfer,timeline,card)
     try {
         // Register the handoff before publishing work. A fast local response can
         // arrive before the next Compose frame.
+        SkyDeviceService.prepareScreen(context,screen)
         transfer.started=SkyDeviceService.submitChat(context,request,endpoint,model,engine)
         if(!transfer.started && SkyDeviceService.inConversation(context))
-            return@coroutineScope PhoneReceipt("stopped","当前手机操作尚未结束")
+            return@coroutineScope PhoneReceipt.failed("当前手机操作尚未结束")
         launch(request)
         PhoneReceipt.from(transfer.result.await())
+    }catch(e:CancellationException){
+        // Cancelling the worker is a tool error. Cancelling the parent must
+        // still stop the turn and propagate to the device service.
+        currentCoroutineContext().ensureActive()
+        PhoneReceipt.failed("手机操作已中断")
     }finally{
         progress.cancel()
         transfer.result.cancel()

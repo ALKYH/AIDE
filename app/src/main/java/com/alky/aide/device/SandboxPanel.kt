@@ -19,23 +19,23 @@ internal fun SandboxPanel(session:SandboxSession,building:Boolean,build:()->Unit
         FloatingPanel(Modifier.widthIn(max=280.dp)){
             Column(Modifier.padding(start=12.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Text("调试沙箱",style=MaterialTheme.typography.titleSmall)
+                    Text(uiString(R.string.extra_sandboxpanel_debug),style=MaterialTheme.typography.titleSmall)
                     Box{
-                        ActionIcon("settings","沙箱选项"){menu=true}
+                        ActionIcon("settings",uiString(R.string.extra_sandboxpanel_options)){menu=true}
                         WorkbenchMenu(menu,{menu=false},listOf(
-                            WorkbenchChoice("全屏打开应用",enabled=session.ready){runCatching {session.fullScreen()}.onFailure {notice=it.message.orEmpty()}},
-                            WorkbenchChoice("重新构建沙箱",enabled=!building,activate=build),
-                            WorkbenchChoice("安装调试包",activate=install)
+                            WorkbenchChoice(uiString(R.string.extra_sandboxpanel_full),enabled=session.ready){runCatching {session.fullScreen()}.onFailure {notice=it.message.orEmpty()}},
+                            WorkbenchChoice(uiString(R.string.extra_sandboxpanel_rebuild),enabled=!building,activate=build),
+                            WorkbenchChoice(uiString(R.string.extra_sandboxpanel_install),activate=install)
                         ),alignEnd=true)
                     }
-                    ActionIcon("close","关闭沙箱"){session.close()}
+                    ActionIcon("close",uiString(R.string.extra_sandboxpanel_close)){session.close()}
                 }
-                Text(if(building)"正在构建沙箱" else notice.ifBlank {session.status},Modifier.padding(end=12.dp,bottom=8.dp),
+                Text(if(building)uiString(R.string.extra_sandboxpanel_building) else notice.ifBlank {session.status},Modifier.padding(end=12.dp,bottom=8.dp),
                     style=MaterialTheme.typography.bodySmall,maxLines=3)
                 if(!building && !session.ready)Row {
-                    if(session.needsInstall)WorkbenchButton(install){Text("安装调试包")}
-                    if(session.status.startsWith("请先构建"))WorkbenchButton(build){Text("构建沙箱")}
-                    else WorkbenchButton({notice="";session.connect()}){Text("重新连接")}
+                    if(session.needsInstall)WorkbenchButton(install){Text(uiString(R.string.extra_sandboxpanel_install))}
+                    if(session.status.startsWith(uiString(R.string.extra_sandboxpanel_required)))WorkbenchButton(build){Text(uiString(R.string.extra_sandboxpanel_build))}
+                    else WorkbenchButton({notice="";session.connect()}){Text(uiString(R.string.extra_sandboxpanel_connect))}
                 }
             }
         }}

@@ -33,6 +33,43 @@ class FlowToolsTest {
         }
     }
 
+    @Test fun pythonReadsSharedFilesAndPublishesThroughRealProjectSnapshots()=project {ws,tools,snapshots->
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("filesystem")=="yes")
+        val settings=ws.context.getSharedPreferences("studio",0)
+        val which=InstrumentationRegistry.getArguments().getString("engine") ?: "CPython"
+        settings.edit().putString("pythonEngine",which).putString("pythonTimeout","30").commit()
+        val engine=AgentPython(ws.context,ws.projectId)
+        ws.write("data/表.txt","before")
+        val origins=mapOf("表.txt" to " + shared".toByteArray())
+        fun access(review:suspend (String,JSONObject,String)->Boolean)=PythonWorkspace(ws,origins,
+            author=DeviceAuthor(tools.thread,tools.turn),snapshots=snapshots,approve=review)
+        val fs=access {_,_,_->true}
+        val result=fs.run(engine,"""
+            import os, sys
+            print(sys.implementation.name)
+            print(os.listdir('/input'))
+            with open('data/表.txt') as f: value=f.read()
+            with open('/input/表.txt') as f: value+=f.read()
+            with open('data/表.txt','w') as f: f.write(value)
+            with open('raw.bin','wb') as f: f.write(bytes([0,1,255]))
+        """.trimIndent())
+        assertTrue(result,result.contains(which.lowercase()))
+        assertEquals("before + shared",ws.readSource("data/表.txt"))
+        assertArrayEquals(byteArrayOf(0,1,-1),ws.file("raw.bin").readBytes())
+        assertTrue(fs.run(engine,"print(open('data/表.txt').read())").contains("before + shared"))
+        val dynamic=fs.run(engine,"import os\nfor name in os.listdir('data'):\n print(open('data/'+name).read())")
+        assertTrue(dynamic,dynamic.contains("before + shared"))
+        val denied=access {op,_,_->op!="write_file"}
+        assertTrue(runCatching {denied.run(engine,"open('no.txt','w').write('no')")}.isFailure)
+        assertFalse(ws.file("no.txt").exists())
+        assertTrue(runCatching {fs.run(engine,"open('no.txt','w').write('no')\nraise ValueError()")}.isFailure)
+        assertFalse(ws.file("no.txt").exists())
+        val conflict=access {op,_,_->if(op=="write_file")ws.write("data/表.txt","external");true}
+        assertTrue(runCatching {conflict.run(engine,"with open('data/表.txt','w') as f: f.write('late')")}.isFailure)
+        assertEquals("external",ws.readSource("data/表.txt"))
+        assertTrue(runCatching {fs.run(engine,"print(open('../secret').read())")}.isFailure)
+    }
+
     private fun path(name:String)=JSONObject().put("path",name)
     private fun edit(name:String,content:String)=path(name).put("content",content)
     private val yes:suspend (JSONObject,String)->Boolean={_,_->true}

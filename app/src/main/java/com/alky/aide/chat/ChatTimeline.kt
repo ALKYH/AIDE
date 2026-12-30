@@ -179,9 +179,11 @@ internal class ChatTimeline(val prefs:SharedPreferences, private val fixedThread
         val record=tool(id)
         if(record.appendPhoneProgress(progress))prefs.edit {putString("call.$id",record.toString())}
     }
-    fun finishCall(id:String,state:String,detail:String,tail:String="",schemeId:String?=null){
+    fun finishCall(id:String,state:String,detail:String,tail:String="",schemeId:String?=null,flowId:String?=null){
+        ToolRegistry.finish(id,state)
         val record=tool(id)
         if(record.optString("state")!="running")return
+        if(flowId!=null && state=="ok")record.put("flowId",flowId)
         if(schemeId!=null && state=="ok")record.put("schemeId",schemeId)
         val output=if(record.optString("name")==phoneTool)record.phoneOutput(detail) else detail
         val brief=if(state=="ok")readReceiptSummary(record.optString("name"),record.optString("arguments"),output) else null

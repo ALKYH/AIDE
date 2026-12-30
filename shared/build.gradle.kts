@@ -22,6 +22,7 @@ kotlin {
     }
 
     sourceSets {
+        commonMain.get().kotlin.srcDir(rootProject.file("engine-core/src/commonMain/kotlin"))
         commonMain.dependencies {
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
             api("org.jetbrains.compose.foundation:foundation:1.12.0")
@@ -35,6 +36,7 @@ kotlin {
         if (providers.gradleProperty("bridgeTest").isPresent) {
             iosTest.get().kotlin.srcDir("src/bridgeTest/kotlin")
         }
+        commonTest.get().kotlin.srcDir(rootProject.file("engine-core/src/commonTest/kotlin"))
         commonTest.dependencies { implementation(kotlin("test")) }
     }
 }

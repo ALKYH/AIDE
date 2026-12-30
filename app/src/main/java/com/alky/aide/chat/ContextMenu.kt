@@ -54,9 +54,9 @@ private data class Entry(val icon:String,val title:String,val detail:String,val 
         touch?.play(if(next==ContextPage.Home)TouchCue.Close else TouchCue.Open)
         page=next
     }
-    WindowBottomSheet(show=show,title=page.title,
+    WindowBottomSheet(show=show,title=chatLabel(page.title),
         startAction=if(page==ContextPage.Home)null else ({
-            ActionIcon("back","返回上下文与操作"){go(ContextPage.Home)}
+            ActionIcon("back",uiString(R.string.chat_back_actions)){go(ContextPage.Home)}
         }),onDismissRequest=close,onDismissFinished={
             // Detach the sheet window before opening either picker.
             val target=pending
@@ -170,7 +170,7 @@ private data class Entry(val icon:String,val title:String,val detail:String,val 
     }.verticalScroll(scroll)
 }
 
-private fun StudioSkill.actionTitle()=if(command=="/kotlin-run")"Kotlin 构建并运行" else name
+private fun StudioSkill.actionTitle()=if(command=="/kotlin-run")uiString(R.string.chat_kotlin_run) else if(custom)name else chatLabel(name)
 private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
 
 @Composable private fun ContextActions(c:ChatControls,page:ContextPage,go:(ContextPage)->Unit,query:String,
@@ -194,15 +194,15 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
             .padding(bottom=if(sheet)8.dp else 0.dp),verticalArrangement=Arrangement.spacedBy(if(sheet)WorkbenchGap else 0.dp)){
             if(shown==ContextPage.Tools){
                 ContextGroup(true){
-                    ContextRow("device","手机操作","打开应用并跨应用执行任务",more=true){close();c.command("/device")}
-                    if(c.codex)ContextRow("code","调试应用","观察或操作已连接的调试应用"){choose("/phone-use")}
+                    ContextRow("device",uiString(R.string.chat_phone),uiString(R.string.chat_phone_hint),more=true){close();c.command("/device")}
+                    if(c.codex)ContextRow("code",uiString(R.string.chat_debug_app),uiString(R.string.chat_debug_hint)){choose("/phone-use")}
                 }
-                if(c.skills.any {it.custom})ContextGroup(true,"自定义技能"){
+                if(c.skills.any {it.custom})ContextGroup(true,uiString(R.string.chat_custom_skills)){
                     c.skills.filter {it.custom}.forEach {item->
                         ContextRow(item.icon,item.name,item.prompt){choose(item.command)}
                     }
                 }
-                if(c.skills.any {!it.custom})ContextGroup(true,if(c.global)"可用工具" else "项目工具"){
+                if(c.skills.any {!it.custom})ContextGroup(true,if(c.global)uiString(R.string.chat_available_tools) else uiString(R.string.chat_project_tools)){
                     c.skills.filterNot {it.custom}.forEach {item->
                         ContextRow(item.actionIcon(),item.actionTitle(),command=item.command){choose(item.command)}
                     }
@@ -210,40 +210,45 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
             }else{
                 val sources=buildList {
                     val used=c.deviceFiles.size
-                    add(Entry("clip","添加附件",if(used==0)"最多 4 个 · 8 MiB" else "已选 $used / $maxChatFiles"){pick(Picker.File)})
-                    if(c.global)add(Entry("files",if(c.folder==null)"添加文件夹" else "更换文件夹","本轮只读"){pick(Picker.Folder)})
-                    else add(Entry("files","项目文件","搜索与引用"){go(ContextPage.Files)})
-                    if(!guide)add(Entry("tools","工具",if(c.global)"手机操作" else "手机与开发"){go(ContextPage.Tools)})
+                    add(Entry("clip",uiString(R.string.chat_add_file),if(used==0)uiString(R.string.chat_attach_capacity) else uiString(R.string.chat_chosen_count, used, maxChatFiles)){pick(Picker.File)})
+                    if(c.global)add(Entry("files",if(c.folder==null)uiString(R.string.chat_add_folder) else uiString(R.string.chat_replace_folder),uiString(R.string.chat_readonly_turn)){pick(Picker.Folder)})
+                    else add(Entry("files",uiString(R.string.chat_project_files),uiString(R.string.chat_find_link)){go(ContextPage.Files)})
+                    if(!guide)add(Entry("tools",uiString(R.string.chat_tools),if(c.global)uiString(R.string.chat_phone) else uiString(R.string.chat_phone_dev)){go(ContextPage.Tools)})
                 }
                 if(sheet)Sources(sources)
                 else sources.forEachIndexed {index,item->
-                    val action=when(index){0->matches("添加附件 设备文件 图片 PDF","上传 attach")
+                    val action=when(index){0->matches(item.title,"添加附件 设备文件 图片 PDF","上传 attach upload image device")
                         1->matches(item.title,"@",if(c.global)"folder" else "files")
                         else->false}
                     ActionMatch(action,item.icon,item.title,item.detail,more=true,click=item.open)
                 }
                 if(c.selectWorkspace!=null || c.currentPath.isNotBlank() || c.selection!=null)ContextGroup(sheet){
-                    if(c.selectWorkspace!=null)ActionMatch(matches("从工作区选择","workspace","@"),"files","从工作区选择",
-                        "跨目录选择多个文本文件",more=true){pick(Picker.Workspace)}
+                    if(c.selectWorkspace!=null)ActionMatch(matches(uiString(R.string.chat_from_workspace),"workspace","@"),"files",uiString(R.string.chat_from_workspace),
+                        uiString(R.string.chat_from_workspace_hint),more=true){pick(Picker.Workspace)}
                     val name=c.currentPath.substringAfterLast('/')
-                    ActionMatch(c.selection!=null && matches("编辑器选区","@"),"code","编辑器选区",name){
+                    ActionMatch(c.selection!=null && matches(uiString(R.string.chat_selection),"@"),"code",uiString(R.string.chat_selection),name){
                         c.selection?.invoke();consume();close()
                     }
-                    ActionMatch(c.currentPath.isNotBlank() && matches("当前文件","@"),"file","当前文件",name){
+                    ActionMatch(c.currentPath.isNotBlank() && matches(uiString(R.string.chat_current_file),"@"),"file",uiString(R.string.chat_current_file),name){
                         c.attach(c.currentPath);consume();close()
                     }
                 }
                 if(!guide){
                     val shortcuts=if(sheet)c.skills.filter {it.command in shortcutIds} else c.skills
-                    if(c.viewScheme!=null || shortcuts.isNotEmpty())ContextGroup(sheet,"常用操作"){
-                        if(c.viewScheme!=null)ActionMatch(matches("生成工具链方案","/scheme"),"tiles","生成工具链方案",more=true){
+                    if(c.workflows?.compose!=null || c.viewScheme!=null || shortcuts.isNotEmpty())ContextGroup(sheet,uiString(R.string.chat_frequent)){
+                        c.workflows?.compose?.let {compose->
+                            ActionMatch(matches(uiString(R.string.chat_create_flow),"/workflow"),"workflow",uiString(R.string.chat_create_flow),uiString(R.string.chat_create_flow_hint)){
+                                consume();close();compose()
+                            }
+                        }
+                        if(c.viewScheme!=null)ActionMatch(matches(uiString(R.string.chat_generate_scheme),"/scheme"),"tiles",uiString(R.string.chat_generate_scheme),more=true){
                             consume();close();c.command("/scheme")
                         }
                         if(!sheet && c.viewScheme!=null){
-                            if(c.repository)ActionMatch(matches("Gradle 任务","/gradle"),"settings","Gradle 任务",command="/gradle"){
+                            if(c.repository)ActionMatch(matches(uiString(R.string.chat_gradle_tasks),"/gradle"),"settings",uiString(R.string.chat_gradle_tasks),command="/gradle"){
                                 consume();close();c.command("/gradle")
                             }
-                            ActionMatch(matches("查看构建产物","/artifacts"),"file","查看构建产物",command="/artifacts"){
+                            ActionMatch(matches(uiString(R.string.chat_view_artifacts),"/artifacts"),"file",uiString(R.string.chat_view_artifacts),command="/artifacts"){
                                 consume();close();c.command("/artifacts")
                             }
                         }
@@ -252,25 +257,25 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                                 item.actionTitle(),detail=if(item.custom)item.prompt else "",command=if(item.custom)"" else item.command){choose(item.command)}
                         }
                     }
-                    ContextGroup(sheet,if(c.reviewable)"对话与审查" else "对话"){
+                    ContextGroup(sheet,if(c.reviewable)uiString(R.string.chat_review_chat) else uiString(R.string.chat_dialog)){
                         if(!sheet){
-                            ActionMatch(matches("手机操作","/device"),"device","手机操作",command="/device"){
+                            ActionMatch(matches(uiString(R.string.chat_phone),"/device"),"device",uiString(R.string.chat_phone),command="/device"){
                                 close();c.command("/device")
                             }
-                            if(c.codex)ActionMatch(matches("Android 调试","/phone-use"),"device","调试应用",command="/phone-use"){choose("/phone-use")}
+                            if(c.codex)ActionMatch(matches(uiString(R.string.chat_android_debug),"/phone-use"),"device",uiString(R.string.chat_debug_app),command="/phone-use"){choose("/phone-use")}
                         }
-                        if(c.allowsQuestions)ActionMatch(matches("澄清需求","/clarify"),"chat","澄清需求",command="/clarify"){choose("/clarify")}
-                        ActionMatch(matches("对话状态","/status"),"info","对话状态",command="/status"){consume();close();c.command("/status")}
-                        ActionMatch(matches("只读计划","/plan"),"book","只读计划",command="/plan"){consume();close();c.command("/plan")}
-                        if(sessionActions && c.goals!=null)ActionMatch(matches("目标模式","/goal"),"skill","目标模式",
-                            "设定目标、预算与完成条件",command="/goal"){consume();close();c.command("/goal")}
-                        if(compact!=null)ActionMatch(matches("压缩上下文","/compact"),"compact","压缩上下文",
-                            "保留对话原文",command="/compact",click=compress)
+                        if(c.allowsQuestions)ActionMatch(matches(uiString(R.string.chat_clarify),"/clarify"),"chat",uiString(R.string.chat_clarify),command="/clarify"){choose("/clarify")}
+                        ActionMatch(matches(uiString(R.string.chat_status),"/status"),"info",uiString(R.string.chat_status),command="/status"){consume();close();c.command("/status")}
+                        ActionMatch(matches(uiString(R.string.chat_plan_only),"/plan"),"book",uiString(R.string.chat_plan_only),command="/plan"){consume();close();c.command("/plan")}
+                        if(sessionActions && c.goals!=null)ActionMatch(matches(uiString(R.string.chat_goal_mode),"/goal"),"skill",uiString(R.string.chat_goal_mode),
+                            uiString(R.string.chat_goal_mode_hint),command="/goal"){consume();close();c.command("/goal")}
+                        if(compact!=null)ActionMatch(matches(uiString(R.string.chat_compact),"/compact"),"compact",uiString(R.string.chat_compact),
+                            uiString(R.string.chat_keep_messages),command="/compact",click=compress)
                         if(c.reviewable){
-                            ActionMatch(matches("审查未提交修改","/review"),"diff","审查未提交修改",command="/review"){choose("/review")}
-                            ActionMatch(matches("仅审查暂存区","/review --staged"),"diff","仅审查暂存区"){choose("/review --staged")}
-                            ActionMatch(matches("仅审查未暂存修改","/review --unstaged"),"diff","仅审查未暂存修改"){choose("/review --unstaged")}
-                            ActionMatch(matches("审查指定提交","/review"),"graph","审查指定提交",more=true){go(ContextPage.Commits)}
+                            ActionMatch(matches(uiString(R.string.chat_review_changes),"/review"),"diff",uiString(R.string.chat_review_changes),command="/review"){choose("/review")}
+                            ActionMatch(matches(uiString(R.string.chat_review_staged),"/review --staged"),"diff",uiString(R.string.chat_review_staged)){choose("/review --staged")}
+                            ActionMatch(matches(uiString(R.string.chat_review_unstaged),"/review --unstaged"),"diff",uiString(R.string.chat_review_unstaged)){choose("/review --unstaged")}
+                            ActionMatch(matches(uiString(R.string.chat_review_commit),"/review"),"graph",uiString(R.string.chat_review_commit),more=true){go(ContextPage.Commits)}
                         }
                     }
                 }
@@ -300,22 +305,22 @@ private fun StudioSkill.actionIcon()=if(command=="/kotlin-run")"play" else icon
                 else c.commits().map {it.id to (it.id.take(8)+" · "+it.title)}).distinctBy {it.first}
             }
         }catch(cancel:CancellationException){throw cancel}
-        catch(e:Exception){error=e.message ?: "无法读取项目"}
+        catch(e:Exception){error=e.message ?: uiString(R.string.chat_project_unreadable)}
     }
     val results=remember(entries,filter){entries.orEmpty().filter {it.second.contains(filter,true)}}
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(WorkbenchGap)){
         Row(verticalAlignment=Alignment.CenterVertically){
-            if(!sheet)ActionIcon("back","返回上下文与操作",onClick=back)
-            Box(Modifier.weight(1f)){Field(filter,{filter=it},"搜索"+page.title)}
+            if(!sheet)ActionIcon("back",uiString(R.string.chat_back_actions),onClick=back)
+            Box(Modifier.weight(1f)){Field(filter,{filter=it},uiString(R.string.chat_action_search, chatLabel(page.title)))}
         }
         ContextGroup(sheet){
             if(results.isEmpty()){
                 val message=when{
                     error.isNotEmpty()->error
-                    entries==null->"正在读取…"
-                    filter.isNotBlank()->"没有匹配的结果"
-                    files->"没有可引用的项目文件"
-                    else->"没有可审查的提交"
+                    entries==null->uiString(R.string.chat_reading)
+                    filter.isNotBlank()->uiString(R.string.chat_no_results)
+                    files->uiString(R.string.chat_no_project_file)
+                    else->uiString(R.string.chat_no_commit)
                 }
                 Text(message,Modifier.padding(16.dp),style=chatBody(),color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
             }else{

@@ -64,7 +64,7 @@ internal fun deviceDate(millis:Long)=if(millis<=0)"" else browserDate.format(
 internal fun String.deviceParent()=substringBeforeLast('/',"")
 internal fun String.deviceLabel(roots:Map<String,String>):String{
     val root=substringBefore('/')
-    return (roots[root] ?: when(root){"home"->"工作目录";"primary"->"内部存储";else->root})+removePrefix(root)
+    return (roots[root] ?: when(root){"home"->uiString(R.string.work_working_folder);"primary"->uiString(R.string.work_internal_storage);else->root})+removePrefix(root)
 }
 
 @Composable internal fun DeviceSection(title:String,detail:String=""){
@@ -84,7 +84,7 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
 
 @Composable internal fun DeviceRetry(title:String,detail:String,retry:()->Unit){
     val colors=MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role=Role.Button,onClickLabel="重试",onClick=retry)
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role=Role.Button,onClickLabel=uiString(R.string.work_retry),onClick=retry)
         .heightIn(min=56.dp).padding(start=12.dp,end=16.dp,top=8.dp,bottom=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         WorkspaceIcon("warning",tint=colors.error)
@@ -107,7 +107,7 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
     fun expand(){menuUsed=true;menu=true;touch?.play(TouchCue.Open)}
     val highlighted=checked ?: selected
     val action=if(checked!=null)Modifier.toggleable(checked,enabled=enabled,role=Role.Checkbox,onValueChange={click()})
-        else Modifier.semantics {if(highlighted)this.selected=true}.combinedClickable(enabled=enabled,onLongClickLabel=if(choices!=null)"条目操作" else null,
+        else Modifier.semantics {if(highlighted)this.selected=true}.combinedClickable(enabled=enabled,onLongClickLabel=if(choices!=null)uiString(R.string.work_item_actions) else null,
             onLongClick=if(choices==null)null else { {expand()} },onClick=click)
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
         .background(if(highlighted)palette.primary.copy(.10f) else Color.Transparent)
@@ -131,7 +131,7 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
         if(checked!=null)Box(Modifier.width(48.dp),contentAlignment=Alignment.Center){
             Checkbox(state=ToggleableState(checked),onClick=null,enabled=enabled,modifier=Modifier.clearAndSetSemantics {})
         } else if(choices!=null)Box{
-            ActionIcon("more","条目操作 "+title){expand()}
+            ActionIcon("more",uiString(R.string.work_actions_for)+title){expand()}
             if(menuUsed)WorkbenchMenu(menu,{menu=false},choices(),alignEnd=true)
         } else if(enabled)Box(Modifier.width(48.dp),contentAlignment=Alignment.Center){Glyph("right",16,tint=palette.onSurfaceVariant)}
     }
@@ -183,7 +183,7 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
     val remembered=remember {mutableMapOf<String,Pair<Int,Int>>()}
     var roots by remember {mutableStateOf(emptyList<DeviceEntry>())}
     val known=remember {mutableStateMapOf<String,Boolean>()}
-    val labels=remember(roots){roots.associate {it.path to it.name}}
+    val labels=remember(roots){roots.associate {it.path to it.displayName()}}
     var pins by pref(ws.preferences,"device.favorites","")
     val favorites=remember(pins){pins.lines().filter {it.isNotBlank()}.distinct()}
     fun pin(path:String){
@@ -206,7 +206,7 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
         error=""
         scope.launch {
             try{work()}catch(e:CancellationException){throw e}
-            catch(e:Exception){error=e.localizedMessage ?: "无法访问该位置"}
+            catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_location_unavailable)}
             finally{waiting=false}
         }
     }
@@ -226,10 +226,10 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
         }
         val request=(initial ?: Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
             Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-        runCatching {grant.launch(request)}.onFailure {error="设备上没有可用的系统文件选择器"}
+        runCatching {grant.launch(request)}.onFailure {error=uiString(R.string.work_no_system_file_picker_available)}
     }
     fun chooseSource(entry:DeviceEntry,action:BrowserAction)=runOperation {
-        val bytes=withContext(Dispatchers.IO){checkNotNull(files.read(entry.path)){"文件已移动或删除"}}
+        val bytes=withContext(Dispatchers.IO){checkNotNull(files.read(entry.path)){uiString(R.string.work_file_moved_or_deleted)}}
         clipboard=BrowserClip(entry,action,bytes)
     }
     val back=rememberBackPreview(!compact && active && task==null && !showRoot){
@@ -260,31 +260,31 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
     LaunchedEffect(files,refresh,revision){
         try{roots=withContext(Dispatchers.IO){files.list("")}}
         catch(e:CancellationException){throw e}
-        catch(e:Exception){error=e.localizedMessage ?: "暂时无法获取存储位置"}
+        catch(e:Exception){error=e.localizedMessage?.let(::workError) ?: uiString(R.string.work_storage_unavailable)}
     }
     Column(modifier.fillMaxSize().backPreview(back)){
         val header:@Composable ()->Unit={
             Row(Modifier.fillMaxWidth().padding(start=if(home)7.dp else 2.dp,end=2.dp,top=2.dp,bottom=2.dp),verticalAlignment=Alignment.CenterVertically){
-                if(!home)ActionIcon("up","上一级目录"){visit(directory.deviceParent())}
+                if(!home)ActionIcon("up",uiString(R.string.work_parent_folder)){visit(directory.deviceParent())}
                 WorkspaceBreadcrumbs(directory,labels,::visit,Modifier.weight(1f))
-                ActionIcon(if(searching)"back" else "search","筛选当前目录"){searching=!searching;query=""}
+                ActionIcon(if(searching)"back" else "search",uiString(R.string.work_filter_folder)){searching=!searching;query=""}
                 if(!selecting)Box{
-                    ActionIcon("plus","新建或添加位置",!locked){menu=true}
+                    ActionIcon("plus",uiString(R.string.work_new_item_or_location),!locked){menu=true}
                     WorkbenchMenu(menu,{menu=false},buildList {
                         if(!home){
-                            add(WorkbenchChoice("新建文件",canCreate){task=BrowserTask(BrowserAction.Create,directory)})
-                            add(WorkbenchChoice("新建文件夹",canCreate){task=BrowserTask(BrowserAction.Mkdir,directory)})
+                            add(WorkbenchChoice(uiString(R.string.work_new_file),canCreate){task=BrowserTask(BrowserAction.Create,directory)})
+                            add(WorkbenchChoice(uiString(R.string.work_new_folder),canCreate){task=BrowserTask(BrowserAction.Mkdir,directory)})
                         }
-                        add(WorkbenchChoice("授权文件夹"){addRoot()})
-                        if(access!=DeviceMode.STANDARD)add(WorkbenchChoice(access.title+" · 浏览根目录"){showRoot=true})
+                        add(WorkbenchChoice(uiString(R.string.work_grant_folder_access)){addRoot()})
+                        if(access!=DeviceMode.STANDARD)add(WorkbenchChoice(access.title+uiString(R.string.work_browse_root)){showRoot=true})
                     },alignEnd=true)
                 }
-                ActionIcon("refresh","刷新目录"){refresh++;error=""}
+                ActionIcon("refresh",uiString(R.string.work_refresh_folder)){refresh++;error=""}
             }
             PanelExpansion(searching){
                 val focus=remember {FocusRequester()}
                 AideInput(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp)
-                    .focusRequester(focus),hint="筛选当前目录",icon="search",clearable=true)
+                    .focusRequester(focus),hint=uiString(R.string.work_filter_folder),icon="search",clearable=true)
                 LaunchedEffect(Unit){if(active)focus.requestFocus()}
             }
         }
@@ -295,14 +295,14 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                     WorkspaceFileIcon(clip.entry.name,false,Modifier.padding(end=10.dp),compact=true)
                     Text(clip.entry.name,Modifier.weight(1f),style=workspaceBody(),maxLines=1,overflow=TextOverflow.MiddleEllipsis)
                     WorkbenchButton({task=BrowserTask(clip.action,directory,clip.entry,clip.bytes)},enabled=canCreate && !locked){
-                        Text(if(clip.action==BrowserAction.Copy)"复制到这里" else "移动到这里")
+                        Text(if(clip.action==BrowserAction.Copy)uiString(R.string.work_copy_here) else uiString(R.string.work_move_here))
                     }
-                    ActionIcon("close","取消文件操作"){clipboard=null}
+                    ActionIcon("close",uiString(R.string.work_cancel_file_operation)){clipboard=null}
                 }
             }
         }
-        if(error.isNotEmpty())DeviceRetry("操作未完成",error){refresh++;error=""}
-        if(waiting)DeviceNotice("正在读取…")
+        if(error.isNotEmpty())DeviceRetry(uiString(R.string.work_action_incomplete),error){refresh++;error=""}
+        if(waiting)DeviceNotice(uiString(R.string.work_reading))
         PanelSwap(directory,Modifier.fillMaxWidth().weight(1f),direction={old,new->if(new.length>old.length)1 else -1},fixedSize=true){path->
             var page by remember(path){mutableStateOf<Listing?>(null)}
             val atHome=path.isEmpty()
@@ -314,10 +314,10 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                         Listing(if(order==0)entries else entries.sortedWith(browseOrder(order)),emptyList())
                     }
                 }catch(e:CancellationException){throw e}
-                catch(e:Exception){Listing(emptyList(),emptyList(),e.localizedMessage ?: "暂时无法访问此目录")}
+                catch(e:Exception){Listing(emptyList(),emptyList(),e.localizedMessage?.let(::workError) ?: uiString(R.string.work_folder_unavailable))}
             }
             val data=page
-            if(data==null)DeviceNotice("正在读取目录…")
+            if(data==null)DeviceNotice(uiString(R.string.work_loading_folder))
             else {
                 val initial=remember {remembered[path]}
                 val list=rememberLazyListState(initial?.first ?: 0, initial?.second ?: 0)
@@ -326,35 +326,35 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                     remembered[path]=list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
                 }}
                 var sortMenu by remember {mutableStateOf(false)}
-                val filtered=remember(query,data){if(query.isEmpty())data.rows else data.rows.filter {it.name.contains(query,true)}}
+                val filtered=remember(query,data){if(query.isEmpty())data.rows else data.rows.filter {it.displayName().contains(query,true)}}
                 LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(top=if(compact)0.dp else WorkbenchGap,bottom=if(compact)6.dp else LocalDockInset.current+64.dp)){
-                    if(data.error!=null)item {DeviceRetry("重新读取目录",data.error){refresh++}}
+                    if(data.error!=null)item {DeviceRetry(uiString(R.string.work_reload_folder),data.error){refresh++}}
                     else {
                         if(!atHome && !compact)item{
                             Row(Modifier.fillMaxWidth().padding(start=12.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
-                                Text(filtered.size.toString()+" 项"+if(canCreate)"" else " · 只读",Modifier.weight(1f),
+                                Text(uiString(R.string.work_item_count, filtered.size)+if(canCreate)"" else uiString(R.string.work_read_only),Modifier.weight(1f),
                                     color=MaterialTheme.colorScheme.onSurfaceVariant,style=workspaceMeta())
                                 Box {
                                     WorkbenchButton({sortMenu=true}){
-                                        Text(orderNames[order],style=workspaceMeta())
+                                        Text(workLabel(orderNames[order]),style=workspaceMeta())
                                         Spacer(Modifier.width(5.dp));Glyph("down",14)
                                     }
                                     WorkbenchMenu(sortMenu,{sortMenu=false},orderNames.mapIndexed {index,name->
-                                        WorkbenchChoice(name,selected=index==order){order=index}
+                                        WorkbenchChoice(workLabel(name),selected=index==order){order=index}
                                     },alignEnd=true)
                                 }
                             }
                         }
                         if(filtered.isEmpty())item {
-                            if(query.isNotBlank())WorkspaceEmpty("search","没有匹配的条目","可尝试更短的名称")
-                            else if(!atHome)WorkspaceEmpty("files","目录为空",when {
-                                selecting->"返回上一级选择其他文件"
-                                canCreate->"点上方加号创建文件或文件夹"
-                                else->"此位置为只读"
+                            if(query.isNotBlank())WorkspaceEmpty("search",uiString(R.string.work_no_matching_items),uiString(R.string.work_try_a_shorter_name))
+                            else if(!atHome)WorkspaceEmpty("files",uiString(R.string.work_empty_folder),when {
+                                selecting->uiString(R.string.work_go_up_to_select_another_file)
+                                canCreate->uiString(R.string.work_tap_to_create_a_file_or)
+                                else->uiString(R.string.work_this_location_is_read_only)
                             })
                         }
                         itemsIndexed(filtered,key={_,it->it.path}){index,entry->
-                            val label=if(entry.directory)"打开文件夹" else "打开编辑器"
+                            val label=if(entry.directory)uiString(R.string.work_open_folder) else uiString(R.string.work_open_editor)
                             val readable=entry.available
                             val editable=!locked && readable && !atHome
                             val managed=entry.path.startsWith("tree-") && atHome
@@ -368,13 +368,13 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                                 else if(selection!=null)selection.toggle(entry.path) else open(entry.path)
                             }
                             val summary=remember(entry){listOfNotNull(
-                                entry.detail.takeIf {it.isNotBlank()},
+                                workDeviceDetail(entry.detail).takeIf {it.isNotBlank()},
                                 if(!entry.directory && entry.size>=0)Formatter.formatFileSize(ws.context,entry.size) else null,
                                 deviceDate(entry.modified).takeIf {it.isNotEmpty()},
                                 when {
                                     !readable && entry.detail.isNotBlank()->null
-                                    !readable->"不可用"
-                                    !entry.writable->"只读"
+                                    !readable->uiString(R.string.work_unavailable)
+                                    !entry.writable->uiString(R.string.work_read_only_badge)
                                     else->null
                                 }
                             ).joinToString(" · ")}
@@ -385,23 +385,23 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                                 entry.directory->"files"
                                 else->"file"
                             }
-                            DeviceRow(icon,entry.name,summary,compact,Modifier.animateItem().workspaceArrival(index+1),
+                            DeviceRow(icon,entry.displayName(),summary,compact,Modifier.animateItem().workspaceArrival(index+1),
                                 selected=!selecting && entry.path==current,enabled=!selecting || readable,
                                 checked=if(readable && !entry.directory)selection?.contains(entry.path) else null,
                                 choices=if(selecting)null else ({
                                     buildList {
                                         add(WorkbenchChoice(label,readable){visitEntry()})
-                                        add(WorkbenchChoice("详细信息"){task=BrowserTask(BrowserAction.Info,path,entry)})
-                                        add(WorkbenchChoice("复制工作区路径"){copyWorkspaceText(ws.context,"工作区路径",entry.path)})
+                                        add(WorkbenchChoice(uiString(R.string.work_details)){task=BrowserTask(BrowserAction.Info,path,entry)})
+                                        add(WorkbenchChoice(uiString(R.string.work_copy_workspace_path)){copyWorkspaceText(ws.context,uiString(R.string.work_workspace_path),entry.path)})
                                         if(!atHome && entry.directory)add(WorkbenchChoice(
-                                            if(entry.path in favorites)"取消收藏" else "收藏文件夹",readable){pin(entry.path)})
-                                        if(managed)add(WorkbenchChoice("移除授权",!locked){task=BrowserTask(BrowserAction.Forget,path,entry)})
+                                            if(entry.path in favorites)uiString(R.string.work_remove_favorite) else uiString(R.string.work_favorite_folder),readable){pin(entry.path)})
+                                        if(managed)add(WorkbenchChoice(uiString(R.string.work_revoke_access),!locked){task=BrowserTask(BrowserAction.Forget,path,entry)})
                                         if(!atHome && !entry.directory){
-                                            add(WorkbenchChoice("复制到…",editable){chooseSource(entry,BrowserAction.Copy)})
-                                            add(WorkbenchChoice("移动到…",editable && entry.deletable){chooseSource(entry,BrowserAction.Move)})
-                                            add(WorkbenchChoice("重命名",editable && entry.deletable && canCreate){task=BrowserTask(BrowserAction.Rename,path,entry)})
+                                            add(WorkbenchChoice(uiString(R.string.work_copy_to),editable){chooseSource(entry,BrowserAction.Copy)})
+                                            add(WorkbenchChoice(uiString(R.string.work_move_to),editable && entry.deletable){chooseSource(entry,BrowserAction.Move)})
+                                            add(WorkbenchChoice(uiString(R.string.work_rename),editable && entry.deletable && canCreate){task=BrowserTask(BrowserAction.Rename,path,entry)})
                                         }
-                                        if(!atHome)add(WorkbenchChoice(if(entry.directory)"删除空目录" else "删除",editable && entry.deletable){
+                                        if(!atHome)add(WorkbenchChoice(if(entry.directory)uiString(R.string.work_delete_empty_folder) else uiString(R.string.work_delete),editable && entry.deletable){
                                             task=BrowserTask(BrowserAction.Delete,path,entry)
                                         })
                                     }
@@ -409,23 +409,23 @@ private data class Listing(val rows:List<DeviceEntry>,val recent:List<DeviceChan
                         }
                         if(atHome && query.isBlank()){
                             if(access!=DeviceMode.STANDARD)item(key="privileged"){
-                                DeviceRow("files",access.title+" · 浏览根目录","只读 · 系统授权范围",compact,
+                                DeviceRow("files",access.title+uiString(R.string.work_browse_root),uiString(R.string.work_read_only_system_access),compact,
                                     Modifier.workspaceArrival(filtered.size+1),enabled=!locked){showRoot=true}
                             }
                             if(!selecting || roots.none {it.available})item(key="grant"){
-                                DeviceRow("plus","授权文件夹",if(selecting)"通过系统选择器添加工作区位置，可在文件页移除"
-                                    else "通过系统文件选择器添加位置",compact,
+                                DeviceRow("plus",uiString(R.string.work_grant_folder_access),if(selecting)uiString(R.string.work_add_a_location_with_the_file)
+                                    else uiString(R.string.work_add_location_via_picker),compact,
                                     Modifier.workspaceArrival(filtered.size+2),enabled=!locked){addRoot()}
                             }
                             if(favorites.isNotEmpty()){
-                                item {DeviceSection("收藏位置")}
+                                item {DeviceSection(uiString(R.string.work_favorites))}
                                 items(favorites,key={"pin-"+it}){favorite->
-                                    DeviceRow("files",favorite.substringAfterLast('/'),"收藏 · "+favorite.deviceParent().deviceLabel(labels),
-                                        compact,choices=if(selecting)null else ({listOf(WorkbenchChoice("取消收藏"){pin(favorite)})})){visit(favorite)}
+                                    DeviceRow("files",favorite.substringAfterLast('/'),uiString(R.string.work_favorite)+favorite.deviceParent().deviceLabel(labels),
+                                        compact,choices=if(selecting)null else ({listOf(WorkbenchChoice(uiString(R.string.work_remove_favorite)){pin(favorite)})})){visit(favorite)}
                                 }
                             }
                             if(data.recent.isNotEmpty()){
-                                item {DeviceSection("最近修改","全局")}
+                                item {DeviceSection(uiString(R.string.work_recently_edited),uiString(R.string.work_global))}
                                 items(data.recent,key={"recent-"+it.id}){record->
                                     DeviceRow("file",record.path.substringAfterLast('/'),deviceDate(record.time)+" · "+record.path.deviceParent().deviceLabel(labels),
                                         compact,selected=record.path==current,checked=selection?.contains(record.path)){

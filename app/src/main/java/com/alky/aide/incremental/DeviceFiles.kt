@@ -1,5 +1,7 @@
 package com.alky.aide
 
+import com.alky.aide.engine.WorkEntry
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -39,7 +41,7 @@ internal fun deviceName(name:String)=name.isNotBlank() && name.length<=255 &&
 
 /** Virtual roots are capabilities, not prefixes that can be joined to arbitrary
  * paths. No device path is passed to Workspace and SAF IDs remain opaque. */
-internal class DeviceFiles(val ws:Workspace){
+internal class DeviceFiles(val ws:Workspace):DocumentSource{
     private val context=ws.context.applicationContext
     private val resolver=context.contentResolver
     private val grants=context.getSharedPreferences("device-trees",Context.MODE_PRIVATE)
@@ -184,12 +186,17 @@ internal class DeviceFiles(val ws:Workspace){
     }
 
     private fun disk(path:String)=DeviceFilesDisk(nativeRoot(path.substringBefore('/')),path)
-    fun list(path:String):List<DeviceEntry>{
+    override fun stat(path:String):WorkEntry?{
+        if(path.isEmpty())return WorkEntry("",true,0,0)
+        val tree=tree(path)
+        return if(tree!=null)tree.stat(path) else disk(path).metadata()
+    }
+    override fun list(path:String):List<DeviceEntry>{
         if(path.isEmpty())return roots()
         return (tree(path)?.list(path) ?: disk(path).list()).sortedWith(order)
     }
 
-    fun read(path:String):ByteArray?{
+    override fun read(path:String):ByteArray?{
         require('/' in path){"请选择文件"}
         val tree=tree(path)
         return if(tree!=null)tree.read(path) else disk(path).read()
@@ -205,6 +212,12 @@ internal class DeviceFiles(val ws:Workspace){
         require('/' in path){"不能修改根目录"}
         val tree=tree(path)
         if(tree!=null)tree.mkdir(path) else disk(path).mkdir()
+    }
+
+    fun checkRemoval(path:String,removals:Set<String>,fresh:Boolean=false){
+        require('/' in path){"不能删除根目录"}
+        check(tree(path)==null){"此提供方无法保证只删除空目录，请在系统文件管理器中操作"}
+        check(fresh || disk(path).onlyContains(removals)){"文件夹已有内容，不能撤销创建"}
     }
 
     fun rmdir(path:String)=synchronized(publishing){

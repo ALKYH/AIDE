@@ -48,6 +48,11 @@ async function runAgentPython() {
         stdin: () => null, stdout: capture, stderr: capture});
     const fs = mp.FS;
     fs.mkdir("/work");
+    fs.mkdir("/input");
+    for (const [index, name] of (request.inputs || []).entries()) {
+        fs.writeFile("/input/" + name, new Uint8Array(await take("input-" + index)));
+    }
+    const original = new Map();
     const hex = Array.from({length: 256}, (_, i) => i.toString(16).padStart(2, "0"));
     function fromHex(s) {
         const bytes = new Uint8Array(s.length / 2);
@@ -67,7 +72,11 @@ async function runAgentPython() {
     for (const entry of request.files) {
         const path = "/work/" + entry.p;
         if (entry.b === undefined) fs.mkdir(path);
-        else fs.writeFile(path, fromHex(entry.b));
+        else {
+            const bytes = fromHex(entry.b);
+            fs.writeFile(path, bytes);
+            if (request.project) original.set(entry.p, bytes);
+        }
     }
     fs.chdir("/work");
     if (!fs.analyzePath("/work/lib").exists) fs.mkdir("/work/lib");
@@ -86,6 +95,11 @@ async function runAgentPython() {
                 save(p + "/");
             } else {
                 if (!fs.isFile(node.mode)) throw new Error("仅普通文件和目录可保存");
+                const before = original.get(p);
+                if (before && before.length === node.size) {
+                    const now = fs.readFile(absolute);
+                    if (before.every((v,i) => v === now[i])) continue;
+                }
                 total += node.size;
                 if (total > request.quota) throw new Error("虚拟文件超过项目配额");
                 files.push({p, b: Array.from(fs.readFile(absolute), n => hex[n]).join("")});
@@ -100,6 +114,9 @@ async function runAgentPython() {
         mp.runPython("import json\nos.environ = json.loads(_aide_env_json)\nos.getenv = os.environ.get\ndel _aide_env_json");
         mp.runPython("sys.path.append('/packages')");
         mp.runPython(request.code);
+        for (const path of original.keys()) {
+            if (!fs.analyzePath("/work/" + path).exists) throw new Error("请使用工作区删除或重命名文件");
+        }
         if (request.persist) save("");
     } catch (reason) {
         error = String(reason).slice(-3000) || "Python 执行失败";

@@ -300,11 +300,18 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             val record=toolRecord(actions.data,id)
                             val state=record.optString("state")
                             when(record.optString("name")){
+                                createFlowTool -> {
+                                    ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
+                                    val flows=phone?.workflows
+                                    if(flows!=null)ChatSlot(record.optString("flowId").takeIf {state=="ok" && it.isNotEmpty()}){flowId->
+                                        ChatFlowReceipt(flowId,flows)
+                                    }
+                                }
                                 publishSchemeTool -> {
                                     ToolActivityCard(id,actions.data,record,actions.pendingCall==id,toolDetails==id,viewport){toggleTool(id)}
                                     ChatSlot(record.optString("schemeId").takeIf {state=="ok" && it.isNotEmpty() && phone?.viewScheme!=null}){schemeId->
                                         WorkbenchButton({phone?.viewScheme?.invoke(schemeId)},emphasis=WorkbenchEmphasis.Secondary){
-                                            Glyph("tiles",16);Spacer(Modifier.width(6.dp));Text("查看方案")
+                                            Glyph("tiles",16);Spacer(Modifier.width(6.dp));Text(uiString(R.string.chat_scheme_view))
                                         }
                                     }
                                 }
@@ -375,7 +382,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             phoneGuide.containsMatchIn(content))
                             rows.firstOrNull {it.role=="你"}?.body?.takeIf {it.isNotBlank()} else null
                         ChatSlot(guide){goal->
-                            MenuRow("device","交给 phone-use 执行"){phone?.command?.invoke("/device "+skyGuidedTask(goal,content))}
+                            MenuRow("device",uiString(R.string.chat_delegate)){phone?.command?.invoke("/device "+skyGuidedTask(goal,content))}
                         }
                     }
                 }
@@ -412,14 +419,14 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                         var expanded by rememberSaveable(id){mutableStateOf(false)}
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Box(Modifier.weight(1f)){
-                                PanelExpansion(unavailable){Text("本轮快照不可用",style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                                PanelExpansion(unavailable){Text(uiString(R.string.chat_snapshot_missing),style=chatLabel(),color=MaterialTheme.colorScheme.onSurfaceVariant)}
                                 ChatSlot(changed.takeIf {!unavailable && it.isNotEmpty()}){files->
                                     val totals=remember(files){files.sumOf {it.added} to files.sumOf {it.deleted}}
                                     val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="变更详情")
                                     WorkbenchButton({expanded=!expanded}){
                                         Glyph("diff",16);Spacer(Modifier.width(6.dp))
                                         ChatSwap(files.size,Modifier.weight(1f,fill=false)){count->
-                                            Text("已修改 $count 个文件",style=chatLabel())
+                                            Text(uiString(R.string.chat_changed, count),style=chatLabel())
                                         }
                                         ChatSwap(totals){(plus,minus)->LineCounts(plus,minus)}
                                         Box(Modifier.graphicsLayer {rotationZ=angle.value}){Glyph("down",14)}
@@ -429,18 +436,18 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
                             AnimatedVisibility(!undone && !actions.busy && actions.fork!=null && actions.data.prefs.contains("codex.turn.$id")){
                                 Box {
                                     var menu by remember {mutableStateOf(false)}
-                                    ActionIcon("more","本轮更多操作"){menu=true}
-                                    WorkbenchMenu(menu,{menu=false},listOf(WorkbenchChoice("从此轮分支"){actions.fork?.invoke(id)}),alignEnd=true)
+                                    ActionIcon("more",uiString(R.string.chat_turn_more)){menu=true}
+                                    WorkbenchMenu(menu,{menu=false},listOf(WorkbenchChoice(uiString(R.string.chat_fork)){actions.fork?.invoke(id)}),alignEnd=true)
                                 }
                             }
                             ChatSwap(undone to unavailable,align=Alignment.CenterEnd){(reverted,failed)->
-                                if(reverted)Text(if(phoneTurn)"文件修改已撤销" else "本轮已撤销",style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                                if(reverted)Text(if(phoneTurn)uiString(R.string.chat_undo_files_done) else uiString(R.string.chat_undo_done),style=top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
                                     color=top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                else if(failed)ActionIcon("refresh","重试读取快照",!actions.busy){retry++}
+                                else if(failed)ActionIcon("refresh",uiString(R.string.chat_snapshot_retry),!actions.busy){retry++}
                                 else if(phoneTurn){
-                                    if(changed.isNotEmpty())ActionIcon("undo","撤销本轮文件修改",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
+                                    if(changed.isNotEmpty())ActionIcon("undo",uiString(R.string.chat_undo_files),!actions.busy && pendingJob.isBlank()){actions.undo(id)}
                                 }
-                                else ActionIcon("undo","撤销本轮",!actions.busy && pendingJob.isBlank()){actions.undo(id)}
+                                else ActionIcon("undo",uiString(R.string.chat_undo),!actions.busy && pendingJob.isBlank()){actions.undo(id)}
                             }
                         }
                         ChatSlot(changed.takeIf {expanded && it.isNotEmpty()}){files->
@@ -476,7 +483,7 @@ internal fun thoughtOwner(rows:List<ConversationRow>,index:Int):Int?{
         exit=fadeOut(tween(125))+scaleOut(tween(155),.85f)){
         Surface(shape=androidx.compose.foundation.shape.CircleShape,
             color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=3.dp){
-            ActionIcon("down","回到底部"){toolDetails=null;follow=true}
+            ActionIcon("down",uiString(R.string.chat_bottom)){toolDetails=null;follow=true}
         }
     }
         }

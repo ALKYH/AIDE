@@ -31,12 +31,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal enum class GuideStep(val label: String, val title: String, val intro: String) {
-    Look("个性化", "你的随身工作区", "写代码、整理文件，和助手一起完成任务。"),
-    Model("模型服务", "选择你的助手", "本地助手无需联网。接入在线模型后，可以让助手规划任务、修改代码和调用工具。"),
-    Assistant("助手偏好", "技能与记忆", "技能与记忆可发给模型，请勿保存敏感信息。"),
-    Workspace("工作区与权限", "划定操作范围", "全局模式可跨目录跟踪助手的文件改动。"),
-    Tools("工具与运行", "准备常用工具", "基础工具已内置，可按需扩展运行环境。");
+internal enum class GuideStep(val label: Int, val title: Int, val intro: Int) {
+    Look(R.string.pref_personalization, R.string.pref_your_mobile_workspace, R.string.pref_code_organize_files_and_work_with),
+    Model(R.string.pref_model_services, R.string.pref_choose_an_assistant, R.string.pref_use_the_local_assistant_offline_or),
+    Assistant(R.string.pref_assistant_preferences, R.string.pref_skills_and_memory, R.string.pref_skills_and_memories_may_be_sent),
+    Workspace(R.string.pref_workspace_and_permissions, R.string.pref_choose_where_to_work, R.string.pref_global_mode_tracks_file_edits_across),
+    Tools(R.string.pref_tools_and_runtimes, R.string.pref_set_up_tools, R.string.pref_start_with_built_in_tools_and);
 
     companion object {
         fun resume(guide: SharedPreferences): GuideStep {
@@ -110,10 +110,10 @@ internal enum class GuideStep(val label: String, val title: String, val intro: S
                             Row(Modifier.fillMaxWidth().padding(start=22.dp,end=14.dp).heightIn(min=56.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 if(first) AideWordmark(logoModifier.size(86.dp,25.dp))
-                                else Text("设置引导", style=MaterialTheme.typography.titleMedium)
+                                else Text(uiString(R.string.pref_setup_guide), style=MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.weight(1f))
                                 WorkbenchButton({leave()},emphasis=WorkbenchEmphasis.Quiet) {
-                                    Text(if(first)"稍后设置" else "退出引导",color=MaterialTheme.colorScheme.primary)
+                                    Text(if(first)uiString(R.string.pref_set_up_later) else uiString(R.string.pref_exit_setup),color=MaterialTheme.colorScheme.primary)
                                 }
                             }
                             Column(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
@@ -156,7 +156,7 @@ internal enum class GuideStep(val label: String, val title: String, val intro: S
                                         enter=expandHorizontally(expandFrom=Alignment.Start)+fadeIn(),
                                         exit=shrinkHorizontally(shrinkTowards=Alignment.Start)+fadeOut()) {
                                         WorkbenchButton(::back,Modifier.heightIn(min=52.dp).widthIn(min=98.dp),
-                                            emphasis=WorkbenchEmphasis.Secondary) { Text("上一步") }
+                                            emphasis=WorkbenchEmphasis.Secondary) { Text(uiString(R.string.pref_back)) }
                                     }
                                     WorkbenchButton({
                                         if (step==GuideStep.Tools) leave()
@@ -164,9 +164,9 @@ internal enum class GuideStep(val label: String, val title: String, val intro: S
                                     }, Modifier.weight(1f).heightIn(min=52.dp),enabled=!leaving,
                                         emphasis=WorkbenchEmphasis.Primary) {
                                         Text(when {
-                                            step!=GuideStep.Tools -> "下一步"
-                                            first -> "开始使用"
-                                            else -> "完成设置"
+                                            step!=GuideStep.Tools -> uiString(R.string.pref_next)
+                                            first -> uiString(R.string.pref_get_started)
+                                            else -> uiString(R.string.pref_finish_setup)
                                         })
                                         Spacer(Modifier.width(6.dp))
                                         Glyph(if(step==GuideStep.Tools)"check" else "right",18)
@@ -201,12 +201,12 @@ internal enum class GuideStep(val label: String, val title: String, val intro: S
 @Composable private fun GuideHeading(step: GuideStep, compact: Boolean, hello: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal=5.dp),
         verticalArrangement=Arrangement.spacedBy(7.dp)) {
-        Text("0${step.ordinal+1}  /  0${GuideStep.entries.size}    ${step.label}",
+        Text("0${step.ordinal+1}  /  0${GuideStep.entries.size}    ${uiString(step.label)}",
             fontSize=13.sp, fontWeight=FontWeight.SemiBold, color=MaterialTheme.colorScheme.primary)
-        Text(step.title,Modifier.semantics { heading() },
+        Text(uiString(step.title),Modifier.semantics { heading() },
             fontSize=if(compact) 24.sp else 29.sp,lineHeight=if(compact) 31.sp else 37.sp,
             fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
-        val intro = if (hello && step == GuideStep.Tools) "无需安装组件，发送 /hello 即可试用。" else step.intro
+        val intro = if (hello && step == GuideStep.Tools) uiString(R.string.pref_send_hello_to_try_aide_no) else uiString(step.intro)
         Text(intro,style=MaterialTheme.typography.bodyMedium,
             color=lerp(MaterialTheme.colorScheme.onSurfaceVariant,MaterialTheme.colorScheme.onSurface,.22f))
     }

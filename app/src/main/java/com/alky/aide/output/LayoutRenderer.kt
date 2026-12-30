@@ -248,7 +248,7 @@ internal class LayoutRenderer(private val context:Context,private val images:Map
         if(view is ProgressBar)a["progress"]?.toIntOrNull()?.let {view.progress=it}
         if(view is ViewGroup){
             for(child in node.children)view.addView(build(child),params(view,child.attrs))
-        }else require(node.children.isEmpty()){node.type+" 不能包含子控件"}
+        }else require(node.children.isEmpty()){node.type+uiString(R.string.extra_layoutrenderer_children)}
         return view
     }
 
@@ -258,7 +258,7 @@ internal class LayoutRenderer(private val context:Context,private val images:Map
             try{super.onMeasure(widthMeasureSpec,heightMeasureSpec)}
             catch(e:RuntimeException){
                 removeAllViewsInLayout()
-                addViewInLayout(TextView(context).apply {text="布局测量失败："+e.message},0,LayoutParams(MATCH_PARENT,WRAP_CONTENT))
+                addViewInLayout(TextView(context).apply {text=uiString(R.string.extra_layoutrenderer_error)+e.message},0,LayoutParams(MATCH_PARENT,WRAP_CONTENT))
                 super.onMeasure(widthMeasureSpec,heightMeasureSpec)
             }
         }

@@ -1,5 +1,10 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FileScope
+import com.alky.aide.engine.FileSignal
+import com.alky.aide.engine.WorkEntry
+import com.alky.aide.engine.WorkEvent
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
@@ -115,6 +120,7 @@ internal class DeviceTurn(private val journal:DeviceJournal,directory:String,ref
         require(uri.scheme=="content" && !uri.authority.isNullOrBlank() && DocumentsContract.isTreeUri(uri)){"请选择文件夹附件"}
         DeviceFilesTree(files.ws.context.contentResolver,uri,attachmentRoot,canWrite=false)
     }
+    private val source:DocumentSource=tree ?: files
     val base=if(tree!=null)attachmentRoot else deviceWorkDirectory(directory)
     private val attached=if(tree==null)references.filter {'/' in it && files.valid(it)}.toSet() else emptySet()
     private val observed=mutableMapOf<String,ByteArray>()
@@ -142,6 +148,88 @@ internal class DeviceTurn(private val journal:DeviceJournal,directory:String,ref
         if(tree==null && allows(path))observed[path]=stamp(source.toByteArray())
     }
 
+    private fun inFolder(path:String)=base.isNotEmpty() &&
+        (path==base || path.startsWith("$base/") && allows(path))
+
+    fun scopedList(folder:String):List<WorkEntry>{
+        FileScope.validate(folder,true)
+        if(inFolder(folder)){
+            return source.list(folder).filter {it.available && allows(it.path)}.map {it.metadata()}
+        }
+        // Only synthesize ancestor names for explicitly selected leaves. A
+        // file selection never grants listing of the actual parent directory.
+        val prefix=if(folder.isEmpty())"" else "$folder/"
+        val selected=attached.filter {it.startsWith(prefix) && files.valid(it)}
+        require(selected.isNotEmpty() || folder.isEmpty()){"目录不在授权范围内"}
+        return selected.mapNotNull {name->
+            val path=prefix+name.removePrefix(prefix).substringBefore('/')
+            if(path==name)source.stat(path)?.takeUnless {it.directory}
+            else WorkEntry(path,true,0,0)
+        }.distinctBy {it.path}
+    }
+    fun scopedStat(path:String):WorkEntry?{
+        FileScope.validate(path,true)
+        if(path.isEmpty())return WorkEntry(path,true,0,0)
+        if(inFolder(path))return source.stat(path)
+        if(path in attached && allows(path))return source.stat(path)?.takeUnless {it.directory}
+        if(attached.any {it.startsWith("$path/") && files.valid(it)})return WorkEntry(path,true,0,0)
+        return null
+    }
+    // The filesystem API returns Unit. Capture only this synchronous
+    // publication's verified journal IDs, never arbitrary records found by
+    // timestamp or turn. Reusing a call ID for an inverse would be a duplicate.
+    private val capture=ThreadLocal<MutableList<()->Unit>>()
+    fun publishWithUndo(rollback:MutableList<()->Unit>,action:()->Unit) {
+        check(capture.get()==null)
+        capture.set(rollback)
+        try { action() } finally { capture.remove() }
+    }
+    private fun recordUndo(id:Long,path:String,signal:FileSignal,size:Long=0) {
+        if(id==0L)return
+        val rollback=capture.get() ?: return
+        val saved=observed[path]
+        rollback.add {
+            journal.undo(id)
+            if(saved==null)observed.remove(path) else observed[path]=saved
+            Workspaces.notify(files.ws.projectId,WorkEvent(path,signal,null,size))
+        }
+    }
+    fun changeDirectory(path:String,create:Boolean,origin:DeviceAuthor){
+        require(tree==null && base.isNotEmpty() && path.startsWith("$base/") && allows(path))
+        val id=if(create)journal.mkdir(path,origin) else journal.rmdir(path,origin)
+        recordUndo(id,path,if(create)FileSignal.Removed else FileSignal.Created)
+    }
+    fun moveFile(from:String,to:String,before:ByteArray,origin:DeviceAuthor){
+        require(tree==null && allows(from) && allows(to))
+        journal.move(from,to,before,origin)
+        observed.remove(from)
+        observed[to]=stamp(before)
+    }
+
+    fun pythonNames(folder:String):List<String>{
+        if(folder.isEmpty())return attached.toList()
+        require(folder==base || allows(folder)){"目录不在本轮范围内"}
+        return scopedList(folder).asSequence().filterNot {it.directory}.take(65).map {it.path}.toList()
+    }
+
+    fun pythonBytes(path:String):ByteArray?{
+        require(allows(path)){"文件不在本轮范围内"}
+        val bytes=source.read(path)
+        if(tree!=null)return bytes
+        observed[path]?.let {check(bytes!=null && it.contentEquals(stamp(bytes))){"文件在读取后已变化"}}
+        if(bytes!=null)observed[path]=stamp(bytes)
+        return bytes
+    }
+    fun pythonWrite(path:String,before:ByteArray?,after:ByteArray?,author:DeviceAuthor){
+        require(tree==null && allows(path)){"目标只读或超出本轮范围"}
+        val id=journal.save(path,before,after,author)
+        recordUndo(id,path,when {
+            before==null->FileSignal.Removed
+            after==null->FileSignal.Created
+            else->FileSignal.Modified
+        },before?.size?.toLong() ?: 0L)
+        if(after==null)observed.remove(path) else observed[path]=stamp(after)
+    }
     fun before(path:String):String?{
         require(tree==null){"文件夹附件只读"}
         require(allows(path)){"请在文件页进入目标目录，或添加对应文件"}
@@ -160,12 +248,12 @@ internal class DeviceTurn(private val journal:DeviceJournal,directory:String,ref
     }
 
     fun names():List<String>{
-        if(base.isEmpty())return attached.toList()
-        return (tree?.list(base) ?: files.list(base)).filter {!it.directory && it.available}.map {it.path}
+        if(base.isEmpty())return attached.filter(::allows)
+        return scopedList(base).filterNot {it.directory}.map {it.path}
     }
     private fun readText(path:String):String{
         require(allows(path)){"请先在文件页进入目标目录或附加文件"}
-        return if(tree!=null)checkNotNull(tree.read(path)){"附件内文件不存在"}.deviceText() else journal.text(path)
+        return checkNotNull(source.read(path)){"文件已删除或移动"}.deviceText()
     }
     fun inspect(name:String,args:JSONObject,local:Boolean):String {
         if(name=="list_files")return names().joinToString("\n",limit=1200,truncated="…"){if(local)it.substringAfterLast('/') else it}.take(32000)

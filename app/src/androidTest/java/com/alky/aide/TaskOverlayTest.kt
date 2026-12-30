@@ -1,5 +1,8 @@
 package com.alky.aide
 
+import com.alky.aide.engine.FlowNode
+import com.alky.aide.engine.FlowSpec
+
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent

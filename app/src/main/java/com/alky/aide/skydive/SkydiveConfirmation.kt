@@ -31,12 +31,12 @@ internal fun decodeSkyImage(jpeg:String,boundsOnly:Boolean):Bitmap? {
 
 @Composable internal fun SkydiveConfirmation(prompt:SkyPrompt,decide:(Boolean)->Unit) {
     val image=remember(prompt.frame.id){runCatching {decodeSkyImage(prompt.frame.jpeg,false)?.asImageBitmap()}.getOrNull()}
-    WorkspaceDialog(onDismissRequest={decide(false)},title="确认单步操作",avoidPip=true,text={
+    WorkspaceDialog(onDismissRequest={decide(false)},title=uiString(R.string.chat_step_confirm),avoidPip=true,text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text(prompt.detail)
             if(image!=null)Box(Modifier.align(Alignment.CenterHorizontally).height(252.dp).aspectRatio(.6f)){
-                Image(image,"操作前的调试画面",Modifier.fillMaxSize())
+                Image(image,uiString(R.string.chat_step_frame),Modifier.fillMaxSize())
                 val coords=prompt.action.coordinates
                 if(coords.isNotEmpty())Canvas(Modifier.matchParentSize()){
                     fun at(x:String,y:String)=Offset(size.width*coords.getValue(x)/479f,size.height*coords.getValue(y)/799f)
@@ -52,20 +52,20 @@ internal fun decodeSkyImage(jpeg:String,boundsOnly:Boolean):Bitmap? {
                     drawCircle(red,8.dp.toPx(),start,style=Stroke(2.dp.toPx()))
                 }
             }
-            Text(if(image!=null)"仅执行这一步，随后将新画面发给模型复查。" else "无法显示调试画面，请停止并重新观察。",
+            Text(if(image!=null)uiString(R.string.chat_step_recheck) else uiString(R.string.chat_step_failed),
                 style=MaterialTheme.typography.bodySmall)
         }
-    },confirmButton={WorkbenchButton({decide(true)},enabled=image!=null){Text("执行一次")}},
-    dismissButton={WorkbenchButton({decide(false)}){Text("停止")}})
+    },confirmButton={WorkbenchButton({decide(true)},enabled=image!=null){Text(uiString(R.string.chat_step_once))}},
+    dismissButton={WorkbenchButton({decide(false)}){Text(uiString(R.string.chat_stop))}})
 }
 
 @Composable internal fun SkydivePreview(frame:SkyFrame,close:()->Unit) {
     val image=remember(frame.id){runCatching {decodeSkyImage(frame.jpeg,false)?.asImageBitmap()}.getOrNull()}
-    WorkspaceDialog(onDismissRequest=close,title="本机预览",avoidPip=true,text={
+    WorkspaceDialog(onDismissRequest=close,title=uiString(R.string.chat_step_view),avoidPip=true,text={
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(10.dp)){
-            if(image!=null)Image(image,"调试应用画面",Modifier.align(Alignment.CenterHorizontally).height(320.dp).aspectRatio(.6f))
-            Text(if(image!=null)"480 × 800 · 仅此窗口，未发送给模型" else "画面无效")
+            if(image!=null)Image(image,uiString(R.string.chat_step_debug),Modifier.align(Alignment.CenterHorizontally).height(320.dp).aspectRatio(.6f))
+            Text(if(image!=null)uiString(R.string.chat_step_local) else uiString(R.string.chat_step_invalid))
         }
-    },confirmButton={WorkbenchButton(close){Text("关闭预览")}})
+    },confirmButton={WorkbenchButton(close){Text(uiString(R.string.chat_step_close))}})
 }

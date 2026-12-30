@@ -123,7 +123,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
     val scale=animateFloatAsState(when{held->.86f;enabled->1f;else->.94f},panelSpring(),label="发送按钮缩放")
     val trigger=if(!canPick)Modifier else Modifier
         .onGloballyPositioned {coords=it}
-        .semantics {onLongClick("选择发送位置"){picker.open(actions.draft,false);true}}
+        .semantics {onLongClick(uiString(R.string.chat_queue_select)){picker.open(actions.draft,false);true}}
         .pointerInput(picker,waiting){
             awaitEachGesture {
                 val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
@@ -192,7 +192,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                 var last by remember {mutableStateOf("" to "")}
                 val head=queue.waiting.firstOrNull()
                 val summaryText=if(head==null)last else {
-                    val label=if(queue.paused)"队列已暂停" else "等待发送"
+                    val label=if(queue.paused)uiString(R.string.chat_queue_paused) else uiString(R.string.chat_queue_waiting)
                     (label+" · "+queue.waiting.size to head.label).also {SideEffect {last=it}}
                 }
                 val opacity=animateFloatAsState(if(picker.dragging)0f else 1f,tween(130,
@@ -201,7 +201,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                     color=MaterialTheme.colorScheme.surfaceContainerHigh,shadowElevation=2.dp){
                     Row(Modifier.clickable(enabled=editing==null){picker.open(null,false)}.padding(start=14.dp,end=4.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        Glyph("queue",17,"提示词队列")
+                        Glyph("queue",17,uiString(R.string.chat_queue_title))
                         AnimatedContent(summaryText,Modifier.weight(1f),transitionSpec={
                             (fadeIn(tween(150,60))+slideInVertically(tween(220)){it/3}) togetherWith
                                 (fadeOut(tween(105))+slideOutVertically(tween(150)){-it/3})
@@ -213,7 +213,7 @@ private val LocalPicker=compositionLocalOf<PromptPicker?> {null}
                             }
                         }
                         ChatSwap(queue.paused,align=Alignment.Center){paused->
-                            ActionIcon(if(paused)"play" else "pause",if(paused)"继续发送" else "暂停队列"){
+                            ActionIcon(if(paused)"play" else "pause",if(paused)uiString(R.string.chat_queue_resume) else uiString(R.string.chat_queue_pause)){
                                 queue.paused=!paused
                             }
                         }
@@ -313,7 +313,7 @@ internal val queueInset=9.dp
             translationY=(1f-panel.value)*8.dp.toPx()
         }){
             val selected=picker.selected
-            ComposerGestureHint(if(selected<0)"上滑选择队列位置，原地松开取消" else "松开插入第 ${selected+1} 位")
+            ComposerGestureHint(if(selected<0)uiString(R.string.chat_queue_hint) else uiString(R.string.chat_queue_insert, selected+1))
         }
         Surface(Modifier.fillMaxWidth().offset(y=hint).height(height).graphicsLayer {
             val p=panel.value
@@ -336,7 +336,7 @@ internal val queueInset=9.dp
                         Box(Modifier.fillMaxWidth().offset(y=queuePitch*i).height(queuePitch)
                             .testTag("queue-slot-$i").onGloballyPositioned {picker.slots[i]=it}
                             .clickable(enabled=picker.visible && !picker.heldOpen,
-                                onClickLabel="插入第${i+1}位"){picker.finish(actions,i)})
+                                onClickLabel=uiString(R.string.chat_queue_item, i+1)){picker.finish(actions,i)})
                     }
                 }
             }

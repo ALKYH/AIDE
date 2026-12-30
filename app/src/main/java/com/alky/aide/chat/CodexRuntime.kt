@@ -204,6 +204,23 @@ internal object CodexRuntime {
         installing.withLock { verifiedPack(context, reuse = true) }
     }
 
+    /** Only remove this app's immutable catalog libraries, never model credentials or chats. */
+    suspend fun removeDownloaded(context: Context) = withContext(Dispatchers.IO) {
+        installing.withLock {
+            val base = root(context)
+            check(!java.nio.file.Files.isSymbolicLink(base.toPath()))
+            val packs = listOfNotNull(downloadPack(context), offlinePack(context)).distinctBy { it.archive.hash }
+            checked = null
+            for (pack in packs) {
+                val folder = dir(context, pack)
+                check(!java.nio.file.Files.isSymbolicLink(folder.toPath()))
+                pack.libraries.forEach { lib -> java.nio.file.Files.deleteIfExists(File(folder,lib.name).toPath()) }
+                if (folder.list()?.isEmpty() == true) java.nio.file.Files.deleteIfExists(folder.toPath())
+            }
+            status.value = ToolActivity("已移除下载的 Codex 运行库")
+        }
+    }
+
     @Synchronized fun prepare(context: Context): Deferred<Unit> {
         pending?.takeUnless { it.isCompleted }?.let { return it }
         val app = context.applicationContext

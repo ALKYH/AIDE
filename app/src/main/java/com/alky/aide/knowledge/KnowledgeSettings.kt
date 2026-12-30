@@ -24,22 +24,22 @@ internal const val skillsPage = "技能"
 internal const val memoryPage = "记忆"
 
 private fun readSkill(resolver: ContentResolver, uri: Uri): UserSkill {
-    require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请通过系统文件选择器打开文档" }
+    require(uri.scheme == ContentResolver.SCHEME_CONTENT) { uiString(R.string.pref_use_the_system_file_picker_933) }
     val bytes = ByteArray(128 * 1024 + 1)
     var count = 0
-    requireNotNull(resolver.openInputStream(uri)) { "无法读取所选文件" }.use { stream ->
+    requireNotNull(resolver.openInputStream(uri)) { uiString(R.string.pref_cannot_read_the_selected_file) }.use { stream ->
         while (true) {
             val size = stream.read(bytes, count, bytes.size - count)
             if (size < 0) break
-            require(size > 0) { "无法读取所选文件" }
+            require(size > 0) { uiString(R.string.pref_cannot_read_the_selected_file) }
             count += size
-            require(count < bytes.size) { "SKILL.md 不能超过 128 KiB" }
+            require(count < bytes.size) { uiString(R.string.pref_skill_md_must_be_at_most) }
         }
     }
     val raw = try {
         bytes.decodeToString(endIndex = count, throwOnInvalidSequence = true)
     } catch (_: java.nio.charset.CharacterCodingException) {
-        error("请选择 UTF-8 编码的 SKILL.md 文件")
+        error(uiString(R.string.pref_select_a_utf_8_skill_md))
     }
     return parseSkillMarkdown(raw).copy(enabled = false)
 }
@@ -66,9 +66,9 @@ private class LibraryActions<T>(
                 throw e
             } catch (e: Exception) {
                 val message = when (e) {
-                    is IllegalArgumentException, is IllegalStateException -> e.localizedMessage ?: "操作失败，请重试"
-                    is android.content.ActivityNotFoundException -> "系统文件选择器不可用"
-                    else -> "无法访问文件，请检查授权和存储空间"
+                    is IllegalArgumentException, is IllegalStateException -> e.localizedMessage ?: uiString(R.string.pref_action_failed_retry)
+                    is android.content.ActivityNotFoundException -> uiString(R.string.pref_system_file_picker_unavailable)
+                    else -> uiString(R.string.pref_check_file_access_and_free_space)
                 }
                 if (edit != null) failure = message else Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
             } finally {
@@ -101,8 +101,8 @@ private class LibraryActions<T>(
 @Composable private fun loaded(revision: Long, label: String): Boolean {
     if (revision >= 0) return true
     SettingsCard {
-        if (revision == -1L) SettingsInfo("正在读取","正在载入本机$label…")
-        else SettingsInfo("读取失败","无法读取本机$label，已停用并保留原文件")
+        if (revision == -1L) SettingsInfo(uiString(R.string.pref_loading_939),uiString(R.string.pref_loading_local, prefLabel(label)))
+        else SettingsInfo(uiString(R.string.pref_failed_to_load),uiString(R.string.pref_cannot_read_local_disabled_original_file, prefLabel(label)))
     }
     return false
 }
@@ -137,35 +137,35 @@ private class LibraryActions<T>(
     var exportRevision by rememberSaveable { mutableLongStateOf(-1L) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) task {
-            require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "请选择有效的导出位置" }
+            require(uri.scheme == ContentResolver.SCHEME_CONTENT) { uiString(R.string.pref_select_a_valid_export_location) }
             val current = store.state.value
             val item = current.entries.firstOrNull { it.name == exportName }
-            check(item != null && current.revision == exportRevision) { "内容已更新，请重新确认后导出" }
+            check(item != null && current.revision == exportRevision) { uiString(R.string.pref_content_changed_confirm_again_before_export) }
             withContext(Dispatchers.IO) {
-                requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")) { "无法写入所选位置" }.use {
+                requireNotNull(ctx.contentResolver.openOutputStream(uri, "wt")) { uiString(R.string.pref_cannot_write_to_this_location) }.use {
                     it.write(item.toSkillMarkdown().toByteArray())
                 }
             }
-            Toast.makeText(ctx, "已导出 SKILL.md", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, uiString(R.string.pref_exported_skill_md), Toast.LENGTH_SHORT).show()
         }
     }
 
-    SettingsSection("技能设置") {
-        SettingsSwitch("自定义技能", state.enabled, !busy,
-            "助手按描述选用，也可输入 /名称 或 \$名称 后接任务。内置快捷操作独立可用。") { on ->
+    SettingsSection(uiString(R.string.pref_skill_settings)) {
+        SettingsSwitch(uiString(R.string.pref_custom_skills), state.enabled, !busy,
+            uiString(R.string.pref_skills_match_by_description_type_name)) { on ->
             change { it.copy(enabled = on) }
         }
-        SettingsSwitch("允许助手维护技能", state.enabled && state.automatic, !busy && state.enabled,
-            "执行时按审批设置增删或修改技能。完全访问模式下免确认。") { on ->
+        SettingsSwitch(uiString(R.string.pref_let_the_assistant_manage_skills), state.enabled && state.automatic, !busy && state.enabled,
+            uiString(R.string.pref_add_edit_or_remove_skills_under)) { on ->
             change { it.copy(automatic = on) }
         }
-        SettingsInfo("跨项目使用", "启用后，模型可以看到技能名称和简介，按需读取指令。导入的技能默认停用。", "lock")
+        SettingsInfo(uiString(R.string.pref_across_projects), uiString(R.string.pref_the_model_sees_skill_names_and), "lock")
     }
-    SettingsSection("技能库 · " + state.entries.size + " / 32") {
-        SettingsLink("plus", "新建技能", enabled = !busy) {
+    SettingsSection(uiString(R.string.pref_skill_library) + state.entries.size + " / 32") {
+        SettingsLink("plus", uiString(R.string.pref_new_skill), enabled = !busy) {
             edit = EditEntry(skill = UserSkill("", "", ""), creating = true)
         }
-        SettingsLink("file", "导入 SKILL.md", "仅导入名称、描述和指令，保存前可预览", !busy) {
+        SettingsLink("file", uiString(R.string.pref_import_skill_md), uiString(R.string.pref_preview_the_name_description_and_instructions), !busy) {
             task { importer.launch(arrayOf("*/*")) }
         }
         for (skill in state.entries) key(skill.name) {
@@ -177,7 +177,7 @@ private class LibraryActions<T>(
     DialogRequest(edit) { entry ->
         EntryDialog(entry,busy,failure,::close,export={ skill ->
             task {
-                check(skill in state.entries) { "技能已更改，请重新打开" }
+                check(skill in state.entries) { uiString(R.string.pref_skill_changed_reopen_it) }
                 exportName = skill.name
                 exportRevision = state.revision
                 exporter.launch("SKILL.md")
@@ -193,21 +193,21 @@ private class LibraryActions<T>(
     val state by store.state.collectAsState()
     if (!loaded(state.revision,memoryPage)) return@with
     var clear by remember { mutableStateOf<LibraryState<MemoryNote>?>(null) }
-    SettingsSection("记忆设置") {
-        SettingsSwitch("持久记忆", state.enabled, !busy,
-            if (!state.enabled && state.automatic) "开启后可跨对话引用记忆，并启用自动整理。"
-            else "后续对话可引用已启用的记忆。关闭后保留本机记录。") { on ->
+    SettingsSection(uiString(R.string.pref_memory_settings)) {
+        SettingsSwitch(uiString(R.string.pref_long_term_memory), state.enabled, !busy,
+            if (!state.enabled && state.automatic) uiString(R.string.pref_use_memory_across_chats_and_enable)
+            else uiString(R.string.pref_future_chats_can_use_enabled_memories)) { on ->
             change { it.copy(enabled = on) }
         }
-        SettingsSwitch("自动整理记忆", state.enabled && state.automatic, !busy && state.enabled,
-            "表达长期偏好、明确纠正或要求记住时，助手可自动写入。其他写入与遗忘遵循审批设置。") { on ->
+        SettingsSwitch(uiString(R.string.pref_manage_memory_automatically), state.enabled && state.automatic, !busy && state.enabled,
+            uiString(R.string.pref_explicit_preferences_corrections_and_requests_to)) { on ->
             change { it.copy(automatic = on) }
         }
-        SettingsInfo("本机共享", "跨项目和对话使用。启用的内容可能发送给当前模型。请勿写入密码或密钥，删除本机记录无法撤回已发送的内容。", "lock")
+        SettingsInfo(uiString(R.string.pref_shared_on_this_device), uiString(R.string.pref_shared_across_projects_and_chats_enabled), "lock")
     }
     val characters = state.entries.sumOf { it.key.length + it.text.length }
-    SettingsSection("记忆库 · " + state.entries.size + " / 64") {
-        SettingsLink("plus", "新增记忆", "已使用 $characters / 8000 字符", !busy) {
+    SettingsSection(uiString(R.string.pref_memories_962) + state.entries.size + " / 64") {
+        SettingsLink("plus", uiString(R.string.pref_new_memory), uiString(R.string.pref_8000_characters, characters), !busy) {
             edit = EditEntry(note = MemoryNote("", ""), creating = true)
         }
         for (note in state.entries) key(note.key) {
@@ -215,7 +215,7 @@ private class LibraryActions<T>(
                 edit = EditEntry(note = note)
             }
         }
-        if (state.entries.isNotEmpty()) SettingsAction("清空记忆", enabled = !busy) { clear = state }
+        if (state.entries.isNotEmpty()) SettingsAction(uiString(R.string.pref_clear_memory), enabled = !busy) { clear = state }
     }
 
     DialogRequest(edit) { entry ->
@@ -225,20 +225,20 @@ private class LibraryActions<T>(
         }
     }
     DialogRequest(clear) { before ->
-        WorkspaceDialog({ clear = null }, "清空记忆？", text = {
-            Text("将永久删除本机全部 " + before.entries.size + " 条记忆。已发送的对话内容仍会保留。")
+        WorkspaceDialog({ clear = null }, uiString(R.string.pref_clear_memory_966), text = {
+            Text(uiString(R.string.pref_permanently_delete_all) + before.entries.size + uiString(R.string.pref_local_memories_previously_sent_chat_content))
         }, confirmButton = {
             WorkbenchButton({
                 clear = null
                 task { store.update(before.revision) { it.copy(entries = emptyList()) } }
-            }, enabled = !busy) { Text("确认清空") }
-        }, dismissButton = { WorkbenchButton({ clear = null }) { Text("取消") } })
+            }, enabled = !busy) { Text(uiString(R.string.pref_clear_all)) }
+        }, dismissButton = { WorkbenchButton({ clear = null }) { Text(uiString(R.string.pref_cancel)) } })
     }
 }
 
 private fun preview(text: String, enabled: Boolean): String {
     val compact = text.replace('\n', ' ').replace('\r', ' ')
-    return (if (enabled) "" else "已停用 · ") + if (compact.length > 52) compact.take(52) + "…" else compact
+    return (if (enabled) "" else uiString(R.string.pref_disabled_970)) + if (compact.length > 52) compact.take(52) + "…" else compact
 }
 
 // A background assistant can edit the library while a user is typing.
@@ -246,7 +246,7 @@ private fun preview(text: String, enabled: Boolean): String {
 private fun <T : Any> List<T>.edited(original: T?, replacement: T?): List<T> {
     if (original == null) return this + checkNotNull(replacement)
     val index = indexOf(original)
-    check(index >= 0) { "这条内容已更新或移除，请重新打开" }
+    check(index >= 0) { uiString(R.string.pref_content_changed_or_removed_reopen_it) }
     return toMutableList().also { if (replacement == null) it.removeAt(index) else it[index] = replacement }
 }
 
@@ -256,7 +256,7 @@ private fun <T : Any> List<T>.edited(original: T?, replacement: T?): List<T> {
 ) {
     val skill = entry.skill
     val note = entry.note
-    val category = if (skill != null) "技能" else "记忆"
+    val category = if (skill != null) uiString(R.string.pref_skill_singular) else uiString(R.string.pref_memory_singular)
     val initialName = skill?.name ?: checkNotNull(note).key
     val imported = entry.creating && initialName.isNotEmpty()
     var name by remember(entry) { mutableStateOf(initialName) }
@@ -265,10 +265,10 @@ private fun <T : Any> List<T>.edited(original: T?, replacement: T?): List<T> {
     var enabled by remember(entry) { mutableStateOf(skill?.enabled ?: checkNotNull(note).enabled) }
     var deleting by remember(entry) { mutableStateOf(false) }
     val title = when {
-        deleting -> "删除$category？"
-        imported -> "导入 SKILL.md"
-        entry.creating -> if (skill != null) "新建技能" else "新增记忆"
-        else -> "编辑$category"
+        deleting -> uiString(R.string.pref_delete, category)
+        imported -> uiString(R.string.pref_import_skill_md)
+        entry.creating -> if (skill != null) uiString(R.string.pref_new_skill) else uiString(R.string.pref_new_memory)
+        else -> uiString(R.string.pref_edit, category)
     }
     val valid = name.isNotBlank() && body.isNotBlank() && (skill == null || description.isNotBlank())
 
@@ -282,24 +282,24 @@ private fun <T : Any> List<T>.edited(original: T?, replacement: T?): List<T> {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (deleting) {
-                Text("将从本机移除「$initialName」。已发送的对话内容仍会保留。")
+                Text(uiString(R.string.pref_remove_from_this_device_previously_sent, initialName))
             } else {
-                SettingsSwitch("启用此$category", enabled, !busy, if (imported) "请检查技能来源和全部指令后再启用。" else null) {
+                SettingsSwitch(uiString(R.string.pref_enable, category), enabled, !busy, if (imported) uiString(R.string.pref_review_the_source_and_all_instructions) else null) {
                     enabled = it
                 }
-                AideInput(name, { name = it }, label = category + "名称", enabled = !busy)
+                AideInput(name, { name = it }, label = if (skill != null) uiString(R.string.pref_skill_name) else uiString(R.string.pref_memory_name), enabled = !busy)
                 if (skill != null) {
-                    Text("使用小写英文字母、数字和连字符，例如 code-review。", style = MaterialTheme.typography.bodySmall)
-                    AideInput(description, { description = it }, label = "用途描述", maxLines = 3, enabled = !busy)
+                    Text(uiString(R.string.pref_use_lowercase_letters_digits_and_hyphens), style = MaterialTheme.typography.bodySmall)
+                    AideInput(description, { description = it }, label = uiString(R.string.pref_description), maxLines = 3, enabled = !busy)
                 }
-                AideInput(body, { body = it }, label = if (skill != null) "技能指令" else "记忆内容",
+                AideInput(body, { body = it }, label = if (skill != null) uiString(R.string.pref_skill_instructions) else uiString(R.string.pref_memory_content),
                     maxLines = if (skill != null) 9 else 6, enabled = !busy)
                 val max = if (skill != null) 24000 else 600
-                Text(body.length.toString() + " / $max 字符", style = MaterialTheme.typography.bodySmall,
+                Text(body.length.toString() + uiString(R.string.pref_characters_982, max), style = MaterialTheme.typography.bodySmall,
                     color = if (body.length > max) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!entry.creating && skill != null && export != null) {
                     val unchanged = skill.name == name && skill.description == description && skill.body == body
-                    SettingsLink("release", "导出 SKILL.md", if (unchanged) "" else "请先保存修改", !busy && unchanged) {
+                    SettingsLink("release", uiString(R.string.pref_export_skill_md), if (unchanged) "" else uiString(R.string.pref_save_changes_first), !busy && unchanged) {
                         export(skill)
                     }
                 }
@@ -308,11 +308,11 @@ private fun <T : Any> List<T>.edited(original: T?, replacement: T?): List<T> {
         }
     }, confirmButton = {
         WorkbenchButton(::confirm, enabled = !busy && (valid || deleting)) {
-            Text(if (deleting) "确认删除" else "保存")
+            Text(if (deleting) uiString(R.string.pref_confirm_deletion) else uiString(R.string.pref_save))
         }
     }, dismissButton = {
         if (!entry.creating && !deleting) WorkbenchButton({ deleting = true }, enabled = !busy,
-            emphasis = WorkbenchEmphasis.Quiet) { Text("删除", color = MaterialTheme.colorScheme.error) }
-        WorkbenchButton(::dismiss, enabled = !busy) { Text("取消") }
+            emphasis = WorkbenchEmphasis.Quiet) { Text(uiString(R.string.pref_deleted), color = MaterialTheme.colorScheme.error) }
+        WorkbenchButton(::dismiss, enabled = !busy) { Text(uiString(R.string.pref_cancel)) }
     })
 }
