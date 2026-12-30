@@ -46,7 +46,7 @@ internal const val inlineHelp="启用后，输入时会将文件名和光标附�
             top.yukonga.miuix.kmp.basic.TabRowWithContour(inlineModes.map(::workLabel),inlineModes.indexOf(mode).coerceAtLeast(0),
                 onTabSelected={select(inlineModes[it])},modifier=Modifier.fillMaxWidth(),height=42.dp)
             if(model==null)WorkbenchButton(configure){Glyph("model",18);Text(uiString(R.string.work_select_an_online_model))}
-            else Text(model,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+            else Text(displayModelName(model),style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     },confirmButton={WorkbenchButton(close){Text(uiString(R.string.work_done))}})
 }

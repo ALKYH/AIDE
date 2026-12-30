@@ -17,6 +17,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.IconButton
 
+internal fun displayModelName(name:String):String =
+    if(name==offlineModel)uiString(R.string.pref_local_assistant) else name
+
 @Composable internal fun ChatModelPicker(model:String,models:List<String>,choose:(String)->Unit,
     busy:Boolean,manage:()->Unit){
     val controls=LocalChatControls.current
@@ -28,7 +31,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
     val levels=controls?.levels.orEmpty()
     val effort=controls?.effort.orEmpty()
     fun localizedEffort(level:String?)=if(level=="none")uiString(R.string.chat_off) else chatLabel(effortLabel(level))
-    val label=uiString(R.string.chat_model_current, model)
+    val label=uiString(R.string.chat_model_current, displayModelName(model))
     val state=if(levels.isEmpty())null else uiString(R.string.chat_effort_current, localizedEffort(effort))
     val colors=MaterialTheme.colorScheme
     IconHint(if(state==null)label else uiString(R.string.chat_detail_state, label, state),!busy){
@@ -90,7 +93,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
             // A provider may advertise hundreds of models. Compose just the visible rows.
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=224.dp)){
                 items(names,key={it}){name->
-                    ChatPickerRow(name,if(name==offlineModel)"assistant" else "model",name==model,!busy){
+                    ChatPickerRow(displayModelName(name),if(name==offlineModel)"assistant" else "model",name==model,!busy){
                         if(!busy && open){
                             if(name==model)open=false else choose(name)
                         }

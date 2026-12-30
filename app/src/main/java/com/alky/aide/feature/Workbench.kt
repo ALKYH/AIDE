@@ -2508,7 +2508,7 @@ import android.content.Context.MODE_PRIVATE
         }
     }
     DialogWhen(sessionStatus){WorkspaceDialog(onDismissRequest={sessionStatus=false},title=uiString(R.string.wb_session),
-        text={Text(listOf(projectTitle,chosenModel,if(chosenModel==offlineModel)uiString(R.string.wb_offline) else engine.title,
+        text={Text(listOf(projectTitle,displayModelName(chosenModel),if(chosenModel==offlineModel)uiString(R.string.wb_offline) else engine.title,
             chatLabel(mode.title),chatLabel(phase).ifEmpty {uiString(R.string.wb_idle)},measured?.label.orEmpty()).filter(String::isNotBlank).joinToString("\n"))},
         confirmButton={WorkbenchButton({sessionStatus=false}){Text(uiString(R.string.wb_close))}})}
     DialogWhen(clearArchive){WorkspaceDialog(onDismissRequest={clearArchive=false},title=uiString(R.string.wb_clear_title),

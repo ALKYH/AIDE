@@ -73,6 +73,8 @@ class AppLanguageTest {
             assertEquals(system, activity.getString(R.string.aide_system))
         }
         assertEquals(preferences, uiString(R.string.pref_preferences))
+        assertEquals(if (chinese) "本地助手" else "Local assistant", displayModelName(offlineModel))
+        assertEquals("custom/model", displayModelName("custom/model"))
         if (visible(system)) {
             node(hasText(if (chinese) "使用中" else "Selected")).assertIsDisplayed()
             press(if (chinese) "返回" else "Back")
