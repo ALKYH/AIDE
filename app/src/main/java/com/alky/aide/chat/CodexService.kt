@@ -69,6 +69,20 @@ internal fun installDirectCatalog(home: File, catalog: ByteArray) {
     // catalog is supplied per turn, including user revocation and approvals.
     val prefix = buildString {
         if (existing == null) appendLine(setting)
+        // The Android Responses relay owns the retry budget. Do not multiply
+        // attempts in the Rust provider or replay partially streamed responses.
+        // App-server validates each config layer before merging JNI overrides.
+        // Include the name in this layer, including on upgrades from the
+        // short-lived retry-only config. Leave custom provider tables intact.
+        val retrySetting = "model_providers.aide.request_max_retries = 0"
+        if ("model_providers.aide" !in current ||
+            (current.lineSequence().any { it == retrySetting } && "model_providers.aide.name" !in current)) {
+            appendLine("model_providers.aide.name = \"AIDE\"")
+        }
+        if ("model_providers.aide" !in current) {
+            appendLine(retrySetting)
+            appendLine("model_providers.aide.stream_max_retries = 0")
+        }
         if (!Regex("""(?m)^\s*(?:\[+\s*)?skills\b""").containsMatchIn(current))
             appendLine("skills.bundled.enabled = false")
     }

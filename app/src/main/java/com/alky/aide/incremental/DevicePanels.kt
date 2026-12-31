@@ -98,7 +98,7 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
 
 /** Shared touch targets for the compact sheet and the full file and history pages. */
 @Composable internal fun DeviceRow(icon:String,title:String,summary:String,compact:Boolean,modifier:Modifier=Modifier,
-    selected:Boolean=false,mark:String="",warning:Boolean=false,
+    selected:Boolean=false,mark:String="",warning:Boolean=false,stamp:String="",
     choices:(()->List<WorkbenchChoice>)?=null,checked:Boolean?=null,enabled:Boolean=true,click:()->Unit){
     var menu by remember(choices!=null) {mutableStateOf(false)}
     val touch=LocalTouch.current
@@ -112,7 +112,7 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
         .background(if(highlighted)palette.primary.copy(.10f) else Color.Transparent)
         .then(action)
-        .heightIn(min=if(compact)48.dp else 56.dp).padding(start=12.dp,end=2.dp),
+        .heightIn(min=when{stamp.isNotEmpty()->60.dp;compact->48.dp;else->56.dp}).padding(start=12.dp,end=2.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         if(icon=="files" || icon=="file")WorkspaceFileIcon(title,icon=="files",compact=compact)
         else WorkspaceIcon(icon,compact=compact,tint=if(enabled && icon!="warning")palette.primary else palette.onSurfaceVariant)
@@ -126,7 +126,10 @@ internal fun String.deviceLabel(roots:Map<String,String>):String{
             if(summary.isNotEmpty())Text(summary,style=workspaceMeta(),maxLines=1,
                 color=if(warning)palette.error else palette.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
         }
-        if(mark.isNotEmpty())GitStatusMark(mark)
+        if(stamp.isNotEmpty())Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(2.dp)){
+            GitStatusMark(mark)
+            Text(stamp,style=workspaceMeta(),maxLines=1,color=palette.onSurfaceVariant)
+        }else if(mark.isNotEmpty())GitStatusMark(mark)
         if(checked==null && selected)Glyph("check",15,tint=palette.primary)
         if(checked!=null)Box(Modifier.width(48.dp),contentAlignment=Alignment.Center){
             Checkbox(state=ToggleableState(checked),onClick=null,enabled=enabled,modifier=Modifier.clearAndSetSemantics {})

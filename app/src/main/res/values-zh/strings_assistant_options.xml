@@ -54,4 +54,6 @@
     <string name="aide_time_secs">%1$s 秒</string>
     <string name="aide_copy_failed">无法复制这条回复</string>
     <string name="aide_monitor_tab">监控</string>
+    <string name="model_retries">模型请求重试次数</string>
+    <string name="model_retries_summary">连接异常、限流或服务暂时不可用时指数退避。收到回复后不重发，0 表示关闭。</string>
 </resources>

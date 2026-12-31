@@ -34,12 +34,13 @@ private const val monitorPageSize=3
     val page=requestedPage.coerceAtMost(lastPage)
     if(requestedPage!=page)SideEffect {requestedPage=page}
     val angle=animateFloatAsState(if(expanded)180f else 0f,panelSpring(),label="监控文件")
-    WorkspaceSurface(Modifier.padding(top=4.dp,bottom=6.dp)){
+    Column(Modifier.fillMaxWidth()){
         BasicComponent(
             modifier=Modifier.semantics {
                 if(!empty)stateDescription=if(expanded)uiString(R.string.work_expanded) else uiString(R.string.work_collapsed_state)
             },
-            insideMargin=PaddingValues(start=WorkbenchGutter,end=2.dp,top=6.dp,bottom=6.dp),
+            insideMargin=PaddingValues(start=12.dp,end=2.dp,top=7.dp,bottom=7.dp),
+            startAction={WorkspaceIcon("files",Modifier.padding(end=10.dp),compact=true)},
             endActions={
                 ActionIcon("plus",uiString(R.string.work_add_tracked_files),!busy,add)
                 ActionIcon("chat",uiString(R.string.work_add_files_to_chat),!busy && !empty,inject)
@@ -51,7 +52,7 @@ private const val monitorPageSize=3
         ){
             Column {
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(WorkbenchGap)){
-                    Text(uiString(R.string.work_tracked_files),style=workspaceBody(),color=colors.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
+                    Text(uiString(R.string.work_tracked_files),Modifier.weight(1f,fill=false),overflow=TextOverflow.Ellipsis,style=workspaceBody(),color=colors.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
                     ChatSwap(paths.size,align=Alignment.Center){WorkspaceBadge(it.toString())}
                     if(!empty)Box(Modifier.graphicsLayer {rotationZ=angle.value}){
                         Glyph("down",16,tint=colors.onSurfaceVariantSummary)

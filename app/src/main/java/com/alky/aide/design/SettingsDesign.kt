@@ -38,13 +38,13 @@ internal val LocalSettingsUi=staticCompositionLocalOf {false}
     MiuixTheme(colors=colors,content=content)
 }
 
-@Composable internal fun MiuixPanelStyle(content:@Composable ()->Unit){
+@Composable internal fun MiuixPanelStyle(panelSurface:androidx.compose.ui.graphics.Color?=null,content:@Composable ()->Unit){
     val colors=MiuixTheme.colorScheme
     val text=MiuixTheme.textStyles
     val typography=remember(text){androidx.compose.material3.Typography(titleLarge=text.title2,titleMedium=text.subtitle,titleSmall=text.subtitle,
         bodyLarge=text.main,bodyMedium=text.body1,bodySmall=text.body2,labelLarge=text.button,labelMedium=text.footnote1,labelSmall=text.footnote2)}
     val parentScheme=MaterialTheme.colorScheme
-    val scheme=remember(parentScheme,colors){parentScheme.copy(surface=colors.surface,surfaceContainer=colors.surfaceContainer,
+    val scheme=remember(parentScheme,colors,panelSurface){parentScheme.copy(surface=panelSurface ?: colors.surface,surfaceContainer=colors.surfaceContainer,
         onSurface=colors.onSurface,onSurfaceVariant=colors.onSurfaceVariantSummary,primary=colors.primary)}
     CompositionLocalProvider(LocalSettingsUi provides true,androidx.compose.material3.LocalContentColor provides colors.onSurface,
         top.yukonga.miuix.kmp.theme.LocalContentColor provides colors.onSurface){

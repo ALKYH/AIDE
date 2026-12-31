@@ -11,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 24
-        versionName = "3.5.4"
+        versionCode = 25
+        versionName = "3.5.5"
     }
     buildTypes.named("release") {
         isMinifyEnabled = true
@@ -32,6 +32,8 @@ android {
     }
     packaging.jniLibs.keepDebugSymbols += "**/libaidebash.so"
     packaging.jniLibs.useLegacyPackaging = true
+    // Share the socket protocol, isolation watchdog and JNI boundary with the component.
+    sourceSets["main"].java.srcDir(rootProject.file("python-runtime/src/main/java"))
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/termux-jni").get().asFile)
     buildFeatures { compose = true; aidl = true }
     if (providers.gradleProperty("withCodex").orNull == "true") {

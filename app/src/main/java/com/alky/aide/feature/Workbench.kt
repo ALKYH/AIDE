@@ -28,7 +28,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
@@ -2446,7 +2445,7 @@ import android.content.Context.MODE_PRIVATE
         }
     }
     val paper=MaterialTheme.colorScheme.surface
-    val toolbarTint=lerp(paper,MaterialTheme.colorScheme.primaryContainer,.22f)
+    val toolbarTint=MaterialTheme.colorScheme.pageWashTint()
     val glass=LocalDisplay.current.style==VisualStyle.GLASS
     val reflectedTint=MaterialTheme.colorScheme.primary.copy(alpha=.12f)
     val undoTurn:(String)->Unit={ id->
@@ -2739,7 +2738,7 @@ import android.content.Context.MODE_PRIVATE
         }
     }
     val pageBackground=remember(glass,paper,toolbarTint,reflectedTint){Modifier.drawWithCache {
-        val washHeight=210.dp.toPx()
+        val washHeight=PageWashHeight.toPx()
         val wash=Brush.verticalGradient(listOf(toolbarTint,paper),endY=washHeight)
         val center=androidx.compose.ui.geometry.Offset(size.width*.20f,size.height+42.dp.toPx())
         val radius=134.dp.toPx()
@@ -3173,6 +3172,7 @@ import android.content.Context.MODE_PRIVATE
                 }
             }
         },create={createDirectory=browserDirectory;fileDialog="create"},
+        monitoring=global && previewPage.value==DeviceChangePage.Monitor,
         deviceContent=if(global)({git->deviceView(git,true)}) else null)
     MovingWorkspaceLabels(listMotion)
     HeaderDropdown(headerPanel,{headerPanel=null},projects={

@@ -23,13 +23,14 @@ import kotlin.concurrent.thread
  * service key. Only the configured HTTPS provider and Responses routes are valid.
  */
 internal class CodexRequestTransport(
-    private val base:String, private val key:String, private val capture:RequestRecorder
+    private val base:String, private val key:String, private val capture:RequestRecorder?
 ):Closeable {
     private val listener=ServerSocket(0,4,InetAddress.getByName("127.0.0.1"))
     val url="http://127.0.0.1:"+listener.localPort
     val capability=UUID.randomUUID().toString()+UUID.randomUUID()
     @Volatile private var active:Socket?=null
     @Volatile private var call:Call?=null
+    private val lifetime=kotlinx.coroutines.SupervisorJob()
     private val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).connectTimeout(20,TimeUnit.SECONDS)
         .readTimeout(120,TimeUnit.SECONDS).build()
@@ -49,6 +50,7 @@ internal class CodexRequestTransport(
     }
     override fun close(){
         runCatching { listener.close() }
+        lifetime.cancel()
         call?.cancel()
         runCatching { active?.close() }
         client.connectionPool.evictAll()
@@ -86,14 +88,29 @@ internal class CodexRequestTransport(
         var measured:((ContextUsage)->Unit)?=null
         val http=client.newBuilder().eventListener(object:EventListener(){
             override fun requestBodyEnd(call:Call,byteCount:Long) {
-                if(byteCount==size)measured=capture.sent(bytes,key)
+                if(byteCount==size)measured=capture?.sent(bytes,key)
             }
         }).build()
-        val upstream=http.newCall(request.build())
-        call=upstream
-        if(listener.isClosed)return
+        val payload=request.build()
         val out=peer.getOutputStream()
-        upstream.execute().use { response->
+        // Retry only the current upstream request. Never restart a Rust turn,
+        // replay a dynamic tool or reconnect a stream that reached the client.
+        val retries=ModelRetry.limit()
+        val reply=kotlinx.coroutines.runBlocking(lifetime) {
+            ModelRetry.request(retries) { index->
+                val upstream=http.newCall(payload)
+                call=upstream
+                if(listener.isClosed)throw kotlinx.coroutines.CancellationException()
+                val response=upstream.execute()
+                val retryAfter=response.header("Retry-After")
+                if(index<retries && ModelRetry.transient(response.code) && ModelRetry.after(retryAfter)<=60_000){
+                    response.close()
+                    throw ModelRetry.Status(response.code,retryAfter)
+                }
+                response
+            }
+        }
+        reply.use { response->
             val head=buildString {
                 append("HTTP/1.1 ").append(response.code).append(" Response\r\nConnection: close\r\n")
                 for((name,value) in response.headers) {

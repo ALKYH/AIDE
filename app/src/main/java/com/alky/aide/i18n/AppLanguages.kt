@@ -18,6 +18,9 @@ import androidx.compose.ui.res.stringResource
 class AideApplication:Application(){
     override fun onCreate(){
         super.onCreate()
+        if(!android.os.Process.isIsolated())ModelRetry.limit={
+            ModelRetry.count(getSharedPreferences("studio",MODE_PRIVATE).getString(ModelRetry.key,null))
+        }
         AppLanguages.refresh(this)
     }
     override fun onConfigurationChanged(newConfig:Configuration){

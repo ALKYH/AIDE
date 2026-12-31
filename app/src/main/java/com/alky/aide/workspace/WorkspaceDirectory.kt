@@ -51,7 +51,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit,
 
 @Composable internal fun WorkspaceDirectorySheet(ws:Workspace,directory:String,current:String,mode:String,revision:Int,
     visible:MutableState<Boolean>,reveal:MutableFloatState,project:ProjectTreeState,selectMode:(String)->Unit,browse:(String)->Unit,expand:()->Unit,showDiff:(GitChange)->Unit,open:(String)->Unit,create:()->Unit,
-    deviceContent:(@Composable (Boolean)->Unit)?=null) {
+    monitoring:Boolean=false,deviceContent:(@Composable (Boolean)->Unit)?=null) {
     val listMotion=LocalWorkspaceListMotion.current
     val files=mode!="Git"
     val backdrop=remember {mutableFloatStateOf(0f)}
@@ -196,7 +196,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit,
                     transformOrigin=androidx.compose.ui.graphics.TransformOrigin(.5f,0f)
                     scaleX=.995f+.005f*slide
                 }
-                .semantics {paneTitle=if(files)uiString(R.string.work_project_tree) else uiString(R.string.work_working_tree_changes)},settled=settled,cacheContent=false,
+                .semantics {paneTitle=if(files)uiString(R.string.work_project_tree) else uiString(R.string.work_working_tree_changes)},settled=settled,cacheContent=false,topAnchored=true,
                 shape=RoundedCornerShape(bottomStart=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius,
                     bottomEnd=top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius)) {
                 Column(Modifier.focusRequester(focus).focusable().fillMaxSize()
@@ -209,7 +209,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit,
                     }
                     Box(dragArea.then(headingExit)){
                         val detail=if(deviceContent!=null)null else if(files)directory.ifEmpty {uiString(R.string.work_project_root)} else tree?.let {it.branch+" · "+uiString(R.string.work_file_count, it.changes.size)}
-                        val title=if(deviceContent!=null){if(files)uiString(R.string.work_device_files) else uiString(R.string.work_project_changes)}else if(files)uiString(R.string.work_project_tree) else uiString(R.string.work_working_tree_changes)
+                        val title=if(deviceContent!=null){if(files)uiString(R.string.work_device_files) else if(monitoring)uiString(R.string.work_change_monitor) else uiString(R.string.work_project_changes)}else if(files)uiString(R.string.work_project_tree) else uiString(R.string.work_working_tree_changes)
                         WorkspacePanelHeader(title,detail.takeUnless {compact}){
                             if(deviceContent==null && files){
                                 ActionIcon(if(searching)"back" else "search",if(searching)uiString(R.string.work_end_search) else uiString(R.string.work_search_project_files)){
@@ -226,7 +226,7 @@ internal fun WorkspaceDirectoryButton(mode:String,expand:()->Unit,show:()->Unit,
                                 hint=uiString(R.string.work_search_project_files),icon="search",clearable=true)
                             LaunchedEffect(Unit){searchFocus.requestFocus();keyboard?.show()}
                         }else top.yukonga.miuix.kmp.basic.TabRowWithContour(listOf(uiString(R.string.work_files_tab),if(deviceContent!=null)uiString(R.string.work_changes) else "Git"),if(files)0 else 1,
-                            onTabSelected={selectMode(if(it==0)"文件" else "Git")},
+                            colors=workspaceTabs(),onTabSelected={selectMode(if(it==0)"文件" else "Git")},
                             modifier=Modifier.fillMaxWidth(),height=42.dp)
                     }
                     PanelSwap(files,Modifier.fillMaxWidth().weight(1f).nestedScroll(scrollPull),fixedSize=true,direction={_,to->if(to)-1 else 1}){filePreview->

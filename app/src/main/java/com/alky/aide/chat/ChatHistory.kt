@@ -56,48 +56,52 @@ internal fun conversationAge(last:Long,now:Long):String {
     val history=rememberLazyListState()
     val compress=rememberCompactAction(compact,dismiss)
     PanelSwap(choosingTurn,Modifier.fillMaxSize(),direction={_,forking->if(forking)1 else -1},fixedSize=true){forking->
-        LazyColumn(Modifier.fillMaxSize(),state=if(forking)rememberLazyListState() else history){
-            if(forking){
-                item {WorkspacePanelHeader(uiString(R.string.chat_fork_point),null){ActionIcon("back",uiString(R.string.chat_recent_back)){choosingTurn=false}}}
-                items(forkTurns,key={it.first}){(id,question)->
-                    Box(Modifier.animateItem()){ChatActionRow("graph",question){dismiss();fork(id)}}
-                }
-                return@LazyColumn
+        Column(Modifier.fillMaxSize()){
+            if(forking)WorkspacePanelHeader(uiString(R.string.chat_fork_point),null){
+                ActionIcon("back",uiString(R.string.chat_recent_back)){choosingTurn=false}
+            } else WorkspacePanelHeader(uiString(R.string.chat_recent),null){
+                ActionIcon("plus",uiString(R.string.chat_start)){select(UUID.randomUUID().toString(),"")}
             }
-            item {WorkspacePanelHeader(uiString(R.string.chat_recent),null){}}
+            LazyColumn(Modifier.fillMaxWidth().weight(1f),state=if(forking)rememberLazyListState() else history){
+                if(forking){
+                    items(forkTurns,key={it.first}){(id,question)->
+                        Box(Modifier.animateItem()){ChatActionRow("graph",question){dismiss();fork(id)}}
+                    }
+                    return@LazyColumn
+                }
 
-            items(recent,key={it.key}){(id,body)->
-                val flowName=prefs.getString("workflow.name.$id",null)
-                val metadata=remember(body){
-                    val title=body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50)
-                    val preview=body.lineSequence().lastOrNull {it.startsWith("你 · ") || it.startsWith("助手 · ")}
-                        ?.substringAfter(" · ")?.trim()?.take(70)
-                    title to preview
+                items(recent,key={it.key}){(id,body)->
+                    val flowName=prefs.getString("workflow.name.$id",null)
+                    val metadata=remember(body){
+                        val title=body.lineSequence().firstOrNull {it.startsWith("你 · ")}?.removePrefix("你 · ")?.take(50)
+                        val preview=body.lineSequence().lastOrNull {it.startsWith("你 · ") || it.startsWith("助手 · ")}
+                            ?.substringAfter(" · ")?.trim()?.take(70)
+                        title to preview
+                    }
+                    val title=flowName ?: metadata.first ?: uiString(R.string.aide_empty_chat)
+                    val last=metadata.second?.takeUnless {it==title}
+                    val summary=listOfNotNull(uiString(R.string.chat_current).takeIf {id==current},
+                        uiString(R.string.chat_workflow).takeIf {flowName!=null},last).joinToString(" · ").ifEmpty {null}
+                    val age=conversationAge(prefs.getLong("seen.$id",0L),now)
+                    Box(Modifier.fillMaxWidth().animateItem()){
+                        top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,onClick={select(id,body)},
+                            startAction={Box(Modifier.padding(end=10.dp)){Glyph(if(flowName==null)"chat" else "workflow",18)}},
+                            endActions={
+                                if(age.isNotEmpty())Text(age,style=MaterialTheme.typography.labelSmall,
+                                    color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
+                                if(id==current && (forkTurns.isNotEmpty() || compact!=null))Box {
+                                    var options by remember(id){mutableStateOf(false)}
+                                    ActionIcon("more",uiString(R.string.aide_thread_options)){options=true}
+                                    WorkbenchMenu(options,{options=false},buildList {
+                                        if(forkTurns.isNotEmpty())add(WorkbenchChoice(uiString(R.string.chat_fork)){choosingTurn=true})
+                                        if(compact!=null)add(WorkbenchChoice(uiString(R.string.chat_compact)){compress()})
+                                    },alignEnd=true)
+                                }
+                            })
+                    }
                 }
-                val title=flowName ?: metadata.first ?: uiString(R.string.aide_empty_chat)
-                val last=metadata.second?.takeUnless {it==title}
-                val summary=listOfNotNull(uiString(R.string.chat_current).takeIf {id==current},
-                    uiString(R.string.chat_workflow).takeIf {flowName!=null},last).joinToString(" · ").ifEmpty {null}
-                val age=conversationAge(prefs.getLong("seen.$id",0L),now)
-                Box(Modifier.fillMaxWidth().animateItem()){
-                    top.yukonga.miuix.kmp.basic.BasicComponent(title=title,summary=summary,onClick={select(id,body)},
-                        startAction={Box(Modifier.padding(end=10.dp)){Glyph(if(flowName==null)"chat" else "workflow",18)}},
-                        endActions={
-                            if(age.isNotEmpty())Text(age,style=MaterialTheme.typography.labelSmall,
-                                color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
-                            if(id==current)Box {
-                                var options by remember(id){mutableStateOf(false)}
-                                ActionIcon("more",uiString(R.string.aide_thread_options)){options=true}
-                                WorkbenchMenu(options,{options=false},buildList {
-                                    add(WorkbenchChoice(uiString(R.string.chat_start)){select(UUID.randomUUID().toString(),"")})
-                                    if(forkTurns.isNotEmpty())add(WorkbenchChoice(uiString(R.string.chat_fork)){choosingTurn=true})
-                                    if(compact!=null)add(WorkbenchChoice(uiString(R.string.chat_compact)){compress()})
-                                },alignEnd=true)
-                            }
-                        })
-                }
+                if(clearArchive!=null)item {MenuRow("history",uiString(R.string.chat_clear_archive),uiString(R.string.chat_project_only)){dismiss();clearArchive()}}
             }
-            if(clearArchive!=null)item {MenuRow("history",uiString(R.string.chat_clear_archive),uiString(R.string.chat_project_only)){dismiss();clearArchive()}}
         }
     }
 }

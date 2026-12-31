@@ -117,32 +117,43 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
         } finally { conn.disconnect() }
     }
 
-    override suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?) = withModelProgress<JSONObject> {progress->
-        suspendCancellableCoroutine { wait ->
-            val connection=AtomicReference<HttpsURLConnection?>()
-            val task=Runnable {
-                if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText,{
-                    if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
-                    progress()
-                }) { conn ->
-                    connection.set(conn)
-                    if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
-                } })
+    override suspend fun next(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?) =
+        ModelRetry.request { nextAttempt(history,allowed,onText) }
+
+    private suspend fun nextAttempt(history:JSONArray, allowed:Set<String>, onText:((String)->Unit)?):JSONObject {
+        val accepted=java.util.concurrent.atomic.AtomicBoolean(false)
+        try {
+            return withModelProgress {progress->
+                suspendCancellableCoroutine { wait ->
+                    val connection=AtomicReference<HttpsURLConnection?>()
+                    val task=Runnable {
+                        if(wait.isActive)wait.resumeWith(runCatching { request(history,allowed,onText,{
+                            if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
+                            progress()
+                        },accepted={accepted.set(true)}) { conn ->
+                            connection.set(conn)
+                            if(!wait.isActive)throw kotlinx.coroutines.CancellationException()
+                        } })
+                    }
+                    wait.invokeOnCancellation {
+                        modelWorkers.remove(task)
+                        connection.get()?.let { conn -> Thread({conn.disconnect()},"aide-model-close").apply {isDaemon=true;start()} }
+                    }
+                    try {modelWorkers.execute(task)} catch(e:java.util.concurrent.RejectedExecutionException){
+                        wait.resumeWithException(IllegalStateException("模型请求繁忙，请稍后重试",e))
+                    }
+                }
             }
-            wait.invokeOnCancellation {
-                modelWorkers.remove(task)
-                connection.get()?.let { conn -> Thread({conn.disconnect()},"aide-model-close").apply {isDaemon=true;start()} }
-            }
-            try {modelWorkers.execute(task)} catch(e:java.util.concurrent.RejectedExecutionException){
-                wait.resumeWithException(IllegalStateException("模型请求繁忙，请稍后重试",e))
-            }
+        } catch(e:java.io.IOException) {
+            if(accepted.get())throw IllegalStateException("模型回复中断，未重复发送请求",e)
+            throw e
         }
     }
 
     fun step(history:JSONArray,allowed:Set<String>, opened:(HttpsURLConnection)->Unit={}):JSONObject =
         request(history,allowed,null,opened=opened)
 
-    private fun request(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?,progress:()->Unit={},forceJson:Boolean=false,opened:(HttpsURLConnection)->Unit):JSONObject {
+    private fun request(history:JSONArray,allowed:Set<String>,onText:((String)->Unit)?,progress:()->Unit={},forceJson:Boolean=false,accepted:()->Unit={},opened:(HttpsURLConnection)->Unit):JSONObject {
         val conn=open(chatEndpoint(endpoint))
         var measured:ContextUsage?=null
         var receipt:((ContextUsage)->Unit)?=null
@@ -185,17 +196,18 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
                     error("服务未接受所选推理强度，请在模型设置里切换为默认或其他支持的档位")
                 if(onText!=null && !forceJson && requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){
                     requestUsage=false
-                    return request(history,allowed,onText,progress,opened=opened)
+                    return request(history,allowed,onText,progress,accepted=accepted,opened=opened)
                 }
                 // An explicit schema rejection precedes generation. Never
                 // retry a timeout, partial response, or an actual tool call.
                 if(canFallback && rejectedFunctionSchema(reason)){
                     strictTools=true
-                    return request(history,allowed,onText,progress,forceJson,opened)
+                    return request(history,allowed,onText,progress,forceJson,accepted,opened)
                 }
-                if(onText!=null && !forceJson && "stream" in reason.lowercase())return request(history,allowed,onText,progress,true,opened)
+                if(onText!=null && !forceJson && "stream" in reason.lowercase())return request(history,allowed,onText,progress,true,accepted,opened)
             }
-            require(conn.responseCode in 200..299){"模型服务 HTTP "+conn.responseCode}
+            if(conn.responseCode !in 200..299)throw ModelRetry.Status(conn.responseCode,conn.getHeaderField("Retry-After"))
+            accepted()
             val answer=if(onText!=null && conn.contentType.orEmpty().startsWith("text/event-stream",ignoreCase=true)){
                 conn.inputStream.countReply {pulses}.reader(Charsets.UTF_8).use {readChatEvents(it,onText,{value->measured=value},progress,history.optJSONObject(0)?.optBoolean("aidePlanOnly")==true,summary,pulses)}
             }else{

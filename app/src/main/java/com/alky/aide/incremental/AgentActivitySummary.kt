@@ -100,7 +100,7 @@ private class ActivityReader(private val prefs:SharedPreferences){
     }
 }
 
-@Composable internal fun AgentActivitySummary(journal:DeviceJournal,liveTurn:String?){
+@Composable internal fun AgentActivitySummary(journal:DeviceJournal,liveTurn:String?,divider:Boolean=false){
     val prefs=journal.files.ws.preferences
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val active=LocalPanelActive.current
@@ -136,6 +136,8 @@ private class ActivityReader(private val prefs:SharedPreferences){
             activity.stopped.takeIf {it>0}?.let {uiString(R.string.work_stopped, it)}
         ).joinToString(" · ").ifEmpty {uiString(R.string.work_completed)}
         Column(Modifier.fillMaxWidth()){
+            if(divider)androidx.compose.material3.HorizontalDivider(Modifier.padding(start=50.dp,end=16.dp),
+                color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.38f))
             BasicComponent(
                 modifier=Modifier.semantics {stateDescription=if(open)uiString(R.string.work_expanded) else uiString(R.string.work_collapsed_state)},
                 insideMargin=PaddingValues(start=12.dp,end=16.dp,top=9.dp,bottom=9.dp),

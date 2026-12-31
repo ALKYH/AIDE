@@ -190,11 +190,10 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             }
         }
         val heading:@Composable ()->Unit={
-            WorkspacePanelHeader(when{assistant->uiString(R.string.work_change_monitor);focus.isEmpty()->uiString(R.string.work_project_changes);else->focus.substringAfterLast('/')},
-                if(focus.isEmpty())summary else focus.deviceParent().deviceLabel(data.roots)){
+            val actions:@Composable RowScope.()->Unit={
                 if(focus.isNotBlank())ActionIcon("back",uiString(R.string.work_back_to_all_changes)){focus=""}
                 ActionIcon("refresh",uiString(R.string.work_refresh_project_changes),!checking){refresh++;note=""}
-                if(compact && focus.isEmpty())ActionIcon(if(assistant)"diff" else "skill",if(assistant)uiString(R.string.work_back_to_all_changes) else uiString(R.string.work_view_tracked_changes)){
+                if(compact && focus.isEmpty())ActionIcon(if(assistant)"diff" else "history",if(assistant)uiString(R.string.work_back_to_all_changes) else uiString(R.string.work_view_tracked_changes)){
                     selectedTab=if(assistant)DeviceChangePage.Files else DeviceChangePage.Monitor
                     touch?.play(TouchCue.Detent)
                 }
@@ -206,8 +205,19 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                     ),alignEnd=true)
                 }
             }
+            // The directory sheet already owns the title and expansion button.
+            if(compact && focus.isEmpty()){
+                Row(Modifier.fillMaxWidth().padding(start=WorkbenchGutter,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(summary,Modifier.weight(1f),style=workspaceMeta(),color=MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                    actions()
+                }
+            }else WorkspacePanelHeader(
+                when{assistant->uiString(R.string.work_change_monitor);focus.isEmpty()->uiString(R.string.work_project_changes);else->focus.substringAfterLast('/')},
+                if(focus.isEmpty())summary else focus.deviceParent().deviceLabel(data.roots),
+                icon=if(assistant)"history" else if(focus.isEmpty())"diff" else "file",actions=actions)
             if(!compact && focus.isEmpty()){
-                TabRowWithContour(changeTabs.map(::workLabel),page,
+                TabRowWithContour(changeTabs.map(::workLabel),page,colors=workspaceTabs(),
                     onTabSelected={selectedTab=DeviceChangePage.entries[it];touch?.play(TouchCue.Detent)},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=10.dp),height=42.dp)
             }
@@ -220,7 +230,8 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
             val scoped=shown==assistantPage
             val source=if(scoped)assistantFeed else feed
             val visible=source ?: emptyFeed
-            LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(top=5.dp,bottom=if(compact)5.dp else LocalDockInset.current+64.dp)){
+            LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(compact)WorkbenchGutter else 0.dp,end=if(compact)WorkbenchGutter else 0.dp,
+                top=if(compact)0.dp else 8.dp,bottom=if(compact)5.dp else LocalDockInset.current+64.dp)){
                 fun rows(list:List<DeviceChange>){
                     items(list,key={it.id}){record->
                         val count=if(shown==0)byFile[record.path]?.size ?: 1 else 1
@@ -239,7 +250,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                                 if(shown==0)record.path.deviceParent().deviceLabel(visible.roots)
                                 else if(scoped)(reviewTool(record.author.tool)?.title?.let {chatLabel(it)} ?: workLabel(record.author.tool))+" · "+record.path.deviceParent().deviceLabel(visible.roots)
                                 else record.sourceLabel(visible),
-                                deviceDate(record.time)
+                                if(!scoped)deviceDate(record.time) else null
                             )
                             items.joinToString(" · ")
                         }
@@ -252,7 +263,7 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                         val canRead=!record.directory && record.kind!="D"
                         val mayRevert=!record.undone && record.inverse==null && record.state=="applied"
                         DeviceRow(if(record.directory)"files" else "file",record.path.substringAfterLast('/'),subtitle,compact,
-                            Modifier.animateItem(),mark=mark,warning=status=="conflict" || status=="unavailable" || status=="recovered",
+                            Modifier.animateItem(),mark=mark,stamp=if(scoped)deviceDate(record.time) else "",warning=status=="conflict" || status=="unavailable" || status=="recovered",
                             choices={
                                 buildList {
                                     if(!record.directory)add(WorkbenchChoice(if(record.baselineEvent!=null)uiString(R.string.work_view_net_diff) else uiString(R.string.work_view_this_diff)){inspect()})
@@ -268,11 +279,14 @@ private fun DeviceChange.sourceLabel(feed:ChangeFeed):String{
                             },click=::inspect)
                     }
                 }
-                if(scoped && !compact && monitor!=null)item(key="monitor-collection"){
-                    MonitorCollection(journal,monitor.paths,visible.roots,busy || monitor.saving,
-                        monitor.add,monitor.inject,monitor.remove,open)
+                if(scoped)item(key="monitor-overview"){
+                    if(compact)AgentActivitySummary(journal,liveTurn)
+                    else WorkspaceSurface(Modifier.animateItem()){
+                        if(monitor!=null)MonitorCollection(journal,monitor.paths,visible.roots,busy || monitor.saving,
+                            monitor.add,monitor.inject,monitor.remove,open)
+                        AgentActivitySummary(journal,liveTurn,divider=monitor!=null)
+                    }
                 }
-                if(scoped)item(key="agent-activity"){AgentActivitySummary(journal,liveTurn)}
                 if(source==null){
                     if(failure.isBlank())item {DeviceNotice(uiString(R.string.work_loading_history))}
                 }else if(scoped){

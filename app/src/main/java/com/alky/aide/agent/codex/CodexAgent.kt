@@ -153,9 +153,7 @@ internal class CodexAgent(
         val remote = withTimeout(15000) { binder.await() }
         peer=remote
         val provider=providerUrl()
-        val relay=if(provider.startsWith("https://"))recorder?.let {
-            CodexRequestTransport(provider,key,it)
-        } else null
+        val relay=if(provider.startsWith("https://")) CodexRequestTransport(provider,key,recorder) else null
         transport=relay
         if(closed.get()){relay?.close();error("会话已关闭")}
         Messenger(remote).send(Message.obtain(null, 1).apply {

@@ -54,14 +54,15 @@ class KnowledgeAppServerTest {
             enabled = false
             [feedback]
             enabled = false
-            [model_providers.aide]
-            name = "AIDE fixture"
-            base_url = "$base"
-            wire_api = "responses"
-            request_max_retries = 0
-            stream_max_retries = 0
         """.trimIndent())
-        val launcher=ProcessBuilder(executable,"app-server").directory(home).redirectError(home.resolve("stderr.log"))
+        // Exercise Android's real retry settings together with the provider
+        // overrides supplied by the JNI launcher.
+        installDirectCatalog(home, File("src/main/assets/codex-direct-models.json").readBytes())
+        val launcher=ProcessBuilder(executable,"app-server",
+            "-c","model_providers.aide.name=\"AIDE\"",
+            "-c","model_providers.aide.base_url=\"$base\"",
+            "-c","model_providers.aide.wire_api=\"responses\""
+        ).directory(home).redirectError(home.resolve("stderr.log"))
         launcher.environment().apply {
             keys.removeIf {it.lowercase() !in setOf("systemroot","windir","path","pathext","comspec")}
             for (key in listOf("CODEX_HOME","HOME","USERPROFILE","APPDATA","LOCALAPPDATA"))

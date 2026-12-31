@@ -40,7 +40,6 @@ class LiveAgentE2eTest {
     private fun newChat() {
         val id=prefs.getString("chatThread","first")
         press("对话历史")
-        press("线程选项")
         press("新对话")
         ui.waitUntil(8000){prefs.getString("chatThread","first")!=id && chat().isEmpty()}
     }

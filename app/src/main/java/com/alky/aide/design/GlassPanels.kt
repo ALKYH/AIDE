@@ -25,6 +25,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import kotlin.math.ceil
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -35,6 +36,8 @@ import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.unit.dp
 
 private const val FrostReduction=4f
+internal val PageWashHeight=210.dp
+internal fun ColorScheme.pageWashTint()=lerp(surface,primaryContainer,.22f)
 
 internal class GlassScene {
     var layer by mutableStateOf<GraphicsLayer?>(null)
@@ -44,7 +47,7 @@ internal class GlassScene {
 internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
 
 // Apply only to an overlay outside the captured page (a sibling, dialog or sheet).
-@Composable internal fun Modifier.frostedOverlay(shape:Shape,settled:Boolean=true,alreadyClipped:Boolean=false):Modifier {
+@Composable internal fun Modifier.frostedOverlay(shape:Shape,settled:Boolean=true,alreadyClipped:Boolean=false,base:Color=MaterialTheme.colorScheme.surface,anchor:Dp?=null):Modifier {
     val display=LocalDisplay.current
     if(display.style!=VisualStyle.GLASS)return this
     val scene=LocalGlassScene.current
@@ -55,9 +58,9 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
         if(acceleration && scene!=null)scene.floatingSurfaces++
         onDispose {if(acceleration && scene!=null)scene.floatingSurfaces--}
     }
-    val base=MaterialTheme.colorScheme.surfaceContainerHigh
-    val highlight=Color.White.copy(alpha=if(base.luminance()>.5f).18f else .04f)
-    val edge=MaterialTheme.colorScheme.primary.copy(alpha=.035f)
+    val highlight=Color.White.copy(alpha=if(base.luminance()>.5f).08f else .014f)
+    val edge=MaterialTheme.colorScheme.primary.copy(alpha=.014f)
+    val tint=MaterialTheme.colorScheme.pageWashTint()
     val sample=if(hardware)scene?.layer else null
     val density=androidx.compose.ui.platform.LocalDensity.current.density
     val optics=remember(base,display.glassLevel,density){
@@ -84,6 +87,13 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
         }else null
         val milk=base.copy(alpha=if(sample==null)1f else .95f-.025f*display.glassLevel)
         val sheen=Brush.linearGradient(listOf(highlight,Color.Transparent,edge))
+        // Continue the toolbar wash at its page coordinate rather than
+        // starting a second gradient at the top edge of the dropdown.
+        val fadeHeight=anchor?.let {(PageWashHeight-it).toPx()} ?: 0f
+        val wash=anchor?.takeIf {fadeHeight>0f}?.let {
+            Brush.verticalGradient(listOf(tint,tint.copy(alpha=0f)),
+                startY=-it.toPx(),endY=fadeHeight)
+        }
         if(blurred!=null && sample!=null && scene!=null){
             val offset=scene.origin-origin
             // The recorded commands reference the live page layer.
@@ -96,6 +106,7 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
             if(showBackdrop && blurred!=null)scale(FrostReduction,pivot=Offset.Zero){drawLayer(blurred)}
             drawRect(if(showBackdrop)milk else base)
             drawRect(sheen)
+            if(wash!=null)drawRect(wash,size=size.copy(height=minOf(size.height,fadeHeight)))
         }
     }
 }
@@ -137,16 +148,19 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
 }
 
 @Composable internal fun FloatingPanel(modifier:Modifier,shape:Shape=RoundedCornerShape(top.yukonga.miuix.kmp.layout.BottomSheetDefaults.cornerRadius),
-    settled:Boolean=true,cacheContent:Boolean=false,content:@Composable ()->Unit){
+    settled:Boolean=true,cacheContent:Boolean=false,topAnchored:Boolean=false,content:@Composable ()->Unit){
     val glass=LocalDisplay.current.style==VisualStyle.GLASS
-    MiuixPanelStyle {
+    // Read the page surface before the Miuix typography wrapper replaces it.
+    val paper=MaterialTheme.colorScheme.surface
+    val anchor=if(topAnchored)WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()+ProjectBarHeight else null
+    MiuixPanelStyle(paper) {
         top.yukonga.miuix.kmp.basic.Surface(modifier.pointerInput(Unit){
             awaitPointerEventScope {while(true)awaitPointerEvent()}
         },shape,
-            color=if(glass)Color.Transparent else top.yukonga.miuix.kmp.layout.BottomSheetDefaults.backgroundColor(),
+            color=if(glass)Color.Transparent else paper,
             shadowElevation=5.dp){
             val layer=if(cacheContent)Modifier.graphicsLayer {compositingStrategy=CompositingStrategy.Offscreen} else Modifier
-            Box(if(glass)layer.frostedOverlay(shape,settled,alreadyClipped=true) else layer){content()}
+            Box(if(glass)layer.frostedOverlay(shape,settled,alreadyClipped=true,base=paper,anchor=anchor) else layer){content()}
         }
     }
 }
@@ -181,7 +195,7 @@ internal val LocalGlassScene=staticCompositionLocalOf<GlassScene?> {null}
     val colors=if(glass)Brush.linearGradient(listOf(
         Color.White.copy(alpha=if(light).85f else .23f),scheme.outlineVariant.copy(alpha=.45f),
         scheme.primary.copy(alpha=if(light).12f else .21f))) else null
-    val base=if(floating)scheme.surfaceContainerHigh else scheme.surfaceContainerLow
+    val base=if(floating)scheme.surface else scheme.surfaceContainerLow
     Surface(modifier,shape=form,color=if(floating && glass)Color.Transparent else base,contentColor=scheme.onSurface,
         border=colors?.let {BorderStroke(1.dp,it)},
         shadowElevation=when{floating->5.dp; display.style==VisualStyle.CLASSIC->2.dp;else->0.dp}){

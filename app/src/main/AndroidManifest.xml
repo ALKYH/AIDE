@@ -91,6 +91,8 @@
       android:value="User-initiated cross-app phone-use session with visible controls and stop action, without screen capture"/>
  </service>
  <service android:name=".TurnService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync"/>
+ <service android:name="com.alky.aide.python.PythonService" android:exported="false"
+     android:isolatedProcess="true" android:process=":isolated_python"/>
  <service android:name=".CodexService" android:process=":codex" android:exported="false"/>
  <service android:name=".PhoneCodexService" android:process=":codex_phone" android:exported="false"/>
  </application></manifest>

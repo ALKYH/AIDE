@@ -10,7 +10,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentSelectionTest {
-    private class Reply(url:URL, val body:String="""{"choices":[{"message":{"role":"assistant","content":"ok"}}]}""",val status:Int=200):HttpsURLConnection(url) {
+    private open class Reply(url:URL, val body:String="""{"choices":[{"message":{"role":"assistant","content":"ok"}}]}""",val status:Int=200):HttpsURLConnection(url) {
         val request=ByteArrayOutputStream()
         override fun getOutputStream()=request
         override fun getResponseCode()=status
@@ -23,6 +23,25 @@ class AgentSelectionTest {
         override fun disconnect() {}
         override fun usingProxy()=false
     }
+    @Test fun transientResponsesRecoverButAcceptedStreamsNeverReplay()=kotlinx.coroutines.runBlocking {
+        val history=JSONArray().put(msg("user","hello"))
+        var calls=0
+        val agent=Agent("https://example.invalid","chosen",""){
+            calls++
+            if(calls==1)Reply(it,status=503) else Reply(it)
+        }
+        assertEquals("ok",agent.next(history,emptySet()).getString("content"))
+        assertEquals(2,calls)
+        val stream=Agent("https://example.invalid","chosen",""){
+            calls++
+            object:Reply(it){
+                override fun getInputStream():java.io.ByteArrayInputStream=throw java.net.SocketException("closed")
+            }
+        }
+        assertTrue(runCatching {stream.next(history,emptySet())}.isFailure)
+        assertEquals(3,calls)
+    }
+
     @Test fun nativeRequestAndNonStreamingResponseFeedVisibleConversation(){
         val sink=TokenInbox()
         val agent=Agent("https://example.invalid","chosen",""){Reply(it)}

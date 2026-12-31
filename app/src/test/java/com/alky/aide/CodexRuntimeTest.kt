@@ -34,7 +34,14 @@ class CodexRuntimeTest {
         File(home, name).writeText("stale")
         installDirectCatalog(home, catalog)
         assertArrayEquals(catalog, File(home, name).readBytes())
-        assertEquals("model_catalog_json = \"$name\"\nskills.bundled.enabled = false\n" + other, config.readText())
+        val provider = "model_providers.aide.name = \"AIDE\"\n"
+        val retryOnly = "model_providers.aide.request_max_retries = 0\nmodel_providers.aide.stream_max_retries = 0\nskills.bundled.enabled = false\n" + other
+        val setting = "model_catalog_json = \"$name\"\n"
+        assertEquals(setting + provider + retryOnly, config.readText())
+        config.writeText(setting + retryOnly)
+        installDirectCatalog(home, catalog)
+        installDirectCatalog(home, catalog)
+        assertEquals(provider + setting + retryOnly, config.readText())
         val custom = "model_catalog_json = \"custom.json\"\n" + other
         config.writeText(custom)
         installDirectCatalog(home, catalog)

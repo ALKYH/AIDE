@@ -35,6 +35,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
     VisualStyle.GLASS -> RoundedCornerShape(20.dp)
 }
 
+@Composable internal fun workspaceTabs()=with(MaterialTheme.colorScheme){
+    top.yukonga.miuix.kmp.basic.TabRowDefaults.tabRowColors(
+        backgroundColor=onSurface.copy(alpha=.055f),contentColor=onSurfaceVariant,
+        selectedBackgroundColor=primary.copy(alpha=.15f),selectedContentColor=primary)
+}
+
 @Composable internal fun workspacePaper()=with(MaterialTheme.colorScheme){
     if(surface.luminance()<.45f || surfaceContainerLowest==background)surfaceContainerLow else surfaceContainerLowest
 }

@@ -188,7 +188,7 @@ private fun Modifier.headerWidth(value:()->Dp)=layout {measurable,constraints->
             val shown=panel ?: last
             FloatingPanel(Modifier.widthIn(max=600.dp).fillMaxWidth().height(height).graphicsLayer {
                 translationY=pull-size.height*kotlin.math.abs(back.floatValue)
-            },shape=RoundedCornerShape(bottomStart=26.dp,bottomEnd=26.dp)){
+            },shape=RoundedCornerShape(bottomStart=26.dp,bottomEnd=26.dp),topAnchored=true){
                 Column(Modifier.fillMaxSize()){
                     Box(Modifier.weight(1f)){PanelSwap(shown,Modifier.fillMaxSize()){page->
                         when(page){HeaderPanel.Projects->projects();HeaderPanel.History->history();null->Unit}

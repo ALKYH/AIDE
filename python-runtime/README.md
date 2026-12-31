@@ -16,6 +16,12 @@
 
 应用内安装会检查 APK 签名、与主应用签名证书的一致性、包名、精确版本及设备 ABI，并限制安装文件不超过 16 MiB。启动服务时还会核对签名、版本、隔离进程标记和签名级绑定权限。普通安装包不会改变现有 AIDE 的签名。出现证书不一致时，应获取匹配版本。
 
+## 启动和验证
+
+主应用优先在自己的非导出隔离服务中加载已安装、同签名的 v3 组件。这样在系统限制跨应用绑定时也能使用 CPython，无需授予自启动权限。解释器和标准库仍由组件提供。只有脚本尚未交付且隔离服务启动失败时才可换用另一隔离服务。脚本开始执行后，超时、异常或断开都不会自动重跑。
+
+选择本地助手，在对话中发送 `/python import sys; print(sys.implementation.name, sys.version.split()[0], sum(range(10)))`。使用当前组件时应得到 `cpython 3.13.16 45`。如果得到 `micropython`，请先检查引擎选择与组件安装状态。
+
 ## 构建
 
 需要 JDK 25、Python 3.11+、SDK 37.2、NDK 28.2.13676358。设置 `ANDROID_HOME` 或为独立工程配置 `python-runtime/local.properties`。可用 `ANDROID_NDK_HOME` 指定兼容 NDK。以下命令从仓库根目录执行。Windows 可把 `./gradlew` 替换为 `.\gradlew.bat`。

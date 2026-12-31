@@ -54,4 +54,6 @@
     <string name="aide_time_secs">%1$s s</string>
     <string name="aide_copy_failed">Could not copy this reply</string>
     <string name="aide_monitor_tab">Monitor</string>
+    <string name="model_retries">Model request retries</string>
+    <string name="model_retries_summary">Back off exponentially for network errors, rate limits and temporary outages. Never replay a started reply. Select 0 to disable.</string>
 </resources>

@@ -186,13 +186,22 @@ internal class AgentPython(context: Context, project: String) {
                 .put("quota", if(project)PythonFiles.MAX_QUOTA else quota).put("persist", persist || project)
                 .put("heap", choice("pythonHeap", 2, setOf(1,2,4)) * 1024 * 1024)
             bridge?.configure(request)
-            val response = withTimeoutOrNull(if(bridge==null)seconds * 1000L else 300_000L) {
-                if (native) {
-                    val payload=request.toString().toByteArray()
-                    require(payload.size<=4*1024*1024){"CPython 组件输入帧超过 4 MiB，请减少挂载的文件或切换轻量引擎"}
-                    CPython.run(app,payload,PythonExtensions(app).active(),bridge,seconds)
-                }
-                else JavaScriptSandbox.createConnectedInstanceAsync(app).result { it.close() }.use { sandbox ->
+            val response = if (native) {
+                val version=checkNotNull(CPython.installedVersion(app)){"CPython 组件已卸载"}
+                val staged=version==CPython.version && (mount==null || bridge!=null)
+                if(staged)request.put("code",CPython.bootstrap)
+                val payload=request.toString().toByteArray()
+                require(payload.size<=4*1024*1024){"CPython 组件输入帧超过 4 MiB，请减少挂载的文件或切换轻量引擎"}
+                withTimeoutOrNull(300_000L){
+                    CPython.run(app,payload,PythonExtensions(app).active(),bridge,seconds,version,
+                        if(staged)program.toByteArray() else null){
+                        check(diagnostic || pythonAllowed(settings)){"Python 执行权限已关闭"}
+                        check(settings.getString("pythonEngine","自动")!="MicroPython"){"Python 引擎已切换，请重新运行"}
+                        if(expected!=null)checkActionAllowed(callPythonTool)
+                    }
+                } ?: error("Python 会话超时，已关闭隔离进程")
+            } else withTimeoutOrNull(seconds * 1000L) {
+                JavaScriptSandbox.createConnectedInstanceAsync(app).result { it.close() }.use { sandbox ->
                     val features = listOf(JavaScriptSandbox.JS_FEATURE_WASM_COMPILATION,
                         JavaScriptSandbox.JS_FEATURE_PROMISE_RETURN, JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE,
                         JavaScriptSandbox.JS_FEATURE_PROVIDE_CONSUME_ARRAY_BUFFER,

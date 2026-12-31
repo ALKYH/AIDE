@@ -36,8 +36,7 @@ class KnowledgeUiTest {
     private fun newConversation(){
         val old=prefs.getString("chatThread","first")
         node(hasContentDescription("对话历史") and isEnabled()).performClick()
-        node(hasContentDescription("线程选项")).performClick()
-        node(hasText("新对话")).performClick()
+        node(hasContentDescription("新对话")).performClick()
         ui.waitUntil(8000){prefs.getString("chatThread","first")!=old && prefs.getString("chat","").isNullOrEmpty()}
     }
 

@@ -66,6 +66,7 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs=context.getSharedPreferences("studio",Context.MODE_PRIVATE)
     var suggest by pref(prefs,"chatSuggestions","开")
+    var retries by pref(prefs,ModelRetry.key,ModelRetry.defaultRetries.toString())
     var remote by remember { mutableStateOf(guideEngine != null || selected != offlineModel) }
     var address by remember { mutableStateOf(endpoint) }
     var model by remember { mutableStateOf(defaultModel) }
@@ -221,6 +222,10 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
             }
             ToggleRow(if(guideEngine!=null)uiString(R.string.pref_store_key_securely) else uiString(R.string.pref_encrypt_and_store_the_key_on),persist,enabled=!busy){persist=it}
+        }
+        SettingsCard {
+            SettingsChoice(uiString(R.string.model_retries),ModelRetry.choices,ModelRetry.count(retries).toString(),
+                uiString(R.string.model_retries_summary)){retries=it}
         }
         if (guideEngine == null) SettingsSection(uiString(R.string.pref_input_suggestions)){
             ToggleRow(uiString(R.string.pref_use_the_current_model_for_suggestions),suggest=="开",enabled=!busy){suggest=if(it)"开" else "关"}

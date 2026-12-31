@@ -2,6 +2,8 @@
 -keep class com.alky.aide.ProjectDeviceService { public <init>(); }
 -keep class com.alky.aide.VirtualScreenService { public <init>(); }
 -keep class com.alky.aide.VirtualScreenMain { public static void main(java.lang.String[]); }
+# The isolated loader resolves this JNI owner and its entry point by name.
+-keep class com.alky.aide.python.PythonService { *; }
 # JNA binds native method names and reads structure fields via reflection.
 -keep class com.sun.jna.** { *; }
 -keep class org.vosk.** { *; }
