@@ -25,6 +25,9 @@ private val localHelp get()=offlineText(R.string.chat_local_help,"""本地助手
 
 更多操作见输入框的「＋」。附件可用 /python 从 /input 读取。需要自由规划时，请切换到在线模型。""")
 
+internal fun offlineFailure(denied:Boolean,text:String)=reply(
+    if(denied)offlineText(R.string.chat_local_denied,"已停止。本次操作未执行。") else text)
+
 internal fun reply(text: String) = msg("assistant", text)
 internal fun call(name: String, args: JSONObject = JSONObject()): JSONObject {
     val function = JSONObject().put("name", name).put("arguments", args.toString())
@@ -76,9 +79,8 @@ private fun localRequest(history:JSONArray,editorPath:String?,available:Set<Stri
         if (turn.optString("role") == "tool") {
             val name = calls[turn.optString("tool_call_id")] ?: continue
             val result = turn.optString("content")
-            if (!turn.optBoolean("aideToolSucceeded",true) || !turn.has("aideToolSucceeded") &&
-                (result=="用户已拒绝" || result.startsWith("失败：")))
-                return reply(if(result=="用户已拒绝")offlineText(R.string.chat_local_denied,"已停止。本次操作未执行。") else result)
+            if (!turn.optBoolean("aideToolSucceeded",true))
+                return offlineFailure(turn.optString("aideToolStatus")==ToolStatus.Denied.name,result)
             paths[turn.optString("tool_call_id")]?.let {reads[it]=result}
             results[name] = result
         }

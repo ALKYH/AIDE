@@ -66,7 +66,7 @@ internal object ToolRegistry {
         try {
             return tool.execute(app,owner,handler)
         }catch(error:Throwable){
-            TaskLedger.move(owner.taskId,if(error is CancellationException)TaskStage.Cancelled else TaskStage.Failed)
+            TaskLedger.move(owner.taskId,if(error is CancellationException || error is ToolDenied)TaskStage.Cancelled else TaskStage.Failed)
             throw error
         }
     }

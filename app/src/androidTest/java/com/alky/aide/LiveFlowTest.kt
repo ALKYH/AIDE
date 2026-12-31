@@ -4,7 +4,6 @@ import com.alky.aide.engine.FlowKind
 
 import android.app.job.JobScheduler
 import android.content.Intent
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.ui.test.*
@@ -264,7 +263,7 @@ class LiveFlowTest {
     }
 
     @Test fun liveWorkflow(){
-        assumeTrue(Build.HARDWARE=="ranchu" && opts.getString("flowLive")=="yes")
+        assumeTrue(disposableAgentDevice() && opts.getString("flowLive")=="yes")
         check(stage in setOf("setup","generate","manual","timed"))
         try {
             check(ctx.getSharedPreferences("projects",0).getString("active","default")=="default")

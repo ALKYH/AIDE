@@ -48,5 +48,10 @@ internal class ChatBinding(private val prefs: SharedPreferences, private val loc
             .put("thread", remote).toString()).apply()
     }
 
-
+    fun saveTurn(scope:String,history:String,client:CodexAgent,turn:String,tools:Set<String>,record:Boolean=true){
+        save(scope,history,client.threadId)
+        if(record)prefs.edit().putString("codex.turn.$turn",client.turnId)
+            .putString("codex.remote.$turn",client.threadId).putString("codex.scope.$turn",scope)
+            .putStringSet("codex.tools.$turn",tools.toSet()).apply()
+    }
 }

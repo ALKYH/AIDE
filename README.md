@@ -7,8 +7,8 @@
 整理文档、修改代码、自动生成周报。<br>
 在对话里交代任务，在工作区逐项核对改动。
 
-[![Android 10+ 精简版](https://img.shields.io/badge/Android_10%2B-精简版_8.4_MiB-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.5/AIDE-v3.5.5-lite.apk)
-[![Android 10+ 全扩展版](https://img.shields.io/badge/Android_10%2B-全扩展版_167.8_MiB-215b66?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.5.5/AIDE-v3.5.5-full.apk)
+[![Android 10+ 精简版](https://img.shields.io/badge/Android_10%2B-精简版_8.4_MiB-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-lite.apk)
+[![Android 10+ 全扩展版](https://img.shields.io/badge/Android_10%2B-全扩展版_167.8_MiB-215b66?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-full.apk)
 [![iOS 16+ 开发预览](https://img.shields.io/badge/iOS_16%2B-开发预览_需重签-343941?style=flat-square&logo=apple&logoColor=white)](#iphone)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
@@ -45,14 +45,14 @@
 
 **第一次用，推荐 Android 精简版。** 两个版本都能编辑文件、管理 Git、使用本地助手和连接在线模型。区别在于扩展什么时候下载。
 
-| Android 3.5.5 · Android 10 及以上 | 如何选择 |
+| Android 3.6.0 · Android 10 及以上 | 如何选择 |
 | --- | --- |
-| **[下载精简版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.5.5/AIDE-v3.5.5-lite.apk)** · 8.4 MiB | 先试用，需要时再下载 Codex、CPython 或离线语音。 |
-| **[下载全扩展版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.5.5/AIDE-v3.5.5-full.apk)** · 167.8 MiB | 一次备好上述组件和普通话语音模型，首次用到时从安装包部署。 |
+| **[下载精简版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-lite.apk)** · 8.4 MiB | 先试用，需要时再下载 Codex、CPython 或离线语音。 |
+| **[下载全扩展版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-full.apk)** · 167.8 MiB | 一次备好上述组件和普通话语音模型，首次用到时从安装包部署。 |
 
 两版可相互覆盖安装，切回精简版会保留已部署的扩展。**全扩展版不含大语言模型**，使用 Native 或 Codex 仍需连接模型服务。只想试试文件处理，可以先离线体验。
 
-[Android 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.5.5) · [文件校验值](https://github.com/ALKYH/AIDE/releases/download/v3.5.5/SHA256SUMS.txt) · [iPhone 安装条件](#iphone)
+[Android 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.6.0) · [文件校验值](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/SHA256SUMS.txt) · [iPhone 安装条件](#iphone)
 
 <details>
 <summary>设备兼容性、升级和签名核验</summary>
@@ -64,7 +64,7 @@
 使用 Android SDK Build Tools 检查发布证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v3.5.5-lite.apk
+apksigner verify --print-certs AIDE-v3.6.0-lite.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。核对安装包文件本身时，请使用发布页的 `SHA256SUMS.txt`。
@@ -308,7 +308,7 @@ iPhone 版可以编辑本机文本、选中代码提问、直接连接模型。�
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.5.5](https://github.com/ALKYH/AIDE/tree/v3.5.5) | Android 主工程，包含 [engine-core](engine-core)，应用入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.6.0](https://github.com/ALKYH/AIDE/tree/v3.6.0) | Android 主工程，包含 [engine-core](engine-core)，应用入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
 | [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 准备 JDK 25、Python 3.11+（可执行命令为 `python`）、Android SDK 37.2 和 Build Tools 37.0.0。设置 `ANDROID_HOME` 或在 `local.properties` 中填写 `sdk.dir`。工程使用 Gradle Wrapper 9.7.1 和 AGP 9.5.3。首次构建会获取并校验 Termux Bash 入口程序，缓存位于 Gradle 用户目录的 `aide-termux`。
@@ -348,4 +348,4 @@ Rust 构建脚本使用锁定的上游版本。已有 Codex 仓库可通过 `-Pc
 
 [开发约定](AGENTS.md) · [Android CI](.github/workflows/android.yml) · [发布校验](.github/workflows/release.yml) · [界面性能](docs/ui-performance-audit.md) · [Codex 性能](docs/codex-android-performance.md)
 
-由 [ALKYH](https://github.com/ALKYH) 和 AIDE 贡献者开发。原创代码采用 [Apache License 2.0](LICENSE)。第三方组件和署名见 [NOTICE](NOTICE)。随包分发的 Bash 遵循[独立许可](app/src/main/assets/third-party/bash/COPYING)，可下载[对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.5.5/AIDE-Termux-Bash-5.3.20-sources.zip)。
+由 [ALKYH](https://github.com/ALKYH) 和 AIDE 贡献者开发。原创代码采用 [Apache License 2.0](LICENSE)。第三方组件和署名见 [NOTICE](NOTICE)。随包分发的 Bash 遵循[独立许可](app/src/main/assets/third-party/bash/COPYING)，可下载[对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-Termux-Bash-5.3.20-sources.zip)。

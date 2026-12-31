@@ -25,7 +25,10 @@ internal class FlowTools(val ws:Workspace,val thread:String,val turn:String,hell
     private val builds by lazy {FlowToolsBuild(ws,thread,permission,schemeId)}
     // Keep fingerprints, not a second workspace in memory. A read may span many
     // model round trips before a write, including a truncated read or line slice.
-    private val files by lazy { FileToolSession(ws,null,snapshots) }
+    private val actions by lazy {
+        WorkspaceActions(ws,FileToolSession(ws,null,snapshots),sampleOnly,false,
+            policy={ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty())})
+    }
 
     // Evaluated by the background worker on IO. Intersect this with live grants
     // and plan/execute mode before advertising tools to either engine.
@@ -86,7 +89,7 @@ internal class FlowTools(val ws:Workspace,val thread:String,val turn:String,hell
             verifyScope(name,args)
             suspend fun authorize(preview:JSONObject,details:String="") {
                 val original=preview.toString()
-                check(review(preview,details)){"工具安全审查未通过，未执行"}
+                requireApproval(review(preview,details),"工具安全审查未通过，未执行")
                 ensureActive()
                 check(preview.toString()==original){"工具参数已改变，请重新审查"}
                 verifyScope(name,args)
@@ -94,29 +97,12 @@ internal class FlowTools(val ws:Workspace,val thread:String,val turn:String,hell
             when(name){
                 "build_apk","gradle_build","run_project_tests","sandbox_build","install_apk",publishSchemeTool->
                     builds.execute(name,args){details->authorize(args,details)}
-                in pythonActions->AgentPython(ws.context,ws.projectId).dispatch(name,args,pythonFiles(author)){preview->
-                    authorize(preview)
-                    true
-                }
-                "write_file","replace_at"->files.edit(name,args,author,sampleOnly){details->
-                    authorize(args,details)
-                    true
-                }
-                termuxPackagesTool->{
-                    val request=TermuxPackages.parse(args)
-                    authorize(args,request.summary)
-                    check(settings.getString("execution.packages","off")=="on"){"外部 Termux 工具管理已关闭"}
-                    ws.runTermuxPackages(request)
-                }
+                in workspaceActions->actions.execute(name,args,author,{pythonFiles(author)},::authorize)
                 else->{
                     authorize(args)
                     when(name){
                         "list_root"->permission.listRoot(args.getString("path"))
                         "inspect_release"->releaseInfo()
-                        in sharedInspectionTools,in WorkspaceAssets.tools->files.runApproved(name,args,author,false){
-                            ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty())
-                        }
-                        pythonTool->pythonFiles(author).run(AgentPython(ws.context,ws.projectId),args.getString("code"))
                         else->runInterruptible {ws.inspectTool(name,args)}
                     }
                 }

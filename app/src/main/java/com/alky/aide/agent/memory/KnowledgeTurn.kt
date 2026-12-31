@@ -229,7 +229,7 @@ internal class KnowledgeTurn(
             val id = args.field("name")
             require(args.length() == 1) { "只需提供技能名" }
             val item = snapshot.skills.firstOrNull { it.enabled && it.name == id } ?: error(if(snapshot.skills.none {it.enabled})"技能库暂无可用技能，不能按猜测名称读取。经验证的可复用流程可申请创建新技能。" else "没有此可用技能，请仅使用目录中已有的名称。")
-            if (!approve("",false)) return "用户已拒绝"
+            requireApproval(approve("",false))
             checkCurrent(store,name)
             loaded.add(id)
             return item.toSkillMarkdown()
@@ -249,7 +249,7 @@ internal class KnowledgeTurn(
         // and additional entries go through the user's normal review policy.
         val auto = name == memoryTool && clearPreference && !savedPreference &&
             args.field("action") != "forget" && request.contains(args.field("text"), ignoreCase=true) && !recurringProcedure(request)
-        if (!approve(change.preview,auto)) return "用户已拒绝"
+        requireApproval(approve(change.preview,auto))
         if (name == memoryTool) {
             val saved = store.memory.update(snapshot.memoryRevision) { it.copy(entries=change.next.memories) }
             snapshot = change.next.copy(memoryRevision=saved.revision)

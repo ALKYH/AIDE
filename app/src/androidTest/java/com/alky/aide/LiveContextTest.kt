@@ -1,7 +1,6 @@
 package com.alky.aide
 
 import android.content.Intent
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -126,7 +125,7 @@ class LiveContextTest {
         log("stage=inspected")
     }
     @Test fun realContext() {
-        assumeTrue(Build.HARDWARE=="ranchu" && args.getString("contextProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && args.getString("contextProbe")=="yes")
         val engine=ModelEngine.valueOf(args.getString("engine")!!)
         check(!prefs.contains("url") && !prefs.contains("chat"))
         val file=File(ctx.cacheDir,"live-model.json")

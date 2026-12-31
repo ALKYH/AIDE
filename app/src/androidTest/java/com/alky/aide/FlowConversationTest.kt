@@ -5,7 +5,6 @@ import com.alky.aide.engine.FlowNode
 import com.alky.aide.engine.FlowSpec
 
 import android.content.Intent
-import android.os.Build
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -131,7 +130,7 @@ class FlowConversationTest {
     }
 
     @Test fun createAndRunFromAnExistingChat() {
-        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("flowChatProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && InstrumentationRegistry.getArguments().getString("flowChatProbe")=="yes")
         check(!prefs.contains("url") && !prefs.contains("chat") && shelf.ids().isEmpty())
         val tls=HttpsURLConnection.getDefaultSSLSocketFactory()
         val cert=HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
@@ -191,7 +190,7 @@ class FlowConversationTest {
     }
 
     @Test fun generatedFlowEditsRoutesAndContinuesInAnOrdinaryChat() {
-        assumeTrue(Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("flowProbe") == "yes")
+        assumeTrue(disposableAgentDevice() && InstrumentationRegistry.getArguments().getString("flowProbe") == "yes")
         check(!prefs.contains("url") && !prefs.contains("chat") && shelf.ids().isEmpty())
         check(context.getSharedPreferences("projects", 0).getString("active", "default") == "default")
         val tls = HttpsURLConnection.getDefaultSSLSocketFactory()

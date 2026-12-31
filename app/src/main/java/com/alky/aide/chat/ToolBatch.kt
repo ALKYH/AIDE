@@ -33,20 +33,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal data class ToolKind(val turn:String,val family:String,val batch:String="",val start:Long=0,
     val familyBatch:Boolean=false,val hasPrelude:Boolean=false,val state:String="")
 
-private const val readFamily="文件读取"
-// For grouping and compact receipts only. Never use this to grant permission.
-internal fun isReadTool(name:String)=name in inspectTools || when(name){
-    "list_root","git_review",previewFileTool,readSkillTool,listPythonTools,
-    "sandbox_inspect","sandbox_frame","skydive_observe"->true
-    else->false
-}
-internal fun toolFamily(name:String):String=when{
-    name.isEmpty() || name==createFlowTool || name==publishSchemeTool || name==askUserTool || name==planTool || name==codexPlanTool->""
-    isReadTool(name)->readFamily
-    name==manageSkillTool->"技能"
-    name=="terminal_command" || name==termuxPackagesTool->"终端操作"
-    else->toolGroups.entries.firstOrNull {name in it.value}?.key ?: name
-}
 internal data class GroupedTranscript(val rows:List<ConversationRow>,val batches:Map<Int,List<String>>)
 
 // Cache the full timeline separately from the compact assistant. On append,

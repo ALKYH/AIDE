@@ -288,6 +288,8 @@ internal class ToolBatchResolver(private val tools:ProjectedTools){
             if(id in seen)throw InvalidToolBatch("重复调用 ID")
             val name=call.getJSONObject("function").getString("name")
             val result=tools.resolve(name,args,id)
+            if(result.legacyId==goalCheckpointTool && index!=arguments.lastIndex)
+                throw InvalidToolBatch("目标检查点必须放在本批最后")
             if(arguments.size>1 && result.legacyId in ToolFamilies.solo)throw InvalidToolBatch("此操作必须单独调用")
             result
         }

@@ -73,6 +73,9 @@ internal class RuntimeExecutions {
             ensureActive()
             phase=RuntimePhase.Completed
             value
+        }catch(denied:ToolDenied){
+            phase=RuntimePhase.Cancelled
+            throw denied
         }catch(cancelled:CancellationException){
             phase=RuntimePhase.Cancelled
             throw cancelled

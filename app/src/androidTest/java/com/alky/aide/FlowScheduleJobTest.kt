@@ -4,7 +4,6 @@ import com.alky.aide.engine.FlowNode
 import com.alky.aide.engine.FlowSpec
 
 import android.app.job.JobScheduler
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,7 +20,7 @@ class FlowScheduleJobTest {
         assertTrue(response.contains(uiString(R.string.chat_local_help)))
     }
     @Test fun currentForegroundThreadUsesOrdinaryAssistantTools(){
-        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("scheduleProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && InstrumentationRegistry.getArguments().getString("scheduleProbe")=="yes")
         val test=InstrumentationRegistry.getInstrumentation()
         val context=test.targetContext
         val shelf=FlowShelf(context,"default")
@@ -67,7 +66,7 @@ class FlowScheduleJobTest {
     }
 
     @Test fun fileProbeOnlyFiresOnChange(){
-        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("fileProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && InstrumentationRegistry.getArguments().getString("fileProbe")=="yes")
         val test=InstrumentationRegistry.getInstrumentation()
         val context=test.targetContext
         val project=UUID.randomUUID().toString()
@@ -111,7 +110,7 @@ class FlowScheduleJobTest {
     }
 
     @Test fun persistedRuleDeliversIntoItsThreadAndRearms(){
-        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("scheduleProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && InstrumentationRegistry.getArguments().getString("scheduleProbe")=="yes")
         val test=InstrumentationRegistry.getInstrumentation()
         val context=test.targetContext
         val settings=context.getSharedPreferences("studio",0)

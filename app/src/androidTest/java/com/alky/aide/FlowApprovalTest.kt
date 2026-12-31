@@ -3,7 +3,6 @@ package com.alky.aide
 import com.alky.aide.engine.FlowNode
 import com.alky.aide.engine.FlowSpec
 
-import android.os.Build
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -43,7 +42,7 @@ class FlowApprovalTest {
     }
 
     @Test fun cancelledApprovalCannotLeakAndNotificationOpensOnlyItsOwnThread() = runBlocking<Unit> {
-        assumeTrue(Build.HARDWARE == "ranchu" &&
+        assumeTrue(disposableAgentDevice() &&
             InstrumentationRegistry.getArguments().getString("approvalProbe") == "yes")
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         val shelf = FlowShelf(app, "default")

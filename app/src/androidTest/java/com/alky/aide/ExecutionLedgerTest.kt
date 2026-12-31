@@ -7,7 +7,6 @@ import com.alky.aide.engine.TaskKind
 import com.alky.aide.engine.TaskRecord
 import com.alky.aide.engine.TaskStage
 
-import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -20,7 +19,7 @@ import java.util.UUID
 class ExecutionLedgerTest {
     private fun id()=UUID.randomUUID().toString()
     private fun runProject(block:suspend CoroutineScope.(Workspace)->Unit)=runBlocking<Unit>{
-        assumeTrue(Build.HARDWARE=="ranchu" && InstrumentationRegistry.getArguments().getString("ledgerProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && InstrumentationRegistry.getArguments().getString("ledgerProbe")=="yes")
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val project=id()
         val folder=privateProjectDir(context,project)

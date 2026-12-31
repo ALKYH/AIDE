@@ -53,7 +53,7 @@ internal class FileToolSession(
         val change=if(name=="replace_at")withContext(Dispatchers.Default){sourceReplacement(requireNotNull(before){"文件不存在"},args)} else null
         val next=change?.text ?: args.getString("content")
         val header=change?.let {"实际位置 · 第 ${it.line} 行第 ${it.column} 列\n"}.orEmpty()
-        if(!approve(header+reviewChange(path,before,next)))return "用户已拒绝"
+        requireApproval(approve(header+reviewChange(path,before,next)))
         flush()
         if(before==next)return "内容相同，文件未变化"
         withContext(Dispatchers.IO) {
@@ -80,7 +80,7 @@ internal suspend fun Workspace.runShellTool(args:JSONObject):String {
     check(settings.getString("execution.terminal","off")=="on" && TermuxRuntime.installed(context)){
         "请在设置中部署并启用内置 Bash"
     }
-    return TermuxRuntime.execute(this,args.getString("command")).takeLast(16000)
+    return TermuxRuntime.execute(this,args.getString("command"))
 }
 
 internal val sharedInspectionTools=setOf("list_files","read_file","read_lines","git_status","git_diff","list_artifacts",

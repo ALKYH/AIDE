@@ -203,7 +203,7 @@ internal object TermuxRuntime {
             running.value="正在启动 Bash…"
             try {
                 val (code,text)=run(ctx,ws.root,folder,command,90_000,supervise=true)
-                "退出码 $code"+if(text.isEmpty())"" else "\n$text"
+                ToolResult.shell(code,text).requireSuccess()
             }finally {running.value=null}
         }
     }

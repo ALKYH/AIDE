@@ -131,18 +131,8 @@ internal class FlowModel(private val context:Context,private val session:ModelSe
 
     fun open(capture:RequestRecorder?,meter:TurnMeter?,credential:String,
         previous:String="",project:String?=null,route:Boolean=false,summary:TurnSummary?=null,plan:(List<String>)->Unit={}):TurnEngine =
-        when(backend){
-            ModelEngine.Native -> Agent(address,model,credential).also {agent->
-                agent.reasoningEffort=effort
-                agent.summary=summary
-                agent.recorder=capture
-                agent.reportUsage=meter?.let {it::record}
-            }
-            ModelEngine.Codex -> CodexAgent(context,address,model,credential).also {agent->
-                agent.recorder=capture
-                agent.configure(CodexSession(previous,project!=null,effort=effort,projectKey=project,
-                    onPlan=plan,onUsage={meter?.record(it)},interactions=!route,summary=summary))
-            }
+        openTurnEngine(context,backend,address,model,credential,capture,meter,effort,summary){
+            CodexSession(previous,project!=null,projectKey=project,onPlan=plan,interactions=!route)
         }
 }
 

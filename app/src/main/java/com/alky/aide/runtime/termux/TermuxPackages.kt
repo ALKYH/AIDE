@@ -124,21 +124,21 @@ internal object TermuxPackages {
     private val line=Regex("""AIDE_PACKAGE ([a-z0-9-]+) (ready|missing|broken) ([0-9a-zA-Z.:+_~-]{1,80})""")
     // Only return known package names, versions and local messages. Neither
     // package-manager output nor unrelated terminal history reaches the model.
-    internal fun report(request:Request,exit:Int?,output:String,error:Boolean=false):String {
-        if(error || exit!=0)return "失败："+when(exit){
+    internal fun report(request:Request,exit:Int?,output:String,error:Boolean=false):ToolResult {
+        if(error || exit!=0)return ToolResult.failure(when(exit){
             10->"外部 Termux 环境未初始化或不可写。"
             11->"Termux 正在处理其他环境任务，请等待完成后检查软件包。"
             12->"无法刷新 Termux 包索引，请检查网络、软件源与签名。"
             13->"Termux 安装未成功，请先检查软件包状态和可用空间。"
             else->"未收到成功的 Termux 回执，请检查外部应用授权、命令权限和 Termux 初始化状态。"
-        }
+        })
         val values=mutableMapOf<String,String>()
         var incomplete=false
         for(row in output.lineSequence()){
             val m=line.matchEntire(row) ?: continue
             val (name,state,version)=m.destructured
             if(name !in request.packages || name in values || (state=="missing")!=(version=="-"))
-                return "失败：Termux 软件包回执不匹配，请重新检查。"
+                return ToolResult.failure("Termux 软件包回执不匹配，请重新检查。")
             if(state!="ready")incomplete=true
             values[name]=when(state){
                 "ready"->"$name $version · 已安装，版本命令运行成功"
@@ -146,12 +146,13 @@ internal object TermuxPackages {
                 else->"$name · 未安装"
             }
         }
-        if(values.size!=request.packages.size)return "失败：Termux 软件包回执不完整，请重新检查。"
-        val title=if(incomplete && request.install)"失败：Termux 安装后仍有工具不可用" else "Termux 软件包检查完成"
-        return title+"\n"+request.packages.joinToString("\n"){values.getValue(it)}
+        if(values.size!=request.packages.size)return ToolResult.failure("Termux 软件包回执不完整，请重新检查。")
+        val details=request.packages.joinToString("\n"){values.getValue(it)}
+        return if(incomplete && request.install)ToolResult.failure("Termux 安装后仍有工具不可用\n"+details)
+            else ToolResult.success("Termux 软件包检查完成\n"+details)
     }
 
-    private class Pending(val request:Request,val answer:CompletableDeferred<String>)
+    private class Pending(val request:Request,val answer:CompletableDeferred<ToolResult>)
     private val jobs=ConcurrentHashMap<String,Pending>()
     internal fun finish(id:String,result:Bundle?):Boolean {
         val job=jobs.remove(id) ?: return false
@@ -159,7 +160,7 @@ internal object TermuxPackages {
         job.answer.complete(report(job.request,exit,result?.getString("stdout").orEmpty(),!result?.getString("errmsg").isNullOrBlank()))
         return true
     }
-    internal suspend fun await(request:Request,dispatch:(String)->Unit):String {
+    internal suspend fun await(request:Request,dispatch:(String)->Unit):ToolResult {
         val id=UUID.randomUUID().toString()
         val job=Pending(request,CompletableDeferred())
         jobs[id]=job
@@ -167,7 +168,7 @@ internal object TermuxPackages {
             currentCoroutineContext().ensureActive()
             dispatch(id)
             return withTimeoutOrNull(if(request.install)900_000L else 120_000L){job.answer.await()}
-                ?: "失败：Termux 回执超时，之前的命令可能仍在执行，请先检查软件包状态。"
+                ?: ToolResult.failure("Termux 回执超时，之前的命令可能仍在执行，请先检查软件包状态。")
         } finally {
             jobs.remove(id)
             job.answer.cancel()
@@ -180,5 +181,5 @@ internal suspend fun Workspace.runTermuxPackages(request:TermuxPackages.Request)
     check(context.checkSelfPermission(termuxPermission)==PackageManager.PERMISSION_GRANTED){"需要允许 AIDE 运行外部 Termux 命令"}
     return TermuxPackages.await(request){id->
         dispatchTermux(id,request.script,false,if(request.install)"安装开发工具" else "检查开发工具",callbackHost="terminal")
-    }
+    }.requireSuccess()
 }

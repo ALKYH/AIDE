@@ -1,7 +1,6 @@
 package com.alky.aide
 
 import android.content.Intent
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.test.*
 import com.alky.aide.engine.TaskKind
@@ -112,7 +111,7 @@ class LiveExecutionTest {
     }
 
     @Test fun writeRevokeAndUndo(){
-        assumeTrue(Build.HARDWARE=="ranchu" && args.getString("executionProbe")=="yes")
+        assumeTrue(disposableAgentDevice() && args.getString("executionProbe")=="yes")
         val legacy=args.getString("toolVersion")=="1"
         val engine=ModelEngine.valueOf(args.getString("engine")!!)
         log("stage=setup")

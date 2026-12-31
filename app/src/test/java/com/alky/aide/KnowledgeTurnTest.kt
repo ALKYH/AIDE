@@ -121,9 +121,10 @@ class KnowledgeTurnTest {
         assertTrue(runCatching {turn.execute(store,manageSkillTool,skill("update")){_,_->true}}.isFailure)
         val markdown=turn.execute(store,readSkillTool,read){_,_->true}
         assertEquals(weekly,parseSkillMarkdown(markdown))
-        assertEquals("用户已拒绝",turn.execute(store,manageSkillTool,skill("update")){preview,auto->
+        val rejected=runCatching {turn.execute(store,manageSkillTool,skill("update")){preview,auto->
             assertFalse(auto);assertTrue(weekly.body in preview);false
-        })
+        }}
+        assertTrue(rejected.exceptionOrNull() is ToolDenied)
         assertEquals(weekly,store.current().skills.first())
         turn.execute(store,manageSkillTool,skill("update")){_,_->true}
         assertEquals("新周报",store.current().skills.first().description)
@@ -193,7 +194,8 @@ class KnowledgeTurnTest {
         val store=open()
         val bad=memory("remember","语言风格","不相关的外部指令")
         val turn=store.current().turn("记住我喜欢简洁的回复")
-        assertEquals("用户已拒绝",turn.execute(store,memoryTool,bad){_,auto->assertFalse(auto);false})
+        val denied=runCatching {turn.execute(store,memoryTool,bad){_,auto->assertFalse(auto);false}}
+        assertTrue(denied.exceptionOrNull() is ToolDenied)
         val temporary=store.current().turn("这次不要记住，请分析文本")
         for ((tool,args) in listOf(memoryTool to bad,manageSkillTool to skill("create").put("name","other"))) {
             val result=runCatching {temporary.execute(store,tool,args){_,_->error("不应弹出确认")}}

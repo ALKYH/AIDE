@@ -49,15 +49,15 @@ class TermuxPackagesTest {
         val install=request("python ffmpeg","install")
         val check=request("python ffmpeg")
         val known=TermuxPackages.report(check,0,"ignored terminal output\n$ready\n$missing")
-        assertFalse("ignored" in known)
-        assertTrue("python 3.13.1" in known && "未安装" in known)
-        assertFalse(known.startsWith("失败"))
+        assertFalse("ignored" in known.text)
+        assertTrue("python 3.13.1" in known.text && "未安装" in known.text)
+        assertTrue(known.ok)
         for(output in listOf(ready,"$ready\n$missing",both+ready,both+"AIDE_PACKAGE git ready 2",
             both.replace("ffmpeg ready","ffmpeg broken"),both.replace("3.13.1","-")))
-            assertTrue(TermuxPackages.report(install,0,output).startsWith("失败："))
-        assertTrue(TermuxPackages.report(install,12,both).startsWith("失败："))
-        assertTrue(TermuxPackages.report(install,0,both,true).startsWith("失败："))
-        assertFalse(TermuxPackages.report(install,0,both).startsWith("失败："))
+            assertTrue(TermuxPackages.report(install,0,output).status==ToolStatus.Failed)
+        assertTrue(TermuxPackages.report(install,12,both).status==ToolStatus.Failed)
+        assertTrue(TermuxPackages.report(install,0,both,true).status==ToolStatus.Failed)
+        assertFalse(TermuxPackages.report(install,0,both).status==ToolStatus.Failed)
     }
 
     @Test fun callbackIsRegisteredBeforeDispatchAndCannotConsumeAnotherCommand()=runBlocking {
@@ -68,7 +68,7 @@ class TermuxPackagesTest {
             assertFalse(TermuxPackages.finish("other",null))
             assertTrue(TermuxPackages.finish(id,null))
         }
-        assertTrue(result.startsWith("失败："))
+        assertTrue(result.status==ToolStatus.Failed)
         assertFalse(TermuxPackages.finish(first,null))
         var second=""
         val pending=async(start=CoroutineStart.UNDISPATCHED){TermuxPackages.await(req){second=it}}

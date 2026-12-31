@@ -69,10 +69,7 @@ import org.json.JSONObject
                         check(termuxPackagesTool in live && gate.permitted(termuxPackagesTool,args)){uiString(R.string.pref_access_denied_check_review_rules)}
                         result=RuntimeRegistry.manual(ws.context,ws.projectId,termuxPackagesTool,
                             (if(item.install)uiString(R.string.pref_install) else uiString(R.string.pref_check))+uiString(R.string.pref_termux_packages_902)+item.packages.single()){
-                            val receipt=withContext(Dispatchers.IO){ws.runTermuxPackages(item)}
-                            // TermuxPackages.report has a fixed protocol prefix in all app locales.
-                            check(!receipt.startsWith("失败：")){receipt}
-                            receipt
+                            withContext(Dispatchers.IO){ws.runTermuxPackages(item)}
                         }
                     }catch(e:CancellationException){
                         result=uiString(R.string.pref_stopped_waiting_termux_may_still_be)

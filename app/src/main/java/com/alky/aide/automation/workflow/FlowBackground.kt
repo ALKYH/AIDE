@@ -41,7 +41,7 @@ internal class FlowBackground(
             TaskLedger.move(run.runId,stage)
             val accepted=withTimeoutOrNull(120_000){waitingForUser(stage){request.result.await()}}
             check(accepted!=null){"等待确认超时，已暂停本次工作流"}
-            check(accepted){"未获得确认，已停止本次工作流"}
+            requireApproval(accepted,"未获得确认，已停止本次工作流")
         }finally{
             TaskLedger.move(run.runId,TaskStage.Running)
             run.pending=null
@@ -86,7 +86,6 @@ internal class FlowBackground(
             val denied=settings.getString("agentDeniedTools","").orEmpty()
             val projection=if(model.offline)null else ProjectedTools(tools,model.codex,settings.legacyFamilies(),
                 interactions=model.codex && !route,denied=denied)
-            val resolver=projection?.let(::ToolBatchResolver)
             suspend fun authorize(name:String,args:JSONObject,details:String="",phoneRoute:PhoneRoute?=null):Boolean {
                 val reason=permission.check(name,args,details)
                 if(reason!=null){
@@ -147,130 +146,95 @@ internal class FlowBackground(
                 if(!route && policy.evaluate(planTool,JSONObject()).effect==ReviewEffect.Allow)timeline.savePlan(turn,steps)
             }
             try {
-                val reads=agent?.let {ReadReceipts(it is CodexAgent)}
-                var repairing=false
+                val runtime=TurnRuntime(app,owner,timeline,agent,tools,projection,summary,route)
                 var frame:String?=null
-                while(true){
-                    currentCoroutineContext().ensureActive()
+                val end=runtime.run(input,beforeRequest={
                     knowledge?.checkCurrent(library)
                     status(run,if(route)"判断分支" else "等待回复")
                     if(sandboxReady){
                         ui.syncFrame(input,frame,permission.permitted("sandbox_frame",JSONObject()))
                         frame=null
                     }
-                    summary?.nextRequest()
-                    TaskLedger.checkpoint(owner)
-                    val answer=withContext(Dispatchers.IO){
-                        if(agent!=null){
-                            compactToolOutput(input)
-                            trimToolExchanges(input)
-                            agent.runModel(app,owner,input,projection ?: tools){}
-                        }else if(mode==AgentMode.PLAN)localPlan(input,tools)
-                        else localStep(input,null,tools){app.assets.open("starter/Preview.kt").bufferedReader().use {it.readText()}}
-                    }
-                    val args=try {
-                        if(resolver!=null)withContext(Dispatchers.Default){resolver.resolve(answer)} else null
-                    }catch(e:InvalidToolBatch){
-                        if(repairing || agent is CodexAgent)throw e
-                        repairing=true
-                        input.put(msg("system","工具参数格式无效，本批未执行。请更正后重试，不要重复已经完成的操作。"))
-                        continue
-                    }
-                    repairing=false
-                    summary?.flush()
-                    input.put(answer)
-                    val calls=answer.optJSONArray("tool_calls")
-                    if(calls==null || calls.length()==0){
-                        val response=answer.optString("content")
-                        check(!answer.isNull("content") && response.isNotBlank()){"模型未返回内容"}
-                        currentCoroutineContext().ensureActive()
-                        shelf.append(thread,"助手 · "+response)
-                        if(agent is CodexAgent){
-                            binding.save(scope,timeline.history(shelf.text(thread),limit),agent.threadId)
-                            prefs.edit().putString("codex.turn.$turn",agent.turnId)
-                                .putString("codex.remote.$turn",agent.threadId).putString("codex.scope.$turn",scope)
-                                .putStringSet("codex.tools.$turn",tools.toSet()).apply()
-                        }
-                        TaskLedger.move(turn,TaskStage.Completed)
-                        return response
-                    }
-                    check(!route){"条件判断不能调用工具"}
-                    val batch=if(calls.length()>1)UUID.randomUUID().toString() else null
-                    if(batch!=null)check((0 until calls.length()).none {
-                        calls.getJSONObject(it).getJSONObject("function").getString("name") in setOf(publishSchemeTool,phoneTool)
-                    }){"发布工具链或手机操作必须独立调用，整批未执行"}
-                    for(i in 0 until calls.length()){
-                        currentCoroutineContext().ensureActive()
-                        val call=calls.getJSONObject(i)
-                        val fn=call.getJSONObject("function")
-                        val name=args?.get(i)?.legacyId ?: fn.getString("name")
-                        val values=args?.get(i)?.args ?: JSONObject(fn.getString("arguments"))
-                        val interaction=name in setOf(askUserTool,planTool,codexPlanTool)
-                        check(name in tools || model.codex && interaction){"模型请求了未启用的工具"}
-                        val card=timeline.startCall(name,if(name in knowledgeTools || name in pythonActions)JSONObject() else values,turn,batch)
-                        val invocation=owner.child(card)
-                        TaskLedger.begin(app,invocation,TaskKind.Tool,name,currentCoroutineContext().job,turn)
+                },local={
+                    if(mode==AgentMode.PLAN)localPlan(input,tools)
+                    else localStep(input,null,tools){app.assets.open("starter/Preview.kt").bufferedReader().use {it.readText()}}
+                }){call->
+                    val name=call.tool.legacyId
+                    val values=call.tool.args
+                    val interaction=name in setOf(askUserTool,planTool,codexPlanTool)
+                    check(name in tools || model.codex && interaction){"模型请求了未启用的工具"}
+                    runtime.invoke(call){invocation->
+                        val card=invocation.taskId
                         shelf.append(thread,"工具 · @"+card)
                         status(run,"调用工具")
-                        try {
-                            if(name !in pythonActions)check(permission.permitted(name,values)){"工具已禁用或被规则拦截"}
-                            fun stillAllowed()=permission.permitted(name,values)
-                            val output=ToolRegistry.dispatch(app,invocation,name,if(interaction)tools+name else tools) dispatch@{
-                                when(name){
+                        fun stillAllowed()=permission.permitted(name,values)
+                        if(name !in pythonActions)requireApproval(stillAllowed(),"工具已禁用或被规则拦截")
+                        var reviewed=false
+                        suspend fun review(args:JSONObject,details:String="",screen:PhoneRoute?=null):Boolean {
+                            reviewed=false
+                            authorize(name,args,details,screen)
+                            reviewed=true
+                            return true
+                        }
+                        var phone:PhoneReceipt?=null
+                        val raw=runtime.dispatch(invocation,name,interaction){
+                            when(name){
                                 phoneTool->{
                                     phoneArguments(values)
                                     val route=PhoneRoute()
-                                    authorize(name,values,"工作流将使用当前对话的手机操作权限。",route)
+                                    review(values,"工作流将使用当前对话的手机操作权限。",route)
                                     val receipt=ui.phone(card,values,phoneHistory(timeline,shelf.text(thread),limit),meter,route.screen,::stillAllowed)
-                                    if(receipt.state!="ok"){
-                                        timeline.finishCall(card,"failed",receipt.detail)
-                                        input.put(msg("tool",phoneToolPayload(receipt.detail,false)).put("tool_call_id",call.getString("id")).also {
-                                            if(agent !is Agent)it.put("aideToolSucceeded",false)
-                                        })
-                                        return@dispatch null
-                                    }
+                                    phone=receipt
                                     receipt.detail
                                 }
                                 in (surfaces-supported)->{
-                                    if(name=="install_apk")ui.install({authorize(name,values,it)},::stillAllowed)
+                                    if(name=="install_apk")ui.install({review(values,it)},::stillAllowed)
                                     else {
-                                        authorize(name,values)
+                                        review(values)
                                         val receipt=ui.sandbox(name,values,::stillAllowed)
                                         if(name=="sandbox_frame"){frame=receipt;"已取得沙箱画面"}else receipt
                                     }
                                 }
                                 planTool,codexPlanTool->{
-                                    authorize(name,values)
+                                    review(values)
                                     val steps=taskSteps(values.getJSONArray("plan"))
                                     timeline.savePlan(turn,steps)
                                     steps.joinToString("\n").ifBlank {"已清空计划"}
                                 }
                                 askUserTool->{
-                                    authorize(name,values)
+                                    review(values)
                                     val question=AgentQuestion.from(values)
                                     awaitUser(run,FlowRequest(name,values,"",question))
                                     question.answer.await() ?: "用户跳过了问题"
                                 }
                                 in knowledgeTools->checkNotNull(knowledge).execute(library,name,values){preview,_->
-                                    authorize(name,values,preview)
+                                    review(values,preview)
                                 }
-                                else->executor.execute(name,values,card){preview,details->authorize(name,preview,details)}
-                                }
-                            } ?: continue
-                            check(output!="用户已拒绝"){"未获得操作许可"}
-                            timeline.finishCall(card,"ok",if(name=="read_file")"已读取 "+output.length+" 字符" else output,
-                                if(name=="read_file")output else "")
-                            input.put(msg("tool",output).put("tool_call_id",call.getString("id")).also {
-                                if(agent !is Agent)it.put("aideToolSucceeded",true)
-                                reads?.record(name,values,it)
-                            })
-                        }catch(e:Exception){
-                            val stopped=e is CancellationException
-                            timeline.finishCall(card,if(stopped)"stopped" else "failed",if(stopped)"已停止" else e.localizedMessage ?: "工具调用失败")
-                            throw e
+                                else->executor.execute(name,values,card){preview,details->review(preview,details)}
+                            }
                         }
+                        val result=raw.withPhone(phone)
+                        // A scheduled run cannot ask the model to retry an uncertain write,
+                        // an expired approval or a change of scope. A reviewed read may recover.
+                        if(!result.ok && phone==null){
+                            if(result.status==ToolStatus.Denied)throw ToolDenied(result.text)
+                            check(agent!=null && reviewed && isReadTool(name) && stillAllowed()){result.text}
+                        }
+                        result.replyFor(name,if(name=="read_file" && result.ok)"已读取 "+result.text.length+" 字符" else result.text)
                     }
                 }
+                check(end is TurnEnd.Answer){"工作流未返回最终答复"}
+                check(end.stage()==TaskStage.Completed){end.message.optString("content","工作流未完成")}
+                val answer=end.message
+                val response=answer.optString("content")
+                check(!answer.isNull("content") && response.isNotBlank()){"模型未返回内容"}
+                currentCoroutineContext().ensureActive()
+                shelf.append(thread,"助手 · "+response)
+                if(agent is CodexAgent){
+                    binding.saveTurn(scope,timeline.history(shelf.text(thread),limit),agent,turn,tools)
+                }
+                TaskLedger.move(turn,end.stage())
+                return response
             } finally {
                 summary?.let(timeline::finishSummary)
                 agent.finishExchange()
