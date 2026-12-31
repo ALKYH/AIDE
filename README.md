@@ -12,7 +12,7 @@
 [![iOS 16+ 开发预览](https://img.shields.io/badge/iOS_16%2B-开发预览_需重签-343941?style=flat-square&logo=apple&logoColor=white)](#iphone)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
-[下载安装](#install) · [离线试用](#quickstart) · [连接模型](#assistant) · [文件与代码](#workspace) · [工作流](#automation) · [权限与隐私](#privacy) · [开发者](#source)
+[下载安装](#install) · [演示视频](#video) · [离线试用](#quickstart) · [连接模型](#assistant) · [文件与代码](#workspace) · [工作流](#automation) · [权限与隐私](#privacy) · [开发者](#source)
 
 </div>
 
@@ -21,6 +21,24 @@
 在 Android 文件管理器里把记录分享给 AIDE，选「添加到当前对话」。连接模型后，发送上面这段话。
 
 助手处理资料时，你可以展开工具卡片看进度。完成后，点回复末尾的文件名检查写入的内容。每周都要做这件事？把这段对话[变成工作流](#automation)。
+
+<p align="center">
+  <img src="docs/images/android-355-guide.png" width="30%" alt="AIDE 首次引导中的主题和强调色设置">
+  <img src="docs/images/android-355-report.png" width="30%" alt="对话内生成的出行清单进度报告和已修改文件入口">
+  <img src="docs/images/android-355-workflow.png" width="30%" alt="工作区速览工作流的两张卡片均已执行完成">
+</p>
+<p align="center"><sub>Android 3.5.5 · 选择外观、生成第一份报告、查看工作流结果</sub></p>
+
+<a id="video"></a>
+<p align="center">
+  <a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1">
+    <img src="docs/images/aide-intro.jpg" width="800" alt="下载 AIDE 原版演示视频，了解如何在手机上从 GitHub 仓库构建 APK">
+  </a>
+</p>
+<p align="center">
+  <a href="https://github.com/ALKYH/AIDE/raw/refs/heads/main/docs/media/aide-intro.mp4?download=1"><b>下载原版演示视频</b></a> · 64 秒 · 1080p · 60 fps · MP4 · 20.6 MiB<br>
+  <sub>视频记录了早期版本从 GitHub 仓库到 APK 的操作流程。新版已将构建入口移到<a href="#build">项目对话</a>。</sub>
+</p>
 
 <a id="install"></a>
 ## 先选一个版本
@@ -70,6 +88,13 @@ apksigner verify --print-certs AIDE-v3.5.5-lite.apk
 
 第一份报告仍在。想看它是怎么生成的，去「设置 → 任务记录」搜索 `report.md`。升级用户会保留原项目，也可以在项目根目录新建带有 Markdown 勾选项的 `tasks.md` 再试。
 
+<p align="center">
+  <img src="docs/images/android-355-approval.png" width="30%" alt="写入 report.md 前核对文件路径和完整内容">
+  <img src="docs/images/android-355-receipt.png" width="30%" alt="展开工具卡片查看文件读取参数与报告原文">
+  <img src="docs/images/android-355-file-diff.png" width="30%" alt="工作区内逐行高亮 report.md 新增的七行内容">
+</p>
+<p align="center"><sub>先核对写入内容，再展开回读结果，最后查看文件差异</sub></p>
+
 <a id="assistant"></a>
 ## 连接你常用的模型
 
@@ -86,6 +111,13 @@ apksigner verify --print-certs AIDE-v3.5.5-lite.apk
 点顶栏的历史图标，再点「最近对话」右上角的「＋」即可新建对话。当前线程的「⋯」保留可用的分支和压缩操作。
 
 先用**计划模式**确认步骤，准备好再切到**执行模式**。输入框的「＋」可以引用文件、编辑器选区或附件，输入 `/` 可以搜索操作。下面的自然语言示例适用于已连接模型的 Android 版。
+
+<p align="center">
+  <img src="docs/images/android-355-actions.png" width="30%" alt="输入框加号菜单里的附件、项目文件与工作区选择入口">
+  <img src="docs/images/android-355-tools.png" width="30%" alt="深色模式下的工具菜单，含预览、构建项目和 Kotlin 构建并运行">
+  <img src="docs/images/android-355-history.png" width="30%" alt="最近对话列表中的工作流、报告对话和右上角新建按钮">
+</p>
+<p align="center"><sub>从「＋」引用材料或选择工具，在「最近对话」继续上次的任务</sub></p>
 
 <a id="workspace"></a>
 ## 选好这次要处理的文件
@@ -112,6 +144,13 @@ apksigner verify --print-certs AIDE-v3.5.5-lite.apk
 1. 在目录树打开文件，选中代码点「问助手」。右下角的半屏助手可以边看代码边交流。
 2. 在编辑器内查看红绿差异，逐段接受或拒绝。需要行内补全时，在「⋯ → 行内补全」开启，右滑接受，左滑忽略。
 3. 在 Git 变更里按文件暂存，检查后再提交。点提交图中的记录查看详情，长按管理分支或标签。也可以管理远程、合并分支和储藏修改。
+
+<p align="center">
+  <img src="docs/images/android-355-directory.png" width="30%" alt="深色项目目录面板中展示三个 Markdown 文件与 Git 入口">
+  <img src="docs/images/android-355-editor.png" width="30%" alt="工作区内打开 Hello World 项目说明文件">
+  <img src="docs/images/android-355-assistant.png" width="30%" alt="工作区半屏助手保留当前文件和刚才生成的报告">
+</p>
+<p align="center"><sub>打开项目目录，编辑文件，随时唤起半屏助手</sub></p>
 
 <a id="build"></a>
 <details>
@@ -145,6 +184,12 @@ apksigner verify --print-certs AIDE-v3.5.5-lite.apk
 1. **检查步骤。** 每张任务卡片是一条提示词。拖动调整顺序，点右下角「＋」添加卡片或条件。条件可按文字匹配或模型判断分支，也能嵌套循环。
 2. **手动跑一遍。** 点「运行」看每张卡片的进度。点已执行的卡片回到关联对话，查看输入、工具结果和最终输出。
 3. **选一种触发方式。** 点「触发」，选每周五处理指定的项目文件，或在从其他应用分享纪要时手动选择这个工作流。普通项目还支持文件和 Git 变更触发。
+
+<p align="center">
+  <img src="docs/images/android-355-triggers.png" width="35%" alt="选择手动、定时、分享、文件、对话、Git、设备或外部触发">
+  <img src="docs/images/android-355-schedule.png" width="35%" alt="定时面板中选择每天上午九点并预览下一次执行时间">
+</p>
+<p align="center"><sub>每个流程单独设置触发方式，保存前可预览下次运行时间</sub></p>
 
 在线后台任务需要已保存的模型凭据，并沿用工具权限和审批规则。如需确认，可从通知返回。系统省电和网络状况可能推迟运行。修改步骤或更换关联对话后，需要重新开启触发。
 
@@ -196,7 +241,13 @@ apksigner verify --print-certs AIDE-v3.5.5-lite.apk
 <a id="privacy"></a>
 ## 权限、隐私与撤销
 
-**先选工作范围，再决定审批方式。** 「设置 → 助手权限」决定哪些工具可用，「工具安全审查」进一步限制路径和命令。第一次处理重要文件，建议选「限制访问」，先用副本试跑。
+**先选工作范围，再决定审批方式。** 「设置 → 工具与扩展 → 工具授权」决定哪些工具可用，「工具安全审查」进一步限制路径和命令。第一次处理重要文件，建议选「限制访问」，先用副本试跑。
+
+<p align="center">
+  <img src="docs/images/android-355-grants.png" width="35%" alt="工具授权页面按文件读取、文件修改、Python 沙箱和 Git 检查等分组">
+  <img src="docs/images/android-355-review.png" width="35%" alt="工具安全审查中的默认执行权限、外部 Termux 和内置 Bash 开关">
+</p>
+<p align="center"><sub>在「工具授权」选择可用工具，在「工具安全审查」决定何时询问</sub></p>
 
 | 你关心的问题 | 在哪里看 |
 | --- | --- |
@@ -219,6 +270,18 @@ apksigner verify --print-certs AIDE-v3.5.5-lite.apk
 
 </details>
 
+<details>
+<summary>查看深色模式下的液态玻璃底栏拖动过程</summary>
+
+<p align="center">
+  <img src="docs/images/android-355-dock-1.png" width="30%" alt="手指从对话图标向左拖动，底栏玻璃透镜开始拉伸">
+  <img src="docs/images/android-355-dock-2.png" width="30%" alt="玻璃透镜移动到工作流图标上方">
+  <img src="docs/images/android-355-dock-3.png" width="30%" alt="玻璃透镜继续向左滑到工作区图标附近">
+</p>
+<p align="center"><sub>同一次拖动中的三帧 · 从对话滑过工作流，移向工作区</sub></p>
+
+</details>
+
 <a id="iphone"></a>
 ## iPhone 开发预览
 
@@ -228,16 +291,12 @@ iPhone 版可以编辑本机文本、选中代码提问、直接连接模型。�
 
 [iOS 安装指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) · [重签前校验](https://github.com/ALKYH/AIDE/releases/download/v3.5.2/SHA256SUMS.txt) · [远程工作区服务](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/remote/README.md)
 
-<details>
-<summary>查看 iPhone 上的对话、编辑器和权限界面（早期预览版）</summary>
-
 <p align="center">
-  <img src="docs/images/ios-230-chat.png" width="30%" alt="iPhone 对话首页">
-  <img src="docs/images/ios-220-editor.png" width="30%" alt="iPhone 本机代码编辑器">
-  <img src="docs/images/ios-220-permissions.png" width="30%" alt="iPhone 文件工具授权和草稿管理">
+  <img src="docs/images/ios-352-chat.png" width="30%" alt="iPhone 对话首页的模型服务和远程工作区入口">
+  <img src="docs/images/ios-352-editor.png" width="30%" alt="iPhone 编辑器中打开的 Main.kt 示例">
+  <img src="docs/images/ios-352-permissions.png" width="30%" alt="iPhone 助手权限与数据页面中的工具授权和草稿管理">
 </p>
-
-</details>
+<p align="center"><sub>iOS 3.5.2 · <a href="https://github.com/ALKYH/AIDE/actions/runs/52728980350">iPhone 模拟器截图</a> · 对话、代码编辑和工具授权</sub></p>
 
 <a id="source"></a>
 ## 开发与反馈
