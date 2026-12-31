@@ -98,6 +98,11 @@ internal class CodexAgent(
         rpc.session = session
         rpc.cwd = codexWorkDir(app,session.projectKey).absolutePath
     }
+    fun onTurnOpened(observer:(String,String)->Unit) {
+        check(!bound)
+        rpc.session=rpc.session.copy(onTurnOpened=observer)
+    }
+
     suspend fun steer(text: String) = rpc.control("turn/steer", text)
     suspend fun interrupt() = rpc.interrupt()
     private val connection = object : ServiceConnection {
@@ -230,6 +235,8 @@ internal class CodexRpc(
         controls.values.forEach { it.completeExceptionally(IllegalStateException("本轮连接已结束")) }
     }
     private var pendingTool: Pair<Any, String>? = null
+    private val receivedCalls=hashSetOf<String>()
+    private var returnedFinal = false
     private val queued = ArrayDeque<JSONObject>()
     @Synchronized private fun send(message: JSONObject) {
         writer.write(message.toString())
@@ -279,6 +286,9 @@ internal class CodexRpc(
         if(session.skydive)require(!session.persistent && session.previous.isEmpty() &&
             session.operation==CodexOperation.Chat && SkyTool.Observe.wire in allowed &&
             allowed.all {name->SkyTool.entries.any {it.wire==name}}){"phone-use 需要独立的临时回合"}
+        val checkpoint=session.checkpoint
+        if(checkpoint!=null)require(session.operation==CodexOperation.Chat && session.goal==null &&
+            session.persistent && !session.skydive && session.previous==checkpoint.thread)
         val dynamic = codexToolDefinitions(allowed, session)
         val instructions = mutableListOf<String>()
         val input = JSONArray()
@@ -320,7 +330,27 @@ internal class CodexRpc(
                 "thread/start"
             }
         }
-        thread = request(method, options).getJSONObject("thread").getString("id")
+        // A missing rollout may be replaced before any turn/start is sent. Do
+        // not fall back on transport errors, authentication, or a live turn.
+        var restored=checkpoint!=null
+        val response=try {
+            request(method,options)
+        }catch(error:CodexRpcFailure){
+            if(checkpoint==null || method!="thread/resume" || !error.missingThread)throw error
+            restored=false
+            options.remove("threadId")
+            options.remove("excludeTurns")
+            options.put("ephemeral",false).put("environments",JSONArray()).put("dynamicTools",dynamic)
+            session.onStatus("原线程已失效，使用本地断点")
+            request("thread/start",options)
+        }
+        val remote=response.getJSONObject("thread")
+        thread=remote.getString("id")
+        if(restored){
+            check(thread==checkpoint?.thread && remote.optJSONObject("status")?.optString("type")!="active"){
+                "无法确认原 Codex 线程处于空闲状态"
+            }
+        }
         when (session.operation) {
             CodexOperation.Fork -> return
             CodexOperation.Compact -> {
@@ -339,6 +369,8 @@ internal class CodexRpc(
                 session.effort?.let {params.put("effort",it)}
                 if(session.summary!=null)params.put("summary","auto")
                 turn = request("turn/start", params).getJSONObject("turn").getString("id")
+                check(turn.isNotBlank() && (!restored || turn!=checkpoint?.turn)){"Codex 未创建新的执行轮次"}
+                session.onTurnOpened(thread,turn)
                 session.pulses?.request(history)
                 // Activating an idle goal can start a turn. Attach it only after the user's
                 // turn exists. A disabled r1 server still handles the same request just once.
@@ -393,7 +425,23 @@ internal class CodexRpc(
         step(history,allowed,onText,{})
 
     fun step(history: JSONArray, allowed: Set<String>, onText: (String) -> Unit, progress:()->Unit): JSONObject {
-        if (thread.isEmpty()) start(history, allowed) else resolveTool(history)
+        if (thread.isEmpty()) start(history, allowed)
+        else if (returnedFinal) {
+            val correction = history.getJSONObject(history.length()-1)
+            check(session.operation==CodexOperation.Chat && session.goal==null && pendingTool==null &&
+                correction.optString("role")=="user" && correction.optString("content").startsWith("[AIDE 验收] "))
+            returnedFinal = false
+            val params=obj("threadId" to thread,"input" to JSONArray().put(obj("type" to "text",
+                "text" to correction.getString("content"))))
+            session.effort?.let {params.put("effort",it)}
+            if(session.summary!=null)params.put("summary","auto")
+            val next=request("turn/start",params).getJSONObject("turn").getString("id")
+            check(next.isNotBlank() && next!=turn){"Codex 未创建新的核验轮次"}
+            turn=next
+            session.onTurnOpened(thread,turn)
+            session.pulses?.up(correction.getString("content"))
+            progress()
+        } else resolveTool(history)
         if (session.operation == CodexOperation.Fork || session.mutation!=null) return msg("assistant", "")
         val text = StringBuilder()
         var publishedAt = 0L
@@ -462,7 +510,12 @@ internal class CodexRpc(
                         session.interactions && session.persistent && session.operation == CodexOperation.Chat
                     if (ours && !awaitingContinuation && session.operation!=CodexOperation.Compact &&
                         m.optString("method") == "item/tool/call" && (name in allowed || interaction || allowed is ProjectedTools && allowed.acceptsWire(name))) {
-                        val call = p.getString("callId")
+                        val call = p.opt("callId") as? String
+                        if(call.isNullOrBlank() || call.length>512 || p.optString("turnId")!=turn ||
+                            p.optJSONObject("arguments")==null || !p.isNull("namespace") || !receivedCalls.add(call)){
+                            send(obj("id" to m.get("id"),"error" to obj("code" to -32602,"message" to "Invalid or duplicate AIDE tool call")))
+                            continue
+                        }
                         if(allowed is ProjectedTools){
                             try{
                                 allowed.resolve(name,p.getJSONObject("arguments"),call)
@@ -569,6 +622,7 @@ internal class CodexRpc(
                         progress()
                         continue
                     }
+                    returnedFinal = true
                     return msg("assistant", if (session.operation == CodexOperation.Compact) "上下文已压缩" else text.toString())
                 }
             }

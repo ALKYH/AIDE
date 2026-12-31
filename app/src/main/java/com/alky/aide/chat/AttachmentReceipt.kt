@@ -9,7 +9,28 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class DeviceUpload(val message:JSONObject,val files:List<SentFile>,val inputs:Map<String,ByteArray> = emptyMap())
+internal data class DeviceUpload(
+    val message:JSONObject,val files:List<SentFile>,val inputs:Map<String,ByteArray> = emptyMap(),
+    val localFiles:Map<String,File> = emptyMap()
+):AutoCloseable {
+    // Mixed selections may include large APKs available for static inspection only.
+    val pythonFiles:Map<String,File> get(){
+        var remaining=localPythonLimit-inputs.values.sumOf {it.size.toLong()}
+        return localFiles.filterValues {file->
+            val bytes=file.length()
+            val allowed=bytes in 1..remaining
+            if(allowed)remaining-=bytes
+            allowed
+        }
+    }
+    private var claimed=false
+    fun claim(job:kotlinx.coroutines.Job){
+        claimed=true
+        job.invokeOnCompletion {close()}
+    }
+    fun discardUnused(){if(!claimed)close()}
+    override fun close(){localFiles.values.forEach {it.delete()}}
+}
 internal data class SentFile(val name:String,val kind:String,val bytes:Long=-1,val preview:String=""){
     val label:String get(){
         val fence="`".repeat(1+(Regex("`+").findAll(name).maxOfOrNull {it.value.length} ?: 0))

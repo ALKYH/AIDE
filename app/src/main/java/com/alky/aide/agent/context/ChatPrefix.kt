@@ -11,7 +11,7 @@ internal const val detachedScope = "There is no working directory for this turn.
 
 /** Scope the runtime's grants before attaching per-turn capabilities. */
 internal fun AgentContext.chatGrants(enabled: Set<String>, mode: AgentMode, skill: StudioSkill?,
-    folder: Boolean, hasFiles: Boolean, detachedTurn: Boolean, upload: Boolean): Set<String> {
+    folder: Boolean, hasFiles: Boolean, detachedTurn: Boolean, upload: Boolean, selectedApk:Boolean=false): Set<String> {
     val granted = modelTools(permittedTools(available(enabled, skill), mode, skill?.tools), mode)
     val scoped=when {
         folder -> granted.intersect(setOf("list_files","read_file","read_lines","search_source"))
@@ -19,7 +19,9 @@ internal fun AgentContext.chatGrants(enabled: Set<String>, mode: AgentMode, skil
         deviceProject && detachedTurn -> detached(granted, upload)
         else -> granted
     }
-    return if(mode==AgentMode.GOAL)scoped+goalCheckpointTool else scoped
+    val selected=if(deviceProject && upload && selectedApk && !folder && skill==null &&
+        inspectApkTool in enabled && "read_file" in scoped)scoped+inspectApkTool else scoped
+    return if(mode==AgentMode.GOAL)selected+goalCheckpointTool else selected
 }
 
 internal val nativeChatTools = setOf(askUserTool,planTool)

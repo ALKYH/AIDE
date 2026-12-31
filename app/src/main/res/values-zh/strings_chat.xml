@@ -120,7 +120,7 @@
     <string name="chat_available_tools">可用工具</string>
     <string name="chat_project_tools">项目工具</string>
     <string name="chat_add_file">添加附件</string>
-    <string name="chat_attach_capacity">最多 4 个 · 8 MiB</string>
+    <string name="chat_attach_capacity">最多 4 个 · 上传 8 MiB · 大文件本机处理</string>
     <string name="chat_add_folder">添加文件夹</string>
     <string name="chat_replace_folder">更换文件夹</string>
     <string name="chat_readonly_turn">本轮只读</string>

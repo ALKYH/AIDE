@@ -188,11 +188,12 @@ internal data class ToolReviewPolicy(
             val fields=if(id=="transform_media")listOf("path","output") else listOf("path")
             var sensitive=false
             for(field in fields){
-                val path=args.opt(field) as? String ?: return block("缺少文件路径。")
+                val raw=args.opt(field) as? String ?: return block("缺少文件路径。")
+                val path=if(id==inspectApkTool)apkAttachmentName(raw) ?: raw else raw
                 if(path.length !in 1..512 || path.any {it.isISOControl() || it=='\\'} ||
                     path.split('/').any {it.isBlank() || it=="." || it==".." || it.equals(".git",true)})
                     return block("路径超出项目允许的范围。")
-                if(blockedPaths.any {path.contains(it,true)})return block("路径匹配禁止规则。")
+                if(blockedPaths.any {raw.contains(it,true)})return block("路径匹配禁止规则。")
                 if(protectedPath(path)){
                     if(blockCredentials)return block("已禁止访问敏感文件。")
                     sensitive=true

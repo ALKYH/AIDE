@@ -197,6 +197,33 @@ class EngineGoalTest {
         }
     }
 
+    /** Downloads only the published catalog package inside a fresh test variant. */
+    @Test fun liteUpgradeFromPinnedLegacyPack()=runBlocking(Dispatchers.IO) {
+        assumeTrue(disposableAgentDevice() && app.packageName.endsWith(".probe370") &&
+            InstrumentationRegistry.getArguments().getString("engineUpgrade")=="yes")
+        check(CodexRuntime.installedPack(app)==null)
+        val current=checkNotNull(CodexRuntime.downloadPack(app))
+        check(current==CodexRuntime.offlinePack(app) && current.release!=null)
+        val old=CodexRuntime.catalogs(app).single {it!=current}
+        val file=java.io.File(app.cacheDir,"pinned-legacy.zip")
+        val root=java.io.File(app.noBackupFilesDir,"codex-runtime")
+        check(old.archive.matches(file))
+        try{
+            old.installIn(root){zip->file.copyTo(zip)}
+            check(CodexRuntime.installedPack(app)==old)
+            CodexRuntime.prepare(app).await()
+            check(CodexRuntime.installedPack(app)==old)
+            RuntimeRegistry.manage(app,RuntimeKind.CODEX,RuntimeOperation.Update)
+            check(CodexRuntime.installedPack(app)==current)
+            check(!CodexRuntime.installed(app,old))
+            check(CodexRuntime.installed(app,current))
+            assertEquals(current.tag,RuntimeRegistry.inspect(app,"default",RuntimeKind.CODEX).detail)
+        }finally{
+            file.delete()
+        }
+        Unit
+    }
+
     /** Opt in with -e goalRust 1 on a disposable emulator with the new Codex runtime installed. */
     @Test fun codexNativeGoalCompactAndResume()=runBlocking(Dispatchers.IO) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("goalRust")=="1")

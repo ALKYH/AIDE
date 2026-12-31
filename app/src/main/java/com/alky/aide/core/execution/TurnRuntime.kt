@@ -45,7 +45,8 @@ internal class TurnRuntime(
     private val projection:ProjectedTools?,
     private val summary:TurnSummary?,
     private val route:Boolean,
-    private val privateScreen:Boolean=false
+    private val privateScreen:Boolean=false,
+    private val journal:TurnJournal?=null
 ) {
     private val protocol=when(agent){
         null->AgentProtocol.Local
@@ -56,6 +57,9 @@ internal class TurnRuntime(
     suspend fun run(
         history:JSONArray,
         guidance:TurnGuidance?=null,
+        progress:TurnProgress?=null,
+        continueVerification:Boolean=true,
+        windowChars:Int=128_000,
         beforeRequest:suspend (Boolean)->Unit={},
         textSink:()->(String)->Unit={{}},
         onAnswer:(JSONObject,Boolean)->Unit={_,_->},
@@ -65,13 +69,17 @@ internal class TurnRuntime(
         local:suspend ()->JSONObject,
         execute:suspend (TurnCall)->ToolReply
     ):TurnEnd {
-        val loop=AgentLoop(history,protocol,if(agent==null)null else projection,route,guidance,!privateScreen)
+        if(journal!=null && agent is CodexAgent)agent.onTurnOpened(journal::opened)
+        val loop=AgentLoop(history,protocol,if(agent==null)null else projection,route,guidance,!privateScreen,
+            if(agent==null || route || privateScreen)null else progress,windowChars,continueVerification)
         return loop.run(
             infer={messages->
                 if(agent==null)local()
                 else {
                     // A cancelled HTTP reader can outlive its awaiter. Pin the
                     // renderer to this request and ignore late SSE callbacks.
+                    journal?.request()
+                    currentCoroutineContext().ensureActive()
                     val request=currentCoroutineContext().job
                     val render=textSink()
                     agent.runModel(app,owner,messages,projection ?: tools){text->
@@ -105,7 +113,9 @@ internal class TurnRuntime(
         val child=owner.child(id)
         val reply=try {
             TaskLedger.begin(app,child,TaskKind.Tool,tool.legacyId,currentCoroutineContext().job,owner.turnId)
-            block(child)
+            journal?.begin(tool)
+            currentCoroutineContext().ensureActive()
+            block(child).also {journal?.settle(it)}
         }catch(e:Exception){
             val stopped=e is CancellationException || e is ToolDenied
             timeline.finishCall(id,if(stopped)"stopped" else "failed",

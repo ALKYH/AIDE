@@ -96,6 +96,8 @@ internal class PythonWorkspace(
     private val canRead:Boolean=true, private val canWrite:Boolean=true,
     private val guard:(String)->Unit={},
     private val changed:(String,String?)->Unit={_,_->},
+    private val staged:Map<String,java.io.File> = emptyMap(),
+    private val verifiedRead:(String)->Unit={},
     private val approve:suspend (String,JSONObject,String)->Boolean
 ){
     private fun target(path:String)=if(device==null)path else JSONObject().put("path",path)
@@ -109,14 +111,22 @@ internal class PythonWorkspace(
         val scoped=!ws.isDeviceProject || device!=null && (device.base.isNotEmpty() || references.isNotEmpty())
         val fs=withContext(Dispatchers.IO){WorkspaceFiles(ws,device,author,snapshots)}
         val bridge=PythonFileBridge(fs,ws,device,scoped,inputs,canRead,canWrite,guard,changed,approve,
-            currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor] ?: Dispatchers.IO,::target)
+            currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor] ?: Dispatchers.IO,::target,
+            if(canRead || rule==null)staged.filterValues {it.length() in 1..localPythonLimit} else emptyMap())
         if(engine.liveFiles()){
             // v3 discovers names during execution, not by inspecting the source.
             val mount=PythonMount(inputs,emptyMap(),scoped,bridge=bridge,permissions=rule)
             val answer=engine.run(code,expected=expected,mount=mount)
-            return bridge.publish(answer)
+            return bridge.publish(answer,verifiedRead)
         }
 
+        // Small selected binaries used to work on the one-shot backend. Preserve
+        // that path without serializing the files to a remote model.
+        val legacyInputs=if(staged.isEmpty() || !canRead && rule!=null)inputs else withContext(Dispatchers.IO){
+            val total=inputs.values.sumOf {it.size.toLong()} + staged.values.sumOf {it.length()}
+            require(total<=8L*1024*1024){"大附件需要 CPython 文件桥接 v3，请在设置中更新 Python 扩展。"}
+            inputs + staged.mapValues {(_,file)->file.readBytes()}
+        }
         // Legacy components and WebView's WASM backend have one-shot channels.
         // Stage explicit inputs, use the same host versions and publisher.
         val sources=linkedMapOf<String,ByteArray>()
@@ -150,9 +160,9 @@ internal class PythonWorkspace(
             require(size<=2*1024*1024){"本次项目输入超过 2 MiB，请减少引用"}
             sources[name]=bytes
         }
-        val mount=PythonMount(inputs,sources,scoped,directories,permissions=rule)
+        val mount=PythonMount(legacyInputs,sources,scoped,directories,permissions=rule)
         val answer=engine.run(code,expected=expected,mount=mount)
         if(scoped)for((name,bytes) in mount.outputs)bridge.propose(target(name),bytes)
-        return bridge.publish(answer)
+        return bridge.publish(answer,verifiedRead)
     }
 }

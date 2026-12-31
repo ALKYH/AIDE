@@ -22,7 +22,10 @@ def main():
     parser.add_argument("--abis", nargs="+", required=True, choices=("arm64-v8a", "x86_64"))
     parser.add_argument("--offline-goals", action="store_true",
                         help="Pin a local goal-capable engine for import, leaving the download catalog intact.")
+    parser.add_argument("--release", help="Existing release containing the pinned offline archive, e.g. v3.5.2")
     args = parser.parse_args()
+    if args.release and (not args.offline_goals or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.release)):
+        parser.error("--release requires --offline-goals and an existing vX.Y.Z release tag")
     if not re.fullmatch(r"codex-engine-[a-zA-Z0-9.-]+", args.tag):
         parser.error("Use an immutable codex-engine-* release tag")
     output = ROOT / "native/build/dist" / args.tag
@@ -49,7 +52,10 @@ def main():
         packs[abi] = {"asset": asset.name, **fingerprint(asset), "libraries": libraries}
         print(asset)
     catalog = ROOT / "app/src/main/assets" / ("codex-goals.json" if args.offline_goals else "codex-engines.json")
-    catalog.write_text(json.dumps({"tag": args.tag, "packs": packs}, indent=2) + "\n", encoding="utf-8")
+    manifest = {"tag": args.tag, "packs": packs}
+    if args.release:
+        manifest["release"] = args.release
+    catalog.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

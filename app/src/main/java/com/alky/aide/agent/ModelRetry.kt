@@ -18,6 +18,11 @@ internal object ModelRetry {
     @Volatile var limit:()->Int={defaultRetries}
 
     class Status(val code:Int,val retryAfter:String?):IllegalArgumentException("模型服务 HTTP $code")
+    fun rejection(code:String, status:Int=0)=when(code){
+        "rate_limit_exceeded","rate_limit_error"->429
+        "server_error","temporarily_unavailable","overloaded_error"->503
+        else->code.toIntOrNull() ?: status
+    }
     fun transient(code:Int)=code in setOf(408,425,429,500,502,503,504)
     fun after(value:String?,now:Long=System.currentTimeMillis()):Long {
         val text=value?.trim() ?: return 0L

@@ -59,9 +59,10 @@ internal data class RuntimeFile(val name: String, val size: Long, val hash: Stri
     }
 }
 
-internal data class CodexPack(val tag: String, val archive: RuntimeFile, val libraries: List<RuntimeFile>) {
+internal data class CodexPack(val tag: String, val archive: RuntimeFile, val libraries: List<RuntimeFile>,
+                              val release:String?=null) {
     val urls: List<String> get() {
-        val origin = "https://github.com/ALKYH/AIDE/releases/download/$tag/${archive.name}"
+        val origin = "https://github.com/ALKYH/AIDE/releases/download/${release ?: tag}/${archive.name}"
         return listOf(origin, "https://gh-proxy.com/$origin")
     }
 
@@ -96,8 +97,13 @@ internal data class CodexPack(val tag: String, val archive: RuntimeFile, val lib
             }
             val names = listOf("libc++_shared.so", "libaide_codex_android.so", "libaide_codex.so")
             require(libs.has(names[1]) && libs.has(names[2]) && libs.keys().asSequence().all { it in names })
-            return CodexPack(catalog.getString("tag"), file(spec.getString("asset"), spec),
-                names.filter(libs::has).map { file(it, libs.getJSONObject(it)) })
+            val release=catalog.optString("release").takeIf { it.isNotEmpty() }
+            val tag=catalog.getString("tag")
+            val asset=spec.getString("asset")
+            val safe=Regex("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")
+            require(safe.matches(tag) && safe.matches(asset) && (release==null || safe.matches(release)))
+            return CodexPack(tag, file(asset, spec),
+                names.filter(libs::has).map { file(it, libs.getJSONObject(it)) },release)
         }
     }
 }
@@ -154,7 +160,7 @@ internal object CodexRuntime {
     @Volatile private var catalog: JSONObject? = null
     private var checked: Pair<CodexPack, List<Long>>? = null
 
-    fun downloadPack(context: Context): CodexPack? {
+    private fun legacyPack(context: Context): CodexPack? {
         val json = catalog ?: context.assets.open("codex-engines.json").bufferedReader().use { JSONObject(it.readText()) }
             .also { catalog = it }
         return abi(context)?.let { CodexPack.read(json, it) }
@@ -170,7 +176,14 @@ internal object CodexRuntime {
         }.getOrNull()
     }
 
-    fun pack(context: Context) = offlinePack(context)?.takeIf { installed(context, it) } ?: downloadPack(context)
+    // r2 is published in the app release that first shipped it. A manual-only
+    // catalog has no release and must never cause a speculative download.
+    fun downloadPack(context: Context) = offlinePack(context)?.takeIf { it.release!=null } ?: legacyPack(context)
+
+    internal fun catalogs(context:Context) = listOfNotNull(offlinePack(context),legacyPack(context))
+        .distinctBy {it.archive.hash}
+
+    fun pack(context: Context) = catalogs(context).firstOrNull { installed(context,it) } ?: downloadPack(context)
 
     private fun abi(context: Context): String? {
         // A translated ARM64 process on an x86 emulator needs the app's actual ABI.
@@ -190,7 +203,7 @@ internal object CodexRuntime {
     // Settings and prepare share a check for unchanged, read-only files. The separate
     // native service always rehashes every library immediately before System.load.
     private fun verifiedPack(context: Context, reuse: Boolean): CodexPack? =
-        listOfNotNull(offlinePack(context), downloadPack(context)).firstOrNull { pack ->
+        catalogs(context).firstOrNull { pack ->
             val directory = dir(context, pack)
             if (!pack.installed(directory)) return@firstOrNull false
             val stamp = pack to pack.libraries.map { File(directory, it.name).lastModified() }
@@ -207,17 +220,39 @@ internal object CodexRuntime {
     /** Only remove this app's immutable catalog libraries, never model credentials or chats. */
     suspend fun removeDownloaded(context: Context) = withContext(Dispatchers.IO) {
         installing.withLock {
-            val base = root(context)
-            check(!java.nio.file.Files.isSymbolicLink(base.toPath()))
-            val packs = listOfNotNull(downloadPack(context), offlinePack(context)).distinctBy { it.archive.hash }
             checked = null
-            for (pack in packs) {
-                val folder = dir(context, pack)
-                check(!java.nio.file.Files.isSymbolicLink(folder.toPath()))
-                pack.libraries.forEach { lib -> java.nio.file.Files.deleteIfExists(File(folder,lib.name).toPath()) }
-                if (folder.list()?.isEmpty() == true) java.nio.file.Files.deleteIfExists(folder.toPath())
-            }
+            catalogs(context).forEach { removeLibraries(context,it) }
             status.value = ToolActivity("已移除下载的 Codex 运行库")
+        }
+    }
+
+    private fun removeLibraries(context:Context,pack:CodexPack) {
+        val folder=dir(context,pack)
+        check(!java.nio.file.Files.isSymbolicLink(root(context).toPath()) &&
+            !java.nio.file.Files.isSymbolicLink(folder.toPath()))
+        pack.libraries.forEach { lib -> java.nio.file.Files.deleteIfExists(File(folder,lib.name).toPath()) }
+        if(folder.list()?.isEmpty()==true)java.nio.file.Files.deleteIfExists(folder.toPath())
+    }
+
+    // Only explicit maintenance upgrades an installed engine. Keep the previous
+    // library available until the replacement has passed both digest checks.
+    suspend fun update(context:Context)=withContext(Dispatchers.IO){
+        installing.withLock {
+            check(!codexPackaged(context))
+            val next=checkNotNull(downloadPack(context))
+            check(next.release!=null)
+            val old=verifiedPack(context,reuse=true)
+            if(old==next)return@withLock
+            try{
+                download(context,next)
+                check(verifiedPack(context,reuse=false)==next){"Codex 更新校验失败"}
+                checked=null
+                if(old!=null && old.archive.hash!=next.archive.hash)removeLibraries(context,old)
+                status.value=ToolActivity("引擎已就绪")
+            }catch(error:Exception){
+                status.value=ToolActivity(error.localizedMessage ?: "引擎更新失败")
+                throw error
+            }
         }
     }
 
@@ -272,8 +307,8 @@ internal object CodexRuntime {
     }
 
     private fun download(context: Context, pack: CodexPack) {
-        // The bundled goal-capable archive (r2) shares its filename with the
-        // online r1 build. Select its own catalog before verifying or extracting.
+        // Always use the offline catalog for the APK asset. A legacy archive can
+        // have the same filename but different library and archive digests.
         val offline = offlinePack(context)
         val bundled = offline?.let { context.offlineExtension(it.archive.name) }
         val selected = if (bundled == null) pack else checkNotNull(offline)

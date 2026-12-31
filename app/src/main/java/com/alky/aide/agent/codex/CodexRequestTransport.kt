@@ -103,9 +103,15 @@ internal class CodexRequestTransport(
                 if(listener.isClosed)throw kotlinx.coroutines.CancellationException()
                 val response=upstream.execute()
                 val retryAfter=response.header("Retry-After")
-                if(index<retries && ModelRetry.transient(response.code) && ModelRetry.after(retryAfter)<=60_000){
-                    response.close()
-                    throw ModelRetry.Status(response.code,retryAfter)
+                if(index<retries && ModelRetry.after(retryAfter)<=60_000){
+                    val status=if(response.code==200 && route=="/responses" &&
+                        response.header("Content-Type").orEmpty().substringBefore(';').trim().equals("text/event-stream",true))
+                        response.body?.source()?.let(::firstResponsesRejection) ?: response.code
+                    else response.code
+                    if(ModelRetry.transient(status)){
+                        response.close()
+                        throw ModelRetry.Status(status,retryAfter)
+                    }
                 }
                 response
             }
@@ -133,6 +139,52 @@ internal class CodexRequestTransport(
             meter.finish()
         }
     }
+}
+
+/** Look only at the first SSE event without consuming any bytes. Once a
+ * response has started, including response.created, Codex owns the stream.
+ * A truncated, unrecognized or oversized event can never trigger a retry. */
+internal fun firstResponsesRejection(source:okio.BufferedSource):Int? {
+    try {
+        val peek=source.peek()
+        var remaining=16384L
+        var name=""
+        var payload:String?=null
+        while(remaining>0){
+            val size=peek.indexOf(10.toByte(),0,remaining)
+            if(size<0)return null
+            val line=peek.readUtf8LineStrict(size)
+            remaining-=size+1
+            when {
+                line.isEmpty()->break
+                line.startsWith(":")->continue
+                line.startsWith("event:") && name.isEmpty()->{
+                    name=line.substringAfter(':').trim()
+                    if(name!="error" && name!="response.failed")return null
+                }
+                line.startsWith("data:") && payload==null->payload=line.substringAfter(':').trim()
+                else->return null
+            }
+        }
+        if(remaining<=0 || payload.isNullOrBlank())return null
+        val event=JSONObject(payload)
+        val type=event.optString("type",name)
+        if(name.isNotEmpty() && name!=type)return null
+        if(event.has("delta") || event.has("output") || event.has("item"))return null
+        val fault=when(type){
+            "response.failed"->{
+                val failed=event.optJSONObject("response") ?: return null
+                if(failed.optString("status")!="failed" || (failed.optJSONArray("output")?.length() ?: 0)!=0 ||
+                    !failed.isNull("usage"))return null
+                failed.optJSONObject("error") ?: return null
+            }
+            "error"->event.optJSONObject("error") ?: event
+            ""->event.optJSONObject("error") ?: return null
+            else->return null
+        }
+        val code=fault.optString("code").ifBlank {fault.optString("type")}
+        return ModelRetry.rejection(code,fault.optInt("status",0)).takeIf(ModelRetry::transient)
+    }catch(_:Exception){return null}
 }
 
 /** Only consume usage from this HTTP response, never the cumulative thread counter. */

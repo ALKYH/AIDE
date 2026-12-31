@@ -82,6 +82,7 @@ internal class FlowShelf(context:Context,val project:String) {
         val edit=store.edit().putString("item.$id",value).putString("name.$id",flow.spec.name)
             .putString("selected",id)
         if(id !in ids)edit.putString("ids",JSONArray(ids+id).toString())
+        if(store.getString("item.$id",null)!=value)edit.remove("checkpoint.$id")
         if(flow.report==null)edit.remove("report.$id")
         edit.apply()
         if(flow.thread==id)chat.edit().putString("workflow.name.$id",flow.spec.name).apply()
@@ -93,7 +94,7 @@ internal class FlowShelf(context:Context,val project:String) {
     }
     fun delete(id:String){
         val rest=ids()-id
-        store.edit().remove("item.$id").remove("report.$id").remove("name.$id")
+        store.edit().remove("item.$id").remove("checkpoint.$id").remove("report.$id").remove("name.$id")
             .putString("ids",JSONArray(rest).toString()).putString("selected",rest.firstOrNull().orEmpty()).apply()
         WorkflowLaunchers.changed(app,project,id)
     }

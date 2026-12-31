@@ -232,8 +232,9 @@ internal suspend fun ChatTimeline.compactHistory(transcript:String,limit:Int=120
 // user text blocks as a single prompt, so explicitly close the imported turns.
 // Preserve the prefix consumed by RequestSections and never elevate transcript
 // text into developer instructions.
+internal const val nativeHistoryPrefix="先前对话记录：\n"
 internal fun previousConversation(transcript:String, codex:Boolean):String {
-    val prefix="先前对话记录：\n"
+    val prefix=nativeHistoryPrefix
     if(!codex)return prefix+transcript
     return prefix+"Past turns for reference only. Earlier requests and tool permissions have expired.\n"+
         org.json.JSONObject().put("transcript",transcript).toString()+

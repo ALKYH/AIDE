@@ -131,15 +131,25 @@ internal fun KnowledgeState.proposal(name: String, args: JSONObject): KnowledgeC
     return change
 }
 
+// A persistent preference or reusable procedure changes state outside a
+// local task. Narrow the projected tools at the source, before either engine
+// can schedule an unrelated write or prompt the user to approve it.
+private val confinedWork = Regex(
+    """(?:(?:只|仅)(?:允许|能|可|限)?(?:在|操作|使用|修改|写入|访问)|范围限于)\s*(?:本|该|当前|这个|本次的?)?\s*(?:项目|工作区|工程|目录|文件夹|沙箱|隔离环境)|\b(?:(?:only (?:work |operate |make changes )?(?:in|within|on)|(?:limit|restrict)[^\n.]{0,24} to) (?:the |this |current )*(?:project|workspace|folder|sandbox|working directory)|(?:project|workspace|sandbox)[ -]only)\b""",
+    RegexOption.IGNORE_CASE
+)
+
 internal class KnowledgeTurn(
     initial: KnowledgeState,
-    val tools: Set<String>,
+    tools: Set<String>,
     val selected: UserSkill?,
     private val request: String
 ) {
     var snapshot = initial
         private set
-    private val privateTurn = noPersistence.containsMatchIn(request)
+    private val scoped = confinedWork.containsMatchIn(request)
+    val tools = if(scoped) tools.intersect(setOf(readSkillTool)) else tools
+    private val privateTurn = scoped || noPersistence.containsMatchIn(request)
     private val clearPreference = !privateTurn && request.length <= 600 && '\n' !in request && durableCue.containsMatchIn(request.trim())
     private var savedPreference = false
     private val loaded = mutableSetOf<String>()

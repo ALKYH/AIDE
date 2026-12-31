@@ -11,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 26
-        versionName = "3.6.0"
+        versionCode = 27
+        versionName = "3.7.0"
     }
     buildTypes.named("release") {
         isMinifyEnabled = true

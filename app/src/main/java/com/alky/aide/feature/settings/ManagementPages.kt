@@ -18,7 +18,7 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.*
 
-internal class TaskNavigation(val editable:Boolean,val open:(String)->Unit,val workflow:(String)->Unit,val file:(String)->Unit,val reload:suspend ()->Unit)
+internal class TaskNavigation(val editable:Boolean,val resume:(TurnRecovery)->Unit,val open:(String)->Unit,val workflow:(String)->Unit,val file:(String)->Unit,val reload:suspend ()->Unit)
 internal val LocalTaskNavigation=staticCompositionLocalOf<TaskNavigation?> {null}
 
 private fun ToolFamily.title()=uiString(when(name){
@@ -148,6 +148,7 @@ private val TaskStage.label get()=when(this){
     var history by remember(ws){mutableStateOf<List<TaskRecord>?>(null)}
     var expanded by remember(ws){mutableStateOf("")}
     var confirm by remember(ws){mutableStateOf<TaskRecord?>(null)}
+    var continuation by remember(ws){mutableStateOf<TurnRecovery?>(null)}
     var result by remember(ws){mutableStateOf("")}
     var restoring by remember(ws){mutableStateOf(false)}
     val scope=rememberCoroutineScope()
@@ -189,6 +190,25 @@ private val TaskStage.label get()=when(this){
                             LaunchedEffect(id,row.stage){log=TaskLedger.log(ws.context,id)}
                             val duration=(row.updated-row.started).coerceAtLeast(0)
                             if(row.stage.terminal)SettingsInfo(uiString(R.string.pref_duration),duration.toString()+uiString(R.string.pref_ms_wrote)+row.bytes+" B")
+                            if(row.kind==TaskKind.Conversation && row.stage.terminal && row.stage!=TaskStage.Completed &&
+                                nav!=null && owner.workflowId.isEmpty()){
+                                val checkpoint by produceState<TurnCheckpoint?>(null,id,row.stage){
+                                    value=TaskLedger.bookmark(ws.context,id)
+                                }
+                                checkpoint?.let {point->
+                                    SettingsAction(uiString(R.string.resume_action),
+                                        uiString(R.string.resume_stats,point.sent,point.ok,point.failed),nav.editable && !restoring){
+                                        restoring=true
+                                        scope.launch {
+                                            try{
+                                                continuation=TurnRecovery.restore(ws.context,row)
+                                            }catch(e:CancellationException){throw e}
+                                            catch(_:Exception){result=uiString(R.string.resume_changed)}
+                                            finally{restoring=false}
+                                        }
+                                    }
+                                }
+                            }
                             if(row.kind==TaskKind.Tool){
                                 val source=history?.firstOrNull {it.context.taskId==row.parent}
                                 SettingsInfo(uiString(R.string.pref_source),listOfNotNull(source?.name,row.name).joinToString(" · "))
@@ -218,6 +238,19 @@ private val TaskStage.label get()=when(this){
                 }
             }
         }
+    }
+    DialogRequest(continuation){item->
+        WorkspaceDialog({continuation=null},uiString(R.string.resume_action),text={
+            Text(listOfNotNull(item.objective.take(180),
+                item.next.firstOrNull()?.let {uiString(R.string.resume_plan,it.take(100))},
+                uiString(R.string.resume_note),
+                if(item.saved.pending.isNotBlank())uiString(R.string.resume_uncertain,item.saved.pending) else null,
+                if(item.saved.files)uiString(R.string.resume_files) else null).joinToString("\n\n"))
+        },confirmButton={WorkbenchButton({
+            continuation=null
+            nav?.resume?.invoke(item)
+        },enabled=nav?.editable==true){Text(uiString(R.string.resume_prepare))}},
+            dismissButton={WorkbenchButton({continuation=null}){Text(uiString(R.string.pref_cancel))}})
     }
     DialogRequest(confirm){task->
         WorkspaceDialog({confirm=null},uiString(R.string.pref_undo_file_changes),text={

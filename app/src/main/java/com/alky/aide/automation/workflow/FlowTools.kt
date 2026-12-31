@@ -25,8 +25,10 @@ internal class FlowTools(val ws:Workspace,val thread:String,val turn:String,hell
     private val builds by lazy {FlowToolsBuild(ws,thread,permission,schemeId)}
     // Keep fingerprints, not a second workspace in memory. A read may span many
     // model round trips before a write, including a truncated read or line slice.
+    private val files by lazy {FileToolSession(ws,null,snapshots)}
+    fun takeFact():ArtifactFact?=files.takeFact()
     private val actions by lazy {
-        WorkspaceActions(ws,FileToolSession(ws,null,snapshots),sampleOnly,false,
+        WorkspaceActions(ws,files,sampleOnly,false,
             policy={ToolReviewPolicy.decode(settings.getString(ToolReviewPolicy.key,"").orEmpty())})
     }
 

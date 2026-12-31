@@ -32,6 +32,16 @@ private val modelWorkers=ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,ArrayBlockin
     allowCoreThreadTimeOut(true)
 }
 
+// Only pre-generation, explicit context-size rejections are recoverable by
+// shrinking a Native request. Never treat a network error as this signal.
+internal class ContextRejected : IllegalStateException("模型上下文已满。已保留进度，请缩短输入或切换更大窗口的模型。")
+internal fun rejectedContext(reason:String):Boolean {
+    val message=reason.lowercase()
+    return listOf("context_length_exceeded","maximum context length","context window exceeded",
+        "context window is full","prompt is too long","input exceeds the context","too many input tokens",
+        "上下文长度超出","超出上下文窗口","超过最大上下文").any {it in message}
+}
+
 private fun HttpsURLConnection.readModelJson(limit:Int=2*1024*1024,pulse:TokenPulse?=null):JSONObject {
     val bytes=inputStream.use { stream ->
         val out=java.io.ByteArrayOutputStream()
@@ -186,12 +196,13 @@ class Agent(val endpoint:String,val model:String,val token:String,private val ph
             pulses?.bytesSent(bytes.size)
             pulses?.request(payload.optJSONArray("messages") ?: history)
             val canFallback=!strictTools && allowed is ProjectedTools && !allowed.codex && allowed.isNotEmpty()
-            if((onText!=null && !forceJson || reasoningEffort!=null || canFallback) && conn.responseCode in listOf(400,422)){
+            if(conn.responseCode in listOf(400,413,422)){
                 val reason=conn.errorStream?.countReply {pulses}?.bufferedReader()?.use {reader->
                     val buffer=CharArray(1024)
                     val n=reader.read(buffer)
                     if(n>0)String(buffer,0,n) else ""
                 }.orEmpty()
+                if(rejectedContext(reason))throw ContextRejected()
                 if(reasoningEffort!=null && reason.contains("reasoning_effort",true))
                     error("服务未接受所选推理强度，请在模型设置里切换为默认或其他支持的档位")
                 if(onText!=null && !forceJson && requestUsage && (reason.contains("stream_options",true) || reason.contains("include_usage",true))){

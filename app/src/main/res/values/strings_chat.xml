@@ -120,7 +120,7 @@
     <string name="chat_available_tools">Available tools</string>
     <string name="chat_project_tools">Project tools</string>
     <string name="chat_add_file">Attach</string>
-    <string name="chat_attach_capacity">Up to 4 · 8 MiB</string>
+    <string name="chat_attach_capacity">Up to 4 · 8 MiB upload · Local large files</string>
     <string name="chat_add_folder">Add folder</string>
     <string name="chat_replace_folder">Replace folder</string>
     <string name="chat_readonly_turn">Read-only this turn</string>

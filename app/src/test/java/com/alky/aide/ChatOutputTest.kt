@@ -22,6 +22,32 @@ class ChatOutputTest {
         assertEquals(0,JSONObject(tool.getJSONObject("function").getString("arguments")).length())
     }
 
+    @Test fun streamErrorRetriesOnlyExplicitRejectionsBeforeAnyOutput(){
+        val error="data: "+"""{"error":{"code":"rate_limit_exceeded"}}"""+"\n\n"
+        val retry=assertThrows(ModelRetry.Status::class.java){
+            readChatEvents((event("""{"role":"assistant"}""")+error).reader()){}
+        }
+        assertEquals(429,retry.code)
+        for(previous in listOf("""{"content":"partial"}""","""{"reasoning_content":"partial"}""",
+            """{"tool_calls":[{"index":0,"id":"a","function":{"name":"git"}}]}""")){
+            assertThrows(IllegalStateException::class.java){readChatEvents((event(previous)+error).reader()){}}
+        }
+        assertThrows(IllegalStateException::class.java){
+            readChatEvents(error.replace("rate_limit_exceeded","insufficient_quota").reader()){}
+        }
+    }
+
+    @Test fun missingSingleToolIndexIsAcceptedButChangingIdsAreNot(){
+        val head=event("""{"tool_calls":[{"id":"one","function":{"name":"list_","arguments":"{"}}]}""")
+        val tail=event("""{"tool_calls":[{"function":{"name":"files","arguments":"}"}}]}""")
+        val end="data: [DONE]\n\n"
+        val result=readChatEvents((head+tail+end).reader()){}
+        assertEquals("one",result.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+        assertThrows(IllegalArgumentException::class.java){
+            readChatEvents((head+head.replace("one","two")+tail+end).reader()){}
+        }
+    }
+
     @Test fun disconnectedStreamKeepsVisibleTextAndNeverReturnsPartialTools(){
         val updates=mutableListOf<String>()
         assertThrows(IllegalStateException::class.java){

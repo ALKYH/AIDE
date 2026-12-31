@@ -194,10 +194,16 @@ internal fun ModelSettings(endpoint: String, defaultModel: String, alternatives:
                     else -> current?.label ?: uiString(if(localCodex)R.string.aide_included_codex else R.string.pref_downloads_on_first_use)
                 }
                 SettingsInfo(uiString(R.string.pref_engine_status), detail)
-                if(ready==null && pack!=null && current?.busy!=true)
-                    SettingsAction(uiString(if(localCodex)R.string.aide_deploy else R.string.pref_download_engine),enabled=!busy){
+                val upgrade=ready!=null && pack?.release!=null && ready!=pack
+                if((ready==null || upgrade) && pack!=null && current?.busy!=true)
+                    SettingsAction(uiString(when{
+                        upgrade->R.string.pref_update
+                        localCodex->R.string.aide_deploy
+                        else->R.string.pref_download_engine
+                    }),enabled=!busy){
                         scope.launch {
-                            try{RuntimeRegistry.manage(context,RuntimeKind.CODEX,RuntimeOperation.Install)}
+                            try{RuntimeRegistry.manage(context,RuntimeKind.CODEX,
+                                if(upgrade)RuntimeOperation.Update else RuntimeOperation.Install)}
                             catch(e:CancellationException){throw e}
                             catch(e:Exception){feedback=e.localizedMessage ?: uiString(R.string.pref_download_failed)}
                         }

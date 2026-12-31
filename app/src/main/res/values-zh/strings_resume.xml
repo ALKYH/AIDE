@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="resume_changed">原对话、项目或工作流已变化，请先核对记录。</string>
+    <string name="resume_cannot_save">无法保存断点，已暂停执行。</string>
+    <string name="resume_steps">从断点继续 · 已完成 %1$d 步</string>
+    <string name="resume_action">从断点继续</string>
+    <string name="resume_restart">从头运行</string>
+    <string name="resume_discard">这会清除断点并重新执行所有步骤。已完成的修改会保留。</string>
+    <string name="resume_pending">中断时有一步未收到回执。请先在对话中核对结果，继续会重新请求该步，可能重复修改。</string>
+    <string name="resume_confirm">保留原分支和循环进度，从下一步继续。工具使用当前权限。</string>
+    <string name="resume_draft">从断点继续，先核对现状，只补齐剩余步骤。</string>
+    <string name="resume_note">恢复到原对话的草稿，检查后再发送。将使用当前模型和权限。</string>
+    <string name="resume_uncertain">%1$s 未收到回执，操作可能已生效，请先核验。</string>
+    <string name="resume_files">如仍需原附件，请重新选择。</string>
+    <string name="resume_busy">请先处理已有草稿或正在执行的任务。</string>
+    <string name="resume_stats">模型请求 %1$d 次 · 成功 %2$d · 未成功 %3$d</string>
+    <string name="resume_prepare">恢复到草稿</string>
+    <string name="resume_update">补充要求</string>
+    <string name="resume_condition">分支结果请填 YES 或 NO</string>
+    <string name="resume_result">已核验的结果</string>
+    <string name="resume_retry_instead">改为重试这一步</string>
+    <string name="resume_record">已执行，手动补录结果</string>
+    <string name="resume_accept">补录并继续</string>
+    <string name="resume_retry_step">重试这一步</string>
+    <string name="resume_keep">请在恢复草稿末尾补充要求并直接发送。清空草稿可退出恢复。</string>
+    <string name="resume_existing">此工作流有未完成的进度。请在工作流页选择继续或从头运行。</string>
+    <string name="resume_shared_input">分享的附件或文字已过期。请核实并补录这一步的结果，或从头运行。</string>
+    <string name="resume_plan">上次计划的待办项 · %1$s</string>
+</resources>

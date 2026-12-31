@@ -7,8 +7,8 @@
 整理文档、修改代码、自动生成周报。<br>
 在对话里交代任务，在工作区逐项核对改动。
 
-[![Android 10+ 精简版](https://img.shields.io/badge/Android_10%2B-精简版_8.4_MiB-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-lite.apk)
-[![Android 10+ 全扩展版](https://img.shields.io/badge/Android_10%2B-全扩展版_167.8_MiB-215b66?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-full.apk)
+[![Android 10+ 精简版](https://img.shields.io/badge/Android_10%2B-精简版_8.5_MiB-247449?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.7.0/AIDE-v3.7.0-lite.apk)
+[![Android 10+ 全扩展版](https://img.shields.io/badge/Android_10%2B-全扩展版_167.9_MiB-215b66?style=flat-square&logo=android&logoColor=white)](https://github.com/ALKYH/AIDE/releases/download/v3.7.0/AIDE-v3.7.0-full.apk)
 [![iOS 16+ 开发预览](https://img.shields.io/badge/iOS_16%2B-开发预览_需重签-343941?style=flat-square&logo=apple&logoColor=white)](#iphone)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-526077?style=flat-square)](LICENSE)
 
@@ -45,14 +45,14 @@
 
 **第一次用，推荐 Android 精简版。** 两个版本都能编辑文件、管理 Git、使用本地助手和连接在线模型。区别在于扩展什么时候下载。
 
-| Android 3.6.0 · Android 10 及以上 | 如何选择 |
+| Android 3.7.0 · Android 10 及以上 | 如何选择 |
 | --- | --- |
-| **[下载精简版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-lite.apk)** · 8.4 MiB | 先试用，需要时再下载 Codex、CPython 或离线语音。 |
-| **[下载全扩展版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-v3.6.0-full.apk)** · 167.8 MiB | 一次备好上述组件和普通话语音模型，首次用到时从安装包部署。 |
+| **[下载精简版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.7.0/AIDE-v3.7.0-lite.apk)** · 8.5 MiB | 先试用，需要时再下载 Codex、CPython 或离线语音。 |
+| **[下载全扩展版 APK](https://github.com/ALKYH/AIDE/releases/download/v3.7.0/AIDE-v3.7.0-full.apk)** · 167.9 MiB | 一次备好上述组件和普通话语音模型，首次用到时从安装包部署。 |
 
 两版可相互覆盖安装，切回精简版会保留已部署的扩展。**全扩展版不含大语言模型**，使用 Native 或 Codex 仍需连接模型服务。只想试试文件处理，可以先离线体验。
 
-[Android 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.6.0) · [文件校验值](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/SHA256SUMS.txt) · [iPhone 安装条件](#iphone)
+[Android 发布说明](https://github.com/ALKYH/AIDE/releases/tag/v3.7.0) · [文件校验值](https://github.com/ALKYH/AIDE/releases/download/v3.7.0/SHA256SUMS.txt) · [iPhone 安装条件](#iphone)
 
 <details>
 <summary>设备兼容性、升级和签名核验</summary>
@@ -64,7 +64,7 @@
 使用 Android SDK Build Tools 检查发布证书。
 
 ```sh
-apksigner verify --print-certs AIDE-v3.6.0-lite.apk
+apksigner verify --print-certs AIDE-v3.7.0-lite.apk
 ```
 
 发布证书 SHA-256 为 `f1a61ee8bab571e1e9d4c60dd77e181d21fd9f2a00d42ae52a9aaaed941cba0f`。核对安装包文件本身时，请使用发布页的 `SHA256SUMS.txt`。
@@ -106,6 +106,8 @@ apksigner verify --print-certs AIDE-v3.6.0-lite.apk
 | AIDE Native | 用自然语言整理资料、修改代码、分步调用工具 | 兼容 Chat Completions 的模型服务 |
 | Codex Rust | 在任务中途补充要求、审查代码差异、从已有轮次分支 | ARM64 设备、Codex 引擎和兼容 Responses 的模型服务 |
 
+**Codex 原生目标模式** · 从 3.7.0 起，精简版首次安装 Codex 时下载与全扩展版相同的 r2 引擎。已安装的 r1 仍可用。若想使用原生目标续跑，在「设置 → 模型服务」选择 Codex 并点「更新」。更新会先校验新引擎，再清理旧运行库，保留会话和项目。
+
 在「模型服务」里可以设置**模型请求重试次数**。默认最多重试 5 次，间隔从 0.5 秒逐次翻倍到 8 秒。设为 0 可关闭。遇到限流时会参考服务端要求的等待时间。取消、鉴权失败或回复已经开始后不会自动重发，也不会自动重跑 Python 脚本。
 
 点顶栏的历史图标，再点「最近对话」右上角的「＋」即可新建对话。当前线程的「⋯」保留可用的分支和压缩操作。
@@ -129,11 +131,13 @@ apksigner verify --print-certs AIDE-v3.6.0-lite.apk
 
 > 对照上周的待办和今天的会议纪要，只更新有明确进展的条目。两份记录说法不一致的地方，列出来让我确认。
 
-- **只用一次** · 从其他应用分享材料，或点「＋ → 添加附件」。每条消息最多 4 个文件，合计 8 MiB。选「添加到当前对话」会先放进草稿，确认后再发送。
+- **只用一次** · 从其他应用分享材料，或点「＋ → 添加附件」。每条消息最多 4 个文件。常规上传合计 8 MiB。选「添加到当前对话」会先放进草稿，确认后再发送。
 - **经常一起用** · 切到全局模式，在「工作区 → 变更监控」点监控文件旁的「＋」，跨目录勾选文件。加入监控只记录位置。需要引用时，再选择文件加入对话。
 - **想知道谁改了哪一行** · 按文件、对话或时间线查看变更，打开差异和逐行归属。全局模式只记录经 AIDE 文件接口核验的修改，不会扫描整台手机的改动。
 
 [了解全局工作区和变更监控](docs/incremental-workspace.md)
+
+**分析较大的文件** · 选择 APK 后，AIDE 会把它暂存在应用私有缓存。开启文件读取和产物检查后，本地静态检查一次最多处理 512 MiB，不把整个 APK 编码发给模型。需要编写脚本时，CPython 文件桥接 v3 可按需读取合计不超过 32 MiB 的附件。文件名、检查结果和工具返回的内容仍可能发送给模型。
 
 ### 在手机上改代码，逐段决定是否接受
 
@@ -173,6 +177,21 @@ apksigner verify --print-certs AIDE-v3.6.0-lite.apk
 
 </details>
 
+<a id="resume"></a>
+## 长任务中断后，接着做
+
+> 把几个月的订单分批汇总，先保存为 monthly.csv，再根据这份文件生成 report.md。每一批先核对数量，已经处理的月份不要重复导入。
+
+在普通在线对话中，Native 和 Codex 会记录工具回执和实际写入情况。任务很长时，AIDE 会收短较早的输出，保留当前目标、近期工具调用和用户补充。可以中途补充要求，也可以在「设置 → 任务记录」暂停。
+
+1. 如果应用被系统终止，回到同一项目，在「设置 → 任务记录」打开中断的对话，点**从断点继续**。
+2. 核对未收到结果的操作，点**恢复到草稿**。按需重新选择附件，在草稿末尾补充要求，确认后再发送。
+3. 助手会使用当前模型和权限检查已有结果。对发送、安装或其他外部操作，先核对实际状态。不同参数可能产生相同效果，自动去重无法覆盖所有情况。
+
+明确指定输出文件时，AIDE 会检查是否收到写入回执。对明确要求检查的 APK，能核对应用名、桌面入口和独立服务标签等信息。缺少证据会提示助手复核，仍未通过时保留为未完成。静态检查不能代替安装和运行测试。
+
+[查看恢复范围和验证记录](docs/long-task-recovery.md)
+
 <a id="automation"></a>
 <a id="android-工作流"></a>
 ## 把一次对话变成每周的工作流
@@ -190,6 +209,8 @@ apksigner verify --print-certs AIDE-v3.6.0-lite.apk
   <img src="docs/images/android-355-schedule.png" width="35%" alt="定时面板中选择每天上午九点并预览下一次执行时间">
 </p>
 <p align="center"><sub>每个流程单独设置触发方式，保存前可预览下次运行时间</sub></p>
+
+工作流在卡片边界保存进度。点**从断点继续**可沿用已判定的分支和循环位置。若某一步尚未收到回执，先核对实际结果，再选择重新请求该步或补录结果。只有确定要重新执行全部卡片时才选**从头运行**。
 
 在线后台任务需要已保存的模型凭据，并沿用工具权限和审批规则。如需确认，可从通知返回。系统省电和网络状况可能推迟运行。修改步骤或更换关联对话后，需要重新开启触发。
 
@@ -308,7 +329,7 @@ iPhone 版可以编辑本机文本、选中代码提问、直接连接模型。�
 
 | 源码 | 适用场景 |
 | --- | --- |
-| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.6.0](https://github.com/ALKYH/AIDE/tree/v3.6.0) | Android 主工程，包含 [engine-core](engine-core)，应用入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
+| [main](https://github.com/ALKYH/AIDE/tree/main) · [v3.7.0](https://github.com/ALKYH/AIDE/tree/v3.7.0) | Android 主工程，包含 [engine-core](engine-core)，应用入口为 [Studio.kt](app/src/main/java/com/alky/aide/Studio.kt) |
 | [port/ios-kmp](https://github.com/ALKYH/AIDE/tree/port/ios-kmp) | Android、KMP 共享层、SwiftUI 宿主和远程主机。按 [iOS 构建指南](https://github.com/ALKYH/AIDE/blob/port/ios-kmp/iosApp/README.md) 准备 macOS 与 Xcode。 |
 
 准备 JDK 25、Python 3.11+（可执行命令为 `python`）、Android SDK 37.2 和 Build Tools 37.0.0。设置 `ANDROID_HOME` 或在 `local.properties` 中填写 `sdk.dir`。工程使用 Gradle Wrapper 9.7.1 和 AGP 9.5.3。首次构建会获取并校验 Termux Bash 入口程序，缓存位于 Gradle 用户目录的 `aide-termux`。
@@ -348,4 +369,4 @@ Rust 构建脚本使用锁定的上游版本。已有 Codex 仓库可通过 `-Pc
 
 [开发约定](AGENTS.md) · [Android CI](.github/workflows/android.yml) · [发布校验](.github/workflows/release.yml) · [界面性能](docs/ui-performance-audit.md) · [Codex 性能](docs/codex-android-performance.md)
 
-由 [ALKYH](https://github.com/ALKYH) 和 AIDE 贡献者开发。原创代码采用 [Apache License 2.0](LICENSE)。第三方组件和署名见 [NOTICE](NOTICE)。随包分发的 Bash 遵循[独立许可](app/src/main/assets/third-party/bash/COPYING)，可下载[对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.6.0/AIDE-Termux-Bash-5.3.20-sources.zip)。
+由 [ALKYH](https://github.com/ALKYH) 和 AIDE 贡献者开发。原创代码采用 [Apache License 2.0](LICENSE)。第三方组件和署名见 [NOTICE](NOTICE)。随包分发的 Bash 遵循[独立许可](app/src/main/assets/third-party/bash/COPYING)，可下载[对应源码](https://github.com/ALKYH/AIDE/releases/download/v3.7.0/AIDE-Termux-Bash-5.3.20-sources.zip)。

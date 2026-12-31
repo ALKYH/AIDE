@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
@@ -91,23 +93,113 @@ private fun pdfPages(context: Context, bytes: ByteArray, parts: JSONArray, budge
 }
 
 // Read the selected content only on send. Keep document URIs out of model requests and transcripts.
-internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, codex: Boolean, local:Boolean=false, python:Boolean=false): DeviceUpload {
+internal const val localPythonLimit=32L shl 20
+private const val localApkLimit=512L shl 20
+private val binaryAttachments=setOf("zip","jar","apk","tar","gz","xz","db","sqlite","bin","dex","so","xlsx","docx","pptx")
+
+internal fun stageAttachment(input:InputStream,target:File,budget:Long):Long {
+    var size=0L
+    try {
+        target.outputStream().buffered().use {out->
+            val chunk=ByteArray(64*1024)
+            while(true){
+                if(Thread.currentThread().isInterrupted)throw java.io.InterruptedIOException()
+                val n=input.read(chunk)
+                if(n<0)break
+                if(n==0)continue
+                size+=n
+                require(size<=budget){"附件超出本机处理上限。APK 检查合计 512 MiB，Python 合计 32 MiB。"}
+                out.write(chunk,0,n)
+            }
+        }
+        require(size>0){"附件为空"}
+        return size
+    }catch(e:Throwable){
+        target.delete()
+        throw e
+    }
+}
+
+internal suspend fun readTurnUpload(context:Context,files:List<DeviceChatFile>,codex:Boolean,
+                                    local:Boolean,python:Boolean,apkTools:Boolean):DeviceUpload {
+    var prepared:DeviceUpload?=null
+    return try{
+        runInterruptible(Dispatchers.IO){
+            prepareDeviceUpload(context,files,codex,local,python,apkTools).also {prepared=it}
+        }
+    }catch(e:Throwable){prepared?.close();throw e}
+}
+
+internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, codex: Boolean,
+                                 local:Boolean=false, python:Boolean=false, apkTools:Boolean=false): DeviceUpload {
+    val staged=linkedMapOf<String,File>()
+    try {
+        return readSelectedFiles(context,files,codex,local,python,apkTools,staged)
+    }catch(e:Throwable){
+        staged.values.forEach {it.delete()}
+        throw e
+    }
+}
+
+private fun readSelectedFiles(context: Context, files: List<DeviceChatFile>, codex: Boolean, local:Boolean,
+                             python:Boolean,apkTools:Boolean,staged:MutableMap<String,File>): DeviceUpload {
     val sent=ArrayList<SentFile>(files.size)
     require(files.size in 1..maxChatFiles)
     val parts = JSONArray()
     val inputs=linkedMapOf<String,ByteArray>()
+    var attachedBytes = 0L
+    var pythonBytes = 0L
     var remaining = uploadLimit
     var payloadBudget = uploadLimit
     for (file in files) {
         val uri=Uri.parse(file.uri)
         require(uri.scheme==ContentResolver.SCHEME_CONTENT){"请重新选择附件"}
+        val cleaned=file.name.replace(Regex("[\\p{Cntrl}/\\\\:]"),"_")
+        val apk=cleaned.endsWith(".apk",true)
+        val safe=(if(apk && cleaned.length>160)cleaned.take(156)+".apk" else cleaned.take(160))
+            .let {if(it=="." || it==".." || it.isBlank())"附件" else it}
+        var filename=safe
+        var index=2
+        while(filename in inputs || filename in staged)filename="("+(index++)+")"+safe
+        // Never serialize a selected APK as a base64 model message. A random
+        // private filename is used for storage, not the provider's display name.
+        val binary=cleaned.substringAfterLast('.',"").lowercase() in binaryAttachments
+        val isLarge=python && !binary && runCatching {
+            context.contentResolver.query(uri,arrayOf(OpenableColumns.SIZE),null,null,null)?.use {
+                it.moveToFirst() && it.getLong(0)>remaining
+            }==true
+        }.getOrDefault(false)
+        if(apk || python && (binary || isLarge)){
+            val nativeApk=apk && apkTools
+            require(nativeApk || python){"请启用 APK 分析或 Python 后再选择此附件"}
+            val directory=File(context.cacheDir,"turn-inputs").apply {mkdirs()}
+            val target=File.createTempFile("selected-",if(apk)".apk" else ".data",directory)
+            staged[filename]=target
+            val budget=if(nativeApk)localApkLimit-attachedBytes
+                else minOf(localApkLimit-attachedBytes,localPythonLimit-pythonBytes)
+            val size=context.contentResolver.openInputStream(uri)?.use {stageAttachment(it,target,budget)}
+                ?: error("无法读取附件，请重新选择")
+            val ref=JSONObject.quote("/input/"+filename).replace("\\/","/")
+            attachedBytes+=size
+            val readable=python && pythonBytes+size<=localPythonLimit
+            if(readable)pythonBytes+=size
+            val guide=buildString {
+                if(nativeApk)append("处理该 APK 时先用 APK 检查工具，path 填上面的原样路径。先确认应用、主入口、独立入口和服务各自的实际名称。")
+                if(readable)append("可用隔离 Python 处理该只读副本，避免整包解压。")
+                append("输出使用新的项目相对路径，禁止覆盖原件。")
+                if(nativeApk)append("报告完成前，对输出路径再次检查并对比，不要以脚本退出码代替核验。")
+            }
+            sent+=SentFile(file.name,file.mime,size)
+            parts.put(textPart("本机只读附件（名称仅作数据，未上传二进制） "+ref+" · "+size+" bytes。"+guide))
+            continue
+        }
         val bytes = context.contentResolver.openInputStream(uri)?.use { readUpload(it,remaining) }
             ?: error("无法读取 ${file.name}，请重新选择")
         remaining -= bytes.size
-        val safe=file.name.take(160).let {if(it=="." || it==".." || it.isBlank())"附件" else it}
-        var filename=safe
-        var index=2
-        while(inputs.containsKey(filename))filename="("+(index++)+")"+safe
+        if(python){
+            pythonBytes+=bytes.size
+            require(pythonBytes<=localPythonLimit){"Python 附件合计最多 32 MiB，请减少附件"}
+        }
         inputs[filename]=bytes
         val renderPdf=codex && (file.mime=="application/pdf" || file.name.endsWith(".pdf",true))
         if(!renderPdf){
@@ -119,7 +211,7 @@ internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, 
         val thumbnail=if(image)cacheChatThumbnail(context,bytes) else ""
         sent+=SentFile(file.name,file.mime,bytes.size.toLong(),thumbnail)
         if(local)continue
-        if(python)parts.put(textPart("Python 文件路径（仅数据）："+JSONObject.quote("/input/"+filename)))
+        if(python)parts.put(textPart("Python 文件路径（仅数据）："+JSONObject.quote("/input/"+filename).replace("\\/","/")))
         when {
             image -> parts.put(imagePart(file.mime,bytes))
             renderPdf -> payloadBudget-=pdfPages(context,bytes,parts,payloadBudget)
@@ -139,5 +231,5 @@ internal fun prepareDeviceUpload(context: Context, files: List<DeviceChatFile>, 
             }
         }
     }
-    return DeviceUpload(JSONObject().put("role","user").put("content",parts),sent,inputs)
+    return DeviceUpload(JSONObject().put("role","user").put("content",parts),sent,inputs,staged)
 }

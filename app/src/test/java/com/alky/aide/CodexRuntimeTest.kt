@@ -48,6 +48,20 @@ class CodexRuntimeTest {
         assertEquals(custom, config.readText())
     }
 
+    @Test fun newDownloadsResolveToTheSameGoalEngineAsFullAndPreserveLegacyPins() {
+        fun catalog(file:String)=JSONObject(File("src/main/assets",file).readText())
+        val r1=checkNotNull(CodexPack.read(catalog("codex-engines.json"),"arm64-v8a"))
+        val json=catalog("codex-goals.json")
+        val latest=checkNotNull(CodexPack.read(json,"arm64-v8a"))
+        assertTrue(r1.tag.endsWith("-r1") && latest.tag.endsWith("-r2"))
+        assertNotEquals(r1.archive.hash,latest.archive.hash)
+        assertEquals("https://github.com/ALKYH/AIDE/releases/download/v3.5.2/"+latest.archive.name,latest.urls.first())
+        assertEquals("https://gh-proxy.com/"+latest.urls.first(),latest.urls.last())
+        assertTrue(r1.urls.first().contains("/"+r1.tag+"/"))
+        json.put("release","../other")
+        assertThrows(IllegalArgumentException::class.java){CodexPack.read(json,"arm64-v8a")}
+    }
+
     @Test fun originSuccessSkipsMirror() {
         val requested = mutableListOf<String>()
         fetchCodexArchive(sources) { requested += it }

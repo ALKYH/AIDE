@@ -283,6 +283,26 @@ import android.content.Context.MODE_PRIVATE
     var returning by remember(ws){mutableStateOf(initialDraft)}
     LaunchedEffect(activeThread){if(returning?.thread!=activeThread)returning=null}
     var input by rememberSaveable { mutableStateOf(returning?.draft.orEmpty()) }
+    var resumeReference by rememberSaveable(ws.projectId){mutableStateOf(returning?.resumeReference.orEmpty())}
+    var resumeDraft by remember(ws){mutableStateOf<TurnRecovery?>(null)}
+    LaunchedEffect(resumeReference,activeThread){
+        val key=resumeReference
+        if(key.isEmpty()){resumeDraft=null;return@LaunchedEffect}
+        val thread=activeThread ?: "first"
+        if(resumeDraft?.reference==key && resumeDraft?.owner?.conversationId==thread)return@LaunchedEffect
+        resumeDraft=null
+        val restored=try{
+            TurnRecovery.reopen(applicationContext,ws.projectId,thread,key)
+        }catch(cancel:CancellationException){throw cancel}
+        catch(_:Exception){null}
+        if(key==resumeReference && thread==(activeThread ?: "first")){
+            resumeDraft=restored
+            if(restored==null)status=uiString(R.string.resume_changed)
+        }
+    }
+    LaunchedEffect(input.isBlank()){
+        if(input.isBlank() && resumeReference.isNotEmpty())resumeReference=""
+    }
     var chatPath by rememberSaveable {mutableStateOf(returning?.reference.orEmpty())}
     val monitored=remember(journal){journal?.let(::MonitoredFiles)}
     var members by remember(journal){mutableStateOf(emptyList<String>())}
@@ -339,6 +359,7 @@ import android.content.Context.MODE_PRIVATE
     var schemeGuide by pref(prefs,guideKey,"")
     val designBase=remember(schemeGuide){schemeGuide.takeIf {it.isNotEmpty() && it!=newSchemeGuide}
         ?.let {runCatching {ToolchainScheme.parse(it)}.getOrNull()}}
+    var activeProgress by remember(ws){mutableStateOf<TurnProgress?>(null)}
     var nativeGuidance by remember(ws){mutableStateOf<TurnGuidance?>(null)}
     var activeCodex by remember(ws){mutableStateOf<CodexAgent?>(null)}
     var phase by remember {mutableStateOf("")}
@@ -945,6 +966,19 @@ import android.content.Context.MODE_PRIVATE
         val workspaceTurn=fromWorkspace && folder==null && !(global && turnFiles.isNotEmpty())
         val selectedDirectory=if(workspaceTurn)deviceWorkDirectory(location) else ""
         val draftText=(flowTurn?.prompt ?: guideIntro ?: queued?.text ?: input).trim()
+        val restoring=flowTurn==null && guideIntro==null && !resumeGoal &&
+            (draftText.startsWith(uiString(R.string.resume_draft)) || queued==null && resumeReference.isNotEmpty())
+        val recovery=if(restoring)resumeDraft?.takeIf {
+            queued==null && it.reference==resumeReference && draftText.startsWith(it.draft.trim())
+        } else null
+        if(restoring && recovery==null){
+            status=uiString(R.string.resume_keep);return
+        }
+        val addition=if(recovery!=null)draftText.removePrefix(recovery.draft.trim()).trim() else ""
+        if(recovery!=null && (!recovery.valid(flowShelf,timeline.thread,dialogue) || chosenModel==offlineModel ||
+            schemeGuide.isNotEmpty() || fromWorkspace || record.selected)){
+            status=uiString(R.string.resume_changed);return
+        }
         val command=draftText.takeWhile {!it.isWhitespace()}
         if(!resumeGoal && (flowTurn!=null || queued!=null) && command in setOf("/goal","/compact")){
             status=uiString(R.string.wb_manual_goal);return
@@ -1066,7 +1100,7 @@ import android.content.Context.MODE_PRIVATE
             if(queued==null)input="" else queue.accepted(queued)
             return
         }
-        val skill=if(designing || resumeGoal || setGoal)null else agentContext.skill(request,chosenModel==offlineModel)
+        val skill=if(recovery!=null || designing || resumeGoal || setGoal)null else agentContext.skill(request,chosenModel==offlineModel)
         val deviceCommand=!setGoal && request.takeWhile {!it.isWhitespace()}=="/device"
         if(deviceCommand && (resumeGoal || queued!=null)){status=uiString(R.string.wb_phone_manual);return}
         val commandText=if(deviceCommand)request.removePrefix("/device").trim() else ""
@@ -1076,7 +1110,7 @@ import android.content.Context.MODE_PRIVATE
         }
         // User-directed phone tasks share the normal turn, cancellation and tool
         // card. Skip an extra planning request only for a direct delegation.
-        val phoneIntent=if(flowTurn?.route==true)null else if(deviceCommand)commandText else if(!hasAttachments && skill==null && customSkill==null &&
+        val phoneIntent=if(recovery!=null || flowTurn?.route==true)null else if(deviceCommand)commandText else if(!hasAttachments && skill==null && customSkill==null &&
             !designing && queued==null && !resumeGoal && !fromWorkspace && phoneTool in allowed &&
             mode==AgentMode.EXECUTE && !apkProject && !sandbox.ready && toolReview.permitted(phoneTool,phoneArgs(request))){
             directPhoneTask(request) ?: launcherApps.naturalPhoneTask(request,SkyDeviceService.inConversation(this))
@@ -1120,7 +1154,8 @@ import android.content.Context.MODE_PRIVATE
         }else null
         val question=skyTask ?: if(shortcut==previewFileTool)request else if(clarify) "请先澄清需求。"+topic else skill?.prompt ?: request
         val granted=agentContext.chatGrants(enabledTools,mode,skill,folder!=null,turnFiles.isNotEmpty(),
-            selectedDirectory.isEmpty() && !workspaceTurn && turnFiles.isEmpty(),turnDevices.isNotEmpty())
+            selectedDirectory.isEmpty() && !workspaceTurn && turnFiles.isEmpty(),turnDevices.isNotEmpty(),
+            selectedApk=turnDevices.any {it.name.endsWith(".apk",true)})
         val onlineChat=sky==null && operation==CodexOperation.Chat && chosenModel!=offlineModel && shortcut==null
         val knowledge=if(sky==null && chosenModel!=offlineModel && skill==null && !designing &&
             flowTurn?.route!=true && operation in setOf(CodexOperation.Chat,CodexOperation.Compact)) {
@@ -1183,7 +1218,9 @@ import android.content.Context.MODE_PRIVATE
                     val sources=if(journal==null)emptyMap() else withContext(Dispatchers.IO){
                         projectAttachments.associate {it.path to journal.text(it.path)}
                     }
-                    val message=if(selected.isEmpty())null else withContext(Dispatchers.IO){prepareDeviceUpload(applicationContext,selected,usesCodex,modelAtSend==offlineModel,pythonTool in turnTools)}
+                    val message=if(selected.isEmpty())null else readTurnUpload(applicationContext,selected,usesCodex,
+                        modelAtSend==offlineModel,pythonTool in turnTools,inspectApkTool in turnTools)
+                    try{
                     preparingFiles=false
                     val unchanged=if(queued!=null)queue.waiting.firstOrNull()===queued else
                         input==originalDraft && deviceFiles==selected && deviceFolder==folder && attachments==projectAttachments
@@ -1193,6 +1230,7 @@ import android.content.Context.MODE_PRIVATE
                         "read_file" in currentGrants() && selected.all {toolReview.permitted("read_file",JSONObject().put("path",it.name))})
                         send(resumeGoal,fromWorkspace,message,attachmentsReviewed=true,queued=queued,prepared=sources,location=location)
                     else status=uiString(R.string.wb_stale)
+                    }finally{message?.discardUnused()}
                 }catch(e:CancellationException){throw e}
                 catch(e:Exception){status=e.localizedMessage ?: uiString(R.string.wb_read_retry)}
                 finally{preparingFiles=false}
@@ -1267,7 +1305,18 @@ import android.content.Context.MODE_PRIVATE
         val newGoal=goalRun!=null && (goalRun.current.objective!=record.objective ||
             record.status==GoalStatus.Complete)
         if(newGoal)prefs.edit().remove("codex.binding."+localThread).apply()
-        val previous=if(!newGoal && usesCodex && sky==null && !designing)binding.load(scopeId,timeline.history(dialogue,historySize)) else ""
+        val engineScope=if(usesCodex && !hasAttachments && sky==null && !designing &&
+            goalRun==null && operation==CodexOperation.Chat)chatDigest(JSONArray(listOf(
+                "codex-recovery-1",scopeId,workspaceStamp(flowShelf),localThread,reviewRules,toolReview.access.name
+            )).toString()) else ""
+        val resumePoint=recovery?.let {prior->prior.saved.codex?.takeIf {
+            it.compatible(engineScope,prior.latest,prior.saved.files || hasAttachments)
+        }}
+        val previous=when{
+            recovery!=null->resumePoint?.thread.orEmpty()
+            !newGoal && usesCodex && sky==null && !designing->binding.load(scopeId,timeline.history(dialogue,historySize))
+            else->""
+        }
         if(operation==CodexOperation.Review && (!repository || "git_diff" !in turnTools || "read_file" !in turnTools)){
             status=uiString(R.string.wb_review);return
         }
@@ -1294,7 +1343,11 @@ import android.content.Context.MODE_PRIVATE
         receipt?.save(prefs,thread,offset)
         if(tab==0 && flowTurn==null && !fromWorkspace && !resumeGoal && queued==null)
             timeline.sendMotion.begin(offset,input)
-        history.put(msg("user",if(skill==null)question else guidance(question)));append("你 · "+(if(sky!=null)request else skill?.let {it.command+"  "+it.name} ?: question)+receipt?.suffix.orEmpty())
+        if(recovery!=null)history.put(msg("user",recovery.reminder()))
+        history.put(msg("user",if(skill==null)question else guidance(question)))
+        val displayed="你 · "+(if(sky!=null)request else skill?.let {it.command+"  "+it.name} ?: question)+receipt?.suffix.orEmpty()
+        append(displayed)
+        if(flowTurn==null && queued==null){resumeDraft=null;resumeReference=""}
         if(queued!=null)queue.accepted(queued)
         else if(flowTurn==null){
             if(!deviceCommand || guideIntro==null || input.trim()==commandText || input.trim().startsWith("/device"))input=""
@@ -1322,6 +1375,7 @@ import android.content.Context.MODE_PRIVATE
                 if(turnStage==TaskStage.Failed)uiString(R.string.wb_retry) else "")
             guidance?.close()
             if(nativeGuidance===guidance)nativeGuidance=null
+            activeProgress=null
             summaryStream?.let(timeline::finishSummary)
             sky?.stop()
             activeSky=null
@@ -1367,11 +1421,11 @@ import android.content.Context.MODE_PRIVATE
                 if(!ready || agentJob==null)TaskAlerts.finished(this@Home,feedback==ChatSignal.Failed)
             }
         }
-        val fileSession=FileToolSession(ws,deviceTurn,snapshots)
+        val fileSession=FileToolSession(ws,deviceTurn,snapshots,upload?.localFiles.orEmpty())
         val ownerTask=conversationOwner(ws.projectId,thread,turn,if(flowTurn!=null)FlowRuns.live else null)
         val job=scope.launch(ActiveExecution(ownerTask),start=CoroutineStart.LAZY) {
             TaskLedger.begin(applicationContext,ownerTask,TaskKind.Conversation,
-                if(usesCodex)"Codex" else if(remoteTurn)"Native" else "本地助手",coroutineContext.job,ownerTask.runId)
+                if(usesCodex)"Codex" else if(remoteTurn)"Native" else "本地助手",coroutineContext.job,recovery?.owner?.taskId ?: ownerTask.runId)
             var turnEngine:TurnEngine?=null
             fun preserveDraft(){
                 val draft=reveal ?: return
@@ -1427,21 +1481,43 @@ import android.content.Context.MODE_PRIVATE
                                 plan=it
                                 timeline.savePlan(turn,it)
                             }},onUsage={usage=it},projectKey=projectKey,skydive=sky!=null,
-                            interactions=flowTurn?.route!=true,goal=goalRun)
+                            interactions=flowTurn?.route!=true,goal=goalRun,checkpoint=resumePoint)
                     }
                 }
                 if(agent is CodexAgent)activeCodex=agent
                 turnEngine=agent
                 val actions=WorkspaceActions(ws,fileSession,skill?.command=="/hello",local,toolReview::policy,
                     flush=::flushEditor,changed={target,data->applyAssistantEdit(target,data);revision++})
+                val tracked=onlineChat && !designing && mode!=AgentMode.PLAN && !clarify &&
+                    flowTurn?.route!=true && directTask==null
+                val progress=if(!tracked)null else TurnProgress(
+                    recovery?.objective ?: goalRun?.current?.objective ?: request,turnTools,
+                    events={TaskLedger.files(applicationContext,turn)},currentPlan={plan},priorActions=recovery?.effects.orEmpty(),
+                    priorFacts=recovery?.changes.orEmpty().toSet(),
+                    outputVersions={TaskLedger.outputVersions(applicationContext,turn,it)},
+                    selectedApks=upload?.localFiles.orEmpty().keys.filter {it.endsWith(".apk",true)}
+                        .mapTo(linkedSetOf()){"/input/"+it})
+                recovery?.corrections?.forEach {progress?.redirect(it)}
+                if(addition.isNotEmpty())progress?.redirect(addition)
+                activeProgress=progress
+                val taskJournal=if(tracked && flowTurn==null && goalRun==null && skill==null && customSkill==null){
+                    val old=recovery?.saved
+                    val mark=TurnCheckpoint(workspaceStamp(flowShelf),offset,old?.origin ?: turn,old?.originStart ?: offset,
+                        old?.questionHash ?: chatDigest(displayed),hasAttachments || old?.files==true,
+                        sent=old?.sent ?: 0,ok=old?.ok ?: 0,failed=old?.failed ?: 0,last=old?.last.orEmpty(),
+                        effects=recovery?.effects.orEmpty().toList().takeLast(96),parent=recovery?.owner?.taskId.orEmpty(),
+                        notes=recovery?.notes(offset,addition).orEmpty(),codex=resumePoint)
+                    TurnJournal(applicationContext,ownerTask,mark,engineScope).also {it.start(recovery?.owner?.taskId)}
+                }else null
                 val runtime=TurnRuntime(applicationContext,ownerTask,timeline,agent,turnTools,projection,
-                    summaryStream,flowTurn?.route==true,sky!=null)
+                    summaryStream,flowTurn?.route==true,sky!=null,taskJournal)
                 var frame:String?=null
                 lateinit var marker:ReplyReveal
                 var publicationClosed=false
                 var flowCreated=false
                 val delegated=mutableSetOf<Pair<String,String>>()
-                val end=runtime.run(history,guidance,beforeRequest={changed->
+                val end=runtime.run(history,guidance,progress=progress,windowChars=exchangeBudget(window),
+                    continueVerification=goalRun==null,beforeRequest={changed->
                     sky?.checkLive()
                     knowledge?.checkCurrent(knowledgeStore)
                     if(changed){reveal=null;phase=""}
@@ -1567,11 +1643,17 @@ import android.content.Context.MODE_PRIVATE
                         val interaction = operation==CodexOperation.Chat && (name==createFlowTool && name in turnTools || onlineChat && !usesCodex && name in nativeChatTools ||
                             (agent is CodexAgent && name in setOf(askUserTool,codexPlanTool)))
                         val knowledgeCall=name in knowledge?.tools.orEmpty()
-                        if(!knowledgeCall && !interaction && (name !in turnTools || name !in modelTools(permittedTools(agentContext.available(currentGrants(),skill),mode,skill?.tools),mode))){
+                        val selectedApk=name==inspectApkTool &&
+                            apkAttachmentName(args.optString("path"))?.let {it in upload?.localFiles.orEmpty()}==true
+                        val grantsNow=currentGrants()
+                        val allowedNow=if(name==inspectApkTool && global)
+                            selectedApk && name in grantsNow && "read_file" in grantsNow
+                        else name in modelTools(permittedTools(agentContext.available(grantsNow,skill),mode,skill?.tools),mode)
+                        if(!knowledgeCall && !interaction && (name !in turnTools || !allowedNow)){
                             return@handle deny(uiString(R.string.wb_unavailable),true)
                         }
                         fun inScope(target:String)=deviceTurn?.allows(target) ?: exactProjectPath(target)
-                        if((name==inspectApkTool && args.optString("path").isNotEmpty() && !exactProjectPath(args.optString("path"))) ||
+                        if((name==inspectApkTool && args.optString("path").isNotEmpty() && !selectedApk && !exactProjectPath(args.optString("path"))) ||
                             ((name in setOf(previewFileTool,"read_file","read_lines","write_file","replace_at","git_diff") || name in WorkspaceAssets.tools) &&
                             !inScope(args.optString("path"))) || name=="transform_media" && !inScope(args.optString("output"))){
                             return@handle deny(if(global)uiString(R.string.wb_select_target) else uiString(R.string.wb_real_path))
@@ -1602,7 +1684,8 @@ import android.content.Context.MODE_PRIVATE
                                 check(guidance?.changed!=true && !controlling && thread==activeThread && pythonTool in currentGrants() &&
                                     name in currentGrants()){uiString(R.string.wb_stale_task)}
                                 check(!dirty || path!=file){uiString(R.string.wb_save)}
-                            },changed={file,data->if(data!=null)applyAssistantEdit(file,data);revision++}
+                            },changed={file,data->if(data!=null)applyAssistantEdit(file,data);revision++},
+                            staged=upload?.pythonFiles.orEmpty(),verifiedRead={progress?.verifiedRead(it)}
                         ){tool,params,detail->
                             requireApproval(tool in turnTools && tool in currentGrants() && reviewCall(tool,params,detail,projectTitle) &&
                                 tool in currentGrants() && toolReview.permitted(tool,params))
@@ -1793,7 +1876,7 @@ import android.content.Context.MODE_PRIVATE
                             name==readSkillTool && outcome.ok->uiString(R.string.wb_skill_read)+args.optString("name")
                             else->outcome.text
                         }
-                        val reply=outcome.replyFor(name,detail)
+                        val reply=outcome.replyFor(name,detail).copy(fact=fileSession.takeFact())
                         val payload=if(createdId!=null)uiString(R.string.wb_workflow_saved) else reply.payload
                         val methodHint=if(flowTurn==null && guidance?.changed!=true && manageSkillTool in turnTools)
                             knowledge?.afterExecution(name,outcome.ok) else null
@@ -1805,6 +1888,10 @@ import android.content.Context.MODE_PRIVATE
                             deferred=name=="gradle_build" && !ws.isRepository && outcome.ok,
                             endTurn=detached || directTask!=null)
                     }.also {liveCall=null}
+                }
+                if(end is TurnEnd.Incomplete){
+                    status=end.reason
+                    goalRun?.unverified(end.reason.take(280))
                 }
                 if(end is TurnEnd.Answer){
                     val finalAnswer=end.message
@@ -1838,6 +1925,7 @@ import android.content.Context.MODE_PRIVATE
                 }
             }
         }
+        upload?.claim(job)
         agentJob=job
         if(remoteTurn && flowTurn==null){
             if(!TurnService.begin(this@Home,turn,job,ws.projectId,thread,owner))status=uiString(R.string.wb_background)
@@ -1861,7 +1949,7 @@ import android.content.Context.MODE_PRIVATE
                 val targetId=id ?: if(device)null else switchWorkspaceMode(applicationContext,library,false)
                 val destination=WorkspaceDestination(targetId,device,tab,targetTab,
                     if(targetTab==3)settingsPage else "",ws.projectId,projectTitle,
-                    WorkspaceReturn(activeThread,input,chatPath,attachments,deviceFiles,deviceFolder,editorTab,previewMode))
+                    WorkspaceReturn(activeThread,input,chatPath,attachments,deviceFiles,deviceFolder,editorTab,previewMode,resumeReference))
                 changeWorkspace(destination){maySwitch() && !saving}
             }
         }
@@ -2027,8 +2115,10 @@ import android.content.Context.MODE_PRIVATE
         val old=activeThread ?: "first"
         if(id==old)return
         if(input.isNotBlank() || attachments.isNotEmpty() || deviceFiles.isNotEmpty() || deviceFolder!=null || chatPath.isNotBlank())
-            workflowDrafts[old]=WorkspaceReturn(old,input,chatPath,attachments,deviceFiles,deviceFolder,editorTab,previewMode)
+            workflowDrafts[old]=WorkspaceReturn(old,input,chatPath,attachments,deviceFiles,deviceFolder,editorTab,previewMode,resumeReference)
         val draft=workflowDrafts.remove(id)
+        resumeDraft=null
+        resumeReference=draft?.resumeReference.orEmpty()
         returning=draft
         dialogue=text;activeThread=id;plan=emptyList();usage=null
         input=draft?.draft.orEmpty();chatPath=draft?.reference.orEmpty()
@@ -2057,14 +2147,16 @@ import android.content.Context.MODE_PRIVATE
             val owner=timeline.thread
             for(file in turn.shared)check(reviewCall("read_file",JSONObject().put("path",file.name),
                 if(local)uiString(R.string.wb_local_attachment) else uiString(R.string.wb_share_attachment))){uiString(R.string.wb_attachment_denied)}
-            val data=withContext(Dispatchers.IO){prepareDeviceUpload(applicationContext,turn.shared,
-                engine==ModelEngine.Codex,local,pythonTool in currentGrants())}
+            val data=readTurnUpload(applicationContext,turn.shared,
+                engine==ModelEngine.Codex,local,pythonTool in currentGrants(),inspectApkTool in currentGrants())
+            try{
             check(owner==activeThread && modelAtShare==chosenModel && endpointAtShare==endpoint &&
                 engineAtShare==engineName && "read_file" in currentGrants() &&
                 turn.shared.all {toolReview.permitted("read_file",JSONObject().put("path",it.name))}){uiString(R.string.wb_stale_grant)}
             data
+            }catch(e:Throwable){data.close();throw e}
         }
-        send(flowTurn=turn,upload=shared,attachmentsReviewed=shared!=null)
+        try{send(flowTurn=turn,upload=shared,attachmentsReviewed=shared!=null)}finally{shared?.discardUnused()}
         checkNotNull(agentJob) {status.ifBlank {uiString(R.string.wb_start_card)}}
     })
     suspend fun dispatchFlow(id:String,prompt:String,route:Boolean,shared:List<DeviceChatFile>):String {
@@ -2094,11 +2186,14 @@ import android.content.Context.MODE_PRIVATE
         FlowChatGate.host=host
         onDispose {if(FlowChatGate.host===host)FlowChatGate.host=null}
     }
-    fun launchFlow(flow:SavedFlow,shared:List<DeviceChatFile>,text:String="") {
+    fun launchFlow(flow:SavedFlow,shared:List<DeviceChatFile>,text:String="",resume:Boolean=false,confirmed:ConfirmedStep?=null,restart:String?=null) {
         if(FlowRuns.live!=null || occupied())return
         scope.launch {
             try{
                 FlowDsl.validate(flow.spec)
+                if(shared.isNotEmpty() || text.isNotBlank())check(!flowShelf.store.contains("checkpoint."+flow.id)){
+                    uiString(R.string.resume_existing)
+                }
                 if(shared.isNotEmpty() || text.isNotBlank())check(
                     (flow.schedule.acceptsFiles(shared) || flow.schedule.acceptsText(text)) &&
                     flow.spec.steps.first().kind==FlowKind.Prompt &&
@@ -2112,7 +2207,8 @@ import android.content.Context.MODE_PRIVATE
                 }
                 try{
                     var first=true
-                    FlowRuns.execute(flowShelf,flow,false){node,prompt->
+                    FlowRuns.execute(flowShelf,flow,false,resume=resume,shared=shared.isNotEmpty() || text.isNotBlank(),
+                        confirmed=confirmed,restart=restart,recordConfirmation=::append){node,prompt->
                         val initial=first
                         first=false
                         if(initial && text.isNotBlank())withSharedText(applicationContext,text){files->
@@ -2125,7 +2221,7 @@ import android.content.Context.MODE_PRIVATE
             catch(e:Exception){status=e.localizedMessage ?: uiString(R.string.wb_flow_failed)}
         }
     }
-    fun startFlow(flow:SavedFlow)=launchFlow(flow,emptyList())
+    fun startFlow(flow:SavedFlow,restart:String?)=launchFlow(flow,emptyList(),restart=restart)
 
     // Incoming intents are only proposals. Never execute a prompt or upload
     // data merely because a third-party app launched this exported activity.
@@ -2407,6 +2503,7 @@ import android.content.Context.MODE_PRIVATE
                     try{
                         client.steer(draft.trim())
                         if(activeCodex===client){
+                            activeProgress?.redirect(draft.trim())
                             if(input==draft)input=""
                             append("工具 · 已补充 · "+draft.trim())
                         }
@@ -2597,7 +2694,11 @@ import android.content.Context.MODE_PRIVATE
             open={id->
                 if(flowShelf.store.contains("item.$id")){flowShelf.select(id);navigate(2)}
                 else status=uiString(R.string.wb_deleted)
-            },start=::startFlow),
+            },start={flow->
+                if(flowShelf.store.contains("checkpoint."+flow.id)){
+                    flowShelf.select(flow.id);navigate(2)
+                }else startFlow(flow,null)
+            }),
         viewScheme=if(apkProject || global)null else {id->
             val current=schemeCatalog(prefs.getString("scheme.catalog","[]").orEmpty()).find {it.id==id}
             if(current==null)status=uiString(R.string.wb_scheme_removed) else showScheme=current
@@ -2954,7 +3055,7 @@ import android.content.Context.MODE_PRIVATE
                     FlowPage(flowShelf,modelSession,chosenModel,activeThread ?: "first",!occupied() && !motion.locked && !chatBuilding,
                         phase.takeIf {activeThread==FlowRuns.live?.thread}.orEmpty(),
                         tasks={settingsPage=taskHistoryPage;navigate(3)},
-                        start=::startFlow,openChat={id->
+                        start=::startFlow,resume={flow,step->launchFlow(flow,emptyList(),resume=true,confirmed=step)},openChat={id->
                             activateFlow(id)
                             navigate(0)
                         },openModel={navigate(0)})
@@ -2962,7 +3063,19 @@ import android.content.Context.MODE_PRIVATE
                 3 -> CompositionLocalProvider(
                     LocalLanguageChangeAllowed provides (!dirty && !saving && maySwitch()),
                     LocalTaskNavigation provides TaskNavigation(
-                    !dirty && maySwitch(),{id->
+                    !dirty && maySwitch(),{restore->
+                        val id=restore.owner.conversationId
+                        if(!dirty && !saving && maySwitch() && !occupied() && workflowDrafts[id]==null &&
+                            (activeThread!=id || (input.isBlank() && attachments.isEmpty() && deviceFiles.isEmpty() && deviceFolder==null)) &&
+                            restore.valid(flowShelf,id,flowShelf.text(id))){
+                            activateFlow(id)
+                            queue.pause()
+                            resumeDraft=restore
+                            resumeReference=restore.reference
+                            input=restore.draft
+                            navigate(0)
+                        }else status=uiString(R.string.resume_busy)
+                    },{id->
                         if(id==activeThread || !busy && FlowRuns.live==null){
                             activateFlow(id)
                             navigate(0)

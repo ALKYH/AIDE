@@ -21,6 +21,15 @@ class AideApplication:Application(){
         if(!android.os.Process.isIsolated())ModelRetry.limit={
             ModelRetry.count(getSharedPreferences("studio",MODE_PRIVATE).getString(ModelRetry.key,null))
         }
+        if(!android.os.Process.isIsolated() && getProcessName()==packageName){
+            // A process death may leave local, non-replayable attachment copies.
+            val started=System.currentTimeMillis()
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                java.io.File(cacheDir,"turn-inputs").listFiles()?.filter {
+                    it.isFile && it.name.startsWith("selected-") && it.lastModified()<started
+                }?.forEach {it.delete()}
+            }
+        }
         AppLanguages.refresh(this)
     }
     override fun onConfigurationChanged(newConfig:Configuration){

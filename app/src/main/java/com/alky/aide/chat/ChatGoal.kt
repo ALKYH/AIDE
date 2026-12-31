@@ -131,6 +131,10 @@ internal class GoalRun(start:ChatGoal,private val changed:(ChatGoal)->Unit) {
             else->status
         }))
     }
+    @Synchronized fun unverified(why:String){
+        if(active || current.status==GoalStatus.Complete)
+            update(current.copy(status=GoalStatus.Paused,reason=why,nativeThread=""))
+    }
     @Synchronized fun pause(why:String=""){
         if(active)update(current.copy(status=GoalStatus.Paused,reason=why))
     }

@@ -24,6 +24,11 @@ internal class FlowBackground(
     private val library=KnowledgeStore.shared(app)
     private val binding=ChatBinding(prefs,thread)
     private val workspace=lazy {Workspace(app,shelf.project)}
+    // A scheduled invocation can be the project's first open. The workspace
+    // allocates the root and may seed the project type, both part of its scope.
+    suspend fun prepareWorkspace() {
+        withContext(Dispatchers.IO) { workspace.value }
+    }
     private fun status(run:FlowLive,text:String,waiting:Boolean=false) {
         TaskAlerts.schedule(app,shelf.project,thread,run.job,"第 "+run.sent+" 轮 · "+text,waiting)
     }
@@ -148,7 +153,11 @@ internal class FlowBackground(
             try {
                 val runtime=TurnRuntime(app,owner,timeline,agent,tools,projection,summary,route)
                 var frame:String?=null
-                val end=runtime.run(input,beforeRequest={
+                val progress=if(route || model.offline || mode==AgentMode.PLAN)null else
+                    TurnProgress(request,tools,events={TaskLedger.files(app,turn)},currentPlan={timeline.readPlan(turn)},
+                        outputVersions={TaskLedger.outputVersions(app,turn,it)})
+                val window=settings.getString(windowKey(model.address,model.model),"")?.toLongOrNull()
+                val end=runtime.run(input,progress=progress,windowChars=exchangeBudget(window),beforeRequest={
                     knowledge?.checkCurrent(library)
                     status(run,if(route)"判断分支" else "等待回复")
                     if(sandboxReady){
@@ -220,9 +229,11 @@ internal class FlowBackground(
                             if(result.status==ToolStatus.Denied)throw ToolDenied(result.text)
                             check(agent!=null && reviewed && isReadTool(name) && stillAllowed()){result.text}
                         }
-                        result.replyFor(name,if(name=="read_file" && result.ok)"已读取 "+result.text.length+" 字符" else result.text)
+                        if(name.mayChangeState())run.priorEffect=true
+                        result.replyFor(name,if(name=="read_file" && result.ok)"已读取 "+result.text.length+" 字符" else result.text).copy(fact=executor.takeFact())
                     }
                 }
+                if(end is TurnEnd.Incomplete)error(end.reason)
                 check(end is TurnEnd.Answer){"工作流未返回最终答复"}
                 check(end.stage()==TaskStage.Completed){end.message.optString("content","工作流未完成")}
                 val answer=end.message

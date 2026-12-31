@@ -32,6 +32,7 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
     val text=StringBuilder()
     val event=StringBuilder()
     var finished=false
+    var started=false
     var remaining=payloadLimit
     var truncated=false
     fun account(chunk:String,generated:Boolean=true):String {
@@ -50,12 +51,26 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
         if(payload.isEmpty())return
         if(payload=="[DONE]"){done=true;return}
         val json=JSONObject(payload)
-        check(!json.has("error")){"模型返回流错误"}
+        if(!json.isNull("error")){
+            val fault=json.optJSONObject("error")
+            // Some compatible servers send HTTP 200 followed by a typed rejection.
+            // This is still a model request. Never retry a started generation.
+            if(!started && !finished && fault!=null){
+                val kind=fault.optString("code").ifBlank {fault.optString("type")}
+                val status=ModelRetry.rejection(kind,fault.optInt("status",0))
+                if(ModelRetry.transient(status))throw ModelRetry.Status(status,null)
+                if(kind=="context_length_exceeded")throw ContextRejected()
+            }
+            error("模型返回流错误")
+        }
         usage.read(json)?.let {pulses?.observeCache(it);onUsage(it)}
         val choices=json.optJSONArray("choices") ?: return
         val choice=(0 until choices.length()).map {choices.getJSONObject(it)}.firstOrNull {it.optInt("index",0)==0} ?: return
         val delta=choice.optJSONObject("delta")
         if(delta!=null){
+            if(!started)started=delta.keys().asSequence().any {name->
+                name!="role" && !delta.isNull(name) && delta.optString(name).isNotEmpty()
+            }
             if(summary?.native(delta)==true){
                 onProgress()
                 val part=delta.opt("reasoning_summary") as? String ?: delta.opt("reasoning_content") as? String
@@ -66,10 +81,18 @@ internal fun readChatEvents(source:Reader,onText:(String)->Unit,onUsage:(Context
             val chunks=delta.optJSONArray("tool_calls")
             if(chunks!=null)for(i in 0 until chunks.length()){
                 val part=chunks.getJSONObject(i)
-                val slot=part.getInt("index")
+                val slot=if(part.isNull("index")){
+                    // A missing index is unambiguous only for a single call.
+                    require(chunks.length()==1 && (calls.isEmpty() || calls.keys==setOf(0))){"工具调用缺少序号"}
+                    0
+                }else part.getInt("index")
                 require(slot in 0..127){"工具调用序号无效"}
                 val call=calls.getOrPut(slot){Call()}
-                if(!part.isNull("id"))call.id=account(part.getString("id"),generated=false)
+                if(!part.isNull("id")){
+                    val id=account(part.getString("id"),generated=false)
+                    require(call.id.isEmpty() || id==call.id){"同一工具序号的调用 ID 发生变化"}
+                    call.id=id
+                }
                 part.optJSONObject("function")?.let {fn->
                     if(!fn.isNull("name"))call.name.append(account(fn.getString("name")))
                     if(!fn.isNull("arguments"))call.arguments.append(account(fn.getString("arguments")))

@@ -10,7 +10,7 @@ internal enum class AgentMode(val title: String) { EXECUTE("执行"), PLAN("计�
 internal fun toolExamples(tools:Set<String>)=buildList {
     if("replace_at" in tools)add("For a known unique source snippet use replace_at with both coordinates 0, verbatim before and the replacement after. If ambiguous, extend the snippet with surrounding lines.")
     if("build_apk" in tools)add("Broken preview: reproduce with build_apk, read the compiler error and relevant code, fix the cause and rebuild. The lightweight Java compiler needs explicit final on local variables captured by anonymous listeners. Finish ALL file creation before the final build. Any later write makes the artifact stale. Verify assets with read-only inspection, never create temporary validation files. Distinguish successful compilation from installation and actual device testing.")
-    if(inspectApkTool in tools)add("Review an owned APK: inspect_apk on the requested file (empty path for the current artifact). Summarize evidence and any gaps in sampled DEX and resources. Do not run the APK for static analysis.")
+    if(inspectApkTool in tools)add("For an owned APK use inspect_apk first, before scripts. Use the exact /input/ path for a selected APK, project-relative for a project file, empty for the current artifact. Check the actual application and launcher labels separately from services. For output files verify the resulting APK with the same tool before completion. Summarize evidence and any gaps in sampled DEX and resources. Do not run the APK for static analysis.")
     if("inspect_asset" in tools && "transform_media" in tools)add("For a document or thumbnail: use inspect_asset for input, then create a new output. Use the verified receipt for properties, inspect_asset again only for content or missing information. Never use read_file on binary assets.")
     if(termuxPackagesTool in tools)add("For requested Termux dependencies, check first, install only missing packages and verify readiness. Termux and built-in Bash have separate environments.")
 }.joinToString("\n")
@@ -22,47 +22,64 @@ internal fun modelTools(enabled:Set<String>,mode:AgentMode):Set<String> =
     when(mode){AgentMode.GOAL->enabled-phoneTool+"checkpoint_goal";AgentMode.PLAN->enabled-phoneTool;else->enabled}
 
 // Keep call IDs and role order intact when older tool output is shortened.
+private const val cutReceipt = "\n[较早的工具输出已截短，可按行重读]"
 internal fun compactToolOutput(history:JSONArray, budget:Int=96000){
-    var remaining=budget
+    var remaining=budget.coerceAtLeast(0)
     for(index in history.length()-1 downTo 0){
         val item=history.getJSONObject(index)
         if(item.optString("role")!="tool")continue
-        val text=item.optString("content")
+        val old=item.optString("content")
+        val text=old.removeSuffix(cutReceipt)
         val keep=minOf(text.length,remaining)
-        if(keep<text.length)item.put("content",text.take(keep)+"\n[较早的工具输出已截短，可按行重读]")
+        if(keep<text.length){
+            // The end often contains the exception, exit code or verification result.
+            val short=if(keep<256)text.take(keep) else text.take(keep*2/3)+"\n…\n"+text.takeLast(keep/3)
+            item.put("content",short+cutReceipt)
+        }
         remaining-=keep
     }
 }
 
-// Keep the original instructions and the current task. Evict only whole older
-// exchanges, never one half of a parallel batch. The on-device timeline is intact.
-internal fun trimToolExchanges(history:JSONArray,chars:Int=128_000){
-    var newest=-1
-    var oldest=-1
-    var keepFrom=-1
+// Preserve complete assistant/tool groups across inserted guidance and repairs.
+// The original task, latest group and latest user correction can never be split.
+internal fun trimToolExchanges(history:JSONArray,chars:Int=128_000,start:Int=0):Int{
     var size=0L
-    for(i in history.length()-1 downTo 0){
+    var newest=true
+    var removed=0
+    var latestCorrection=true
+    var i=history.length()-1
+    while(i>=start){
         val item=history.getJSONObject(i)
-        when(item.optString("role")){
-            "tool" -> size+=item.optString("content").length+80
-            "assistant" -> {
-                val calls=item.optJSONArray("tool_calls") ?: break
-                if(newest<0)newest=i
-                oldest=i
-                size+=item.optString("content","").length+100
-                for(j in 0 until calls.length()){
-                    size+=100+(calls.optJSONObject(j)?.optJSONObject("function")?.optString("arguments")?.length ?: 0)
-                }
-                if(size<=chars || i==newest)keepFrom=i
+        val role=item.optString("role")
+        if(role=="tool"){i--;continue}
+        val calls=item.optJSONArray("tool_calls")
+        if(role=="assistant" && calls!=null && calls.length()>0){
+            var end=i+1
+            var cost=item.optString("content","").length+100L
+            while(end<history.length() && history.getJSONObject(end).optString("role")=="tool"){
+                cost+=history.getJSONObject(end).optString("content").length+80
+                end++
             }
-            // The last sandbox frame is a user message, attached to the most recent tool.
-            "user" -> if(item.optJSONArray("content")==null || newest>=0)break
-            else -> break
+            for(j in 0 until calls.length())
+                cost+=100+(calls.optJSONObject(j)?.optJSONObject("function")?.optString("arguments")?.length ?: 0)
+            size+=cost
+            if(!newest && size>chars){
+                for(j in end-1 downTo i)history.remove(j)
+                removed+=calls.length()
+            }
+            newest=false
+        } else if(start>0 && item.optJSONArray("content")==null) {
+            size+=item.optString("content","").length+80
+            val keep=role=="user" && latestCorrection
+            if(role=="user")latestCorrection=false
+            if(size>chars && !keep && i<history.length()-1){
+                history.remove(i)
+                removed++
+            }
         }
+        i--
     }
-    if(oldest>=0 && keepFrom>oldest){
-        for(i in keepFrom-1 downTo oldest)history.remove(i)
-    }
+    return removed
 }
 
 internal fun permittedTools(enabled: Set<String>, mode: AgentMode, skill: Set<String>?): Set<String> {

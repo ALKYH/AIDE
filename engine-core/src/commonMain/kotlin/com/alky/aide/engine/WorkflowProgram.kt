@@ -100,49 +100,92 @@ private fun renderFlow(text: String, last: String, index: Int, round: Int, file:
     return result
 }
 
+/**
+ * A bounded path through an unchanged program. P is a finished prompt, Y/N a
+ * model decision, y/n a local decision. No model text belongs in the path.
+ * The host supplies the last prompt reply from the original conversation.
+ */
+data class FlowPosition(val path: String = "", val last: String = "") {
+    val sent get() = path.count { it in "PYN" }
+    init {
+        require(path.length <= flowMaxVisits && path.all { it in "PYNyn" })
+        require('P' in path || last.isEmpty())
+    }
+}
+
 suspend fun runFlow(
     spec: FlowSpec,
     send: suspend (FlowNode, String) -> String,
-    file:String="",
+    file: String = "",
+    event: suspend (FlowNode, String, String) -> Unit
+): String = runResumableFlow(spec, send, file, event = event)
+
+suspend fun runResumableFlow(
+    spec: FlowSpec,
+    send: suspend (FlowNode, String) -> String,
+    file: String = "",
+    position: FlowPosition = FlowPosition(),
+    save: suspend (FlowPosition, pending: FlowNode?) -> Unit = { _, _ -> },
     event: suspend (FlowNode, String, String) -> Unit
 ): String {
-    validateFlowSpec(spec,false)
-    var last = ""
-    var round = 0
+    validateFlowSpec(spec, false)
+    val path = StringBuilder(position.path)
+    var skipped = 0
+    var last = position.last
+    var round = position.sent
+    fun consume(choices: String): Char? {
+        if (skipped == position.path.length) return null
+        return position.path[skipped++].also { require(it in choices) { "断点与当前工作流不匹配" } }
+    }
+    suspend fun persist(step: Char) {
+        path.append(step)
+        save(FlowPosition(path.toString(), last), null)
+        currentCoroutineContext().ensureActive()
+    }
     suspend fun ask(node: FlowNode, index: Int): String {
         currentCoroutineContext().ensureActive()
         val rendered = renderFlow(node.prompt, last, index, ++round, file)
         val prompt = if (node.kind == FlowKind.Condition) {
             "根据当前对话判断以下条件是否成立，只回复 YES 或 NO，不调用工具。\n$rendered"
         } else rendered
-        val reply = send(node, prompt)
+        save(FlowPosition(path.toString(), last), node)
         currentCoroutineContext().ensureActive()
-        return reply
+        return send(node, prompt)
     }
 
     suspend fun execute(nodes: List<FlowNode>, index: Int, progress: String) {
         for (node in nodes) {
             currentCoroutineContext().ensureActive()
+            val old = path.length
             val summary = try {
                 when (node.kind) {
                     FlowKind.Prompt -> {
+                        if (consume("P") != null) continue
                         event(node, "running", progress + "等待回复")
                         last = ask(node, index)
+                        persist('P')
                         "已回复"
                     }
                     FlowKind.Condition -> {
-                        event(node, "running", progress + "正在判断")
-                        val yes = when (node.rule) {
-                            "contains" -> last.contains(node.match)
-                            "notContains" -> !last.contains(node.match)
-                            else -> when (ask(node, index).trim().uppercase()) {
-                                "YES", "是" -> true
-                                "NO", "否" -> false
-                                else -> error("未得到明确的 YES 或 NO，已停止分支判断")
+                        val model = node.rule == "model"
+                        val saved = consume(if (model) "YN" else "yn")
+                        val yes = if (saved != null) saved in "Yy" else {
+                            event(node, "running", progress + "正在判断")
+                            val decision = when (node.rule) {
+                                "contains" -> last.contains(node.match)
+                                "notContains" -> !last.contains(node.match)
+                                else -> when (ask(node, index).trim().uppercase()) {
+                                    "YES", "是" -> true
+                                    "NO", "否" -> false
+                                    else -> error("未得到明确的 YES 或 NO，已停止分支判断")
+                                }
                             }
+                            val code = if (decision) 'Y' else 'N'
+                            persist(if (model) code else code.lowercaseChar())
+                            decision
                         }
                         val route = if (yes) "条件成立" else "条件不成立"
-                        event(node, "running", progress + route)
+                        if (saved == null) event(node, "running", progress + route)
                         execute(if (yes) node.yes else node.no, index, progress)
                         route
                     }
@@ -150,7 +193,7 @@ suspend fun runFlow(
                         for (i in 1..node.repeat) {
                             currentCoroutineContext().ensureActive()
                             val loop = "${progress}循环 $i/${node.repeat}"
-                            event(node, "running", loop)
+                            if (skipped == position.path.length) event(node, "running", loop)
                             execute(node.yes, i, "$loop · ")
                         }
                         "共 ${node.repeat} 轮"
@@ -164,9 +207,10 @@ suspend fun runFlow(
                 throw error
             }
             currentCoroutineContext().ensureActive()
-            event(node, "success", progress + summary)
+            if (path.length != old) event(node, "success", progress + summary)
         }
     }
     execute(spec.steps, 1, "")
+    require(skipped == position.path.length) { "断点已超出工作流范围" }
     return last
 }

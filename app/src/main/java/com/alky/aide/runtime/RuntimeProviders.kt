@@ -14,7 +14,7 @@ private fun missing(detail:String)=RuntimeStatus(RuntimeHealth.NotInstalled,deta
 private fun unsupported(detail:String)=RuntimeStatus(RuntimeHealth.Unsupported,detail)
 private val downloadable=setOf(RuntimeOperation.Install,RuntimeOperation.Import,RuntimeOperation.Remove)
 
-private object CodexProvider:RuntimeProvider(RuntimeKind.CODEX,downloadable) {
+private object CodexProvider:RuntimeProvider(RuntimeKind.CODEX,downloadable+RuntimeOperation.Update) {
     override suspend fun inspect(app:Context,project:String):RuntimeStatus {
         if(codexPackaged(app))return ready(uiString(R.string.pref_built_in_engine))
         // The actual load always verifies the signed catalog. Inventory never downloads a pack.
@@ -34,7 +34,7 @@ private object CodexProvider:RuntimeProvider(RuntimeKind.CODEX,downloadable) {
             }
             RuntimeOperation.Import->CodexRuntime.importArchive(app,checkNotNull(source))
             RuntimeOperation.Install->CodexRuntime.prepare(app).await()
-            else->error(uiString(R.string.pref_use_the_catalog_for_this_version))
+            RuntimeOperation.Update->CodexRuntime.update(app)
         }
         return RuntimeResult(uiString(R.string.pref_engine_ready))
     }

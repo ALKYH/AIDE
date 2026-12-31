@@ -113,7 +113,7 @@ private val categories=listOf(
                 val packs=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val current=CodexRuntime.downloadPack(context)
                     val manual=CodexRuntime.offlinePack(context)
-                    Triple(current,manual,listOfNotNull(current,manual).any {CodexRuntime.installed(context,it)})
+                    Triple(current,manual,CodexRuntime.catalogs(context).any {CodexRuntime.installed(context,it)})
                 }
                 download=packs.first
                 offline=packs.second
@@ -152,6 +152,11 @@ private val categories=listOf(
                 val source=if(local)offline ?: pack else pack
                 if(state?.health!=RuntimeHealth.Ready)SettingsAction(uiString(if(local)R.string.aide_deploy else R.string.pref_download_engine),
                     source.tag+" · "+runtimeSize(source.archive.size),canChange){perform(RuntimeOperation.Install)}
+                else if(pack.release!=null && state.detail!=pack.tag)
+                    SettingsAction(uiString(R.string.pref_update),
+                        uiString(R.string.pref_native_goals_mib,pack.tag,pack.archive.size/1048576),canChange){
+                        perform(RuntimeOperation.Update)
+                    }
             }
             offline?.let {pack->SettingsAction(uiString(R.string.pref_import_offline_engine),pack.archive.name,canChange){
                 runCatching {picker.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))}

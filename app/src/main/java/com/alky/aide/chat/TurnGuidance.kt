@@ -19,7 +19,8 @@ internal class TurnGuidance {
         return true
     }
 
-    fun applyTo(history:JSONArray){
+    fun applyTo(history:JSONArray,update:(String)->Unit={}){
+        pending.forEach(update)
         for(text in pending)history.put(msg("user","本轮补充要求（优先于之前冲突的要求）：\n"+text))
         pending.clear()
     }

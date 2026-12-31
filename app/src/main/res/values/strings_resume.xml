@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="resume_changed">The conversation, workspace, or workflow changed. Check the original run.</string>
+    <string name="resume_cannot_save">Cannot save checkpoint. Execution paused.</string>
+    <string name="resume_steps">Continue · %1$d steps saved</string>
+    <string name="resume_action">Resume</string>
+    <string name="resume_restart">Start over</string>
+    <string name="resume_discard">This clears the checkpoint and repeats every step. Earlier changes will remain.</string>
+    <string name="resume_pending">One step has no receipt. Check the conversation first. Resuming will retry that step and may repeat a change.</string>
+    <string name="resume_confirm">Keep saved decisions and loop progress. The next step uses current tool permissions.</string>
+    <string name="resume_draft">Continue from the checkpoint. Verify existing results first, then finish the remaining steps.</string>
+    <string name="resume_note">Review the draft in the original conversation before sending. Current model and permission settings apply.</string>
+    <string name="resume_uncertain">%1$s has no receipt. Check whether the action took effect.</string>
+    <string name="resume_files">Select required attachments again.</string>
+    <string name="resume_busy">Finish the current task or clear the existing draft first.</string>
+    <string name="resume_stats">%1$d model requests · %2$d tools succeeded · %3$d unsuccessful</string>
+    <string name="resume_prepare">Restore draft</string>
+    <string name="resume_update">Follow-up</string>
+    <string name="resume_condition">Enter YES or NO</string>
+    <string name="resume_result">Verified result</string>
+    <string name="resume_retry_instead">Retry this step instead</string>
+    <string name="resume_record">Already done · Enter result</string>
+    <string name="resume_accept">Save and continue</string>
+    <string name="resume_retry_step">Retry step</string>
+    <string name="resume_keep">Add instructions at the end of the restored draft and send it directly. Clear the draft to exit recovery.</string>
+    <string name="resume_existing">This workflow has a checkpoint. Resume or restart it on the Workflows page.</string>
+    <string name="resume_shared_input">The original share is no longer available. Verify and enter the result of this step, or restart.</string>
+    <string name="resume_plan">Pending plan item · %1$s</string>
+</resources>

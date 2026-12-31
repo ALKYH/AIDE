@@ -3,6 +3,9 @@ package com.alky.aide
 import org.json.JSONObject
 
 internal class CodexRpcFailure(val code:Int,message:String):IllegalStateException(message){
+    val missingThread get()=code in setOf(-32600,-32602,-32001) &&
+        listOf("no rollout found","thread not found","could not find thread","unknown thread id")
+            .any {message.orEmpty().contains(it,ignoreCase=true)}
     val goalUnsupported get()=code == -32601 || message?.contains("goals feature is disabled",true)==true
 }
 

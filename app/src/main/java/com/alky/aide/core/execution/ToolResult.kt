@@ -52,6 +52,7 @@ internal data class ToolReply(
     val flowId:String?=null,
     val deferred:Boolean=false,
     val endTurn:Boolean=false,
+    val fact:ArtifactFact?=null,
     val frame:SkyReceipt?=null
 ) {
     fun message(id:String,protocol:AgentProtocol):JSONObject {

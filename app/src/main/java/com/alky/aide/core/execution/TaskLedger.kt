@@ -35,8 +35,21 @@ internal object TaskLedger {
         }
     }
     suspend fun history(context:Context,project:String,query:String="")=withContext(worker){store(context).records(project,query=query.trim().take(512))}
+    suspend fun historyItem(context:Context,project:String,task:String)=withContext(worker){
+        store(context).records(project,task=task).singleOrNull()
+    }
+    suspend fun earlierTurns(context:Context,id:String)=withContext(worker){store(context).earlierTurns(id)}
+    suspend fun earlierPaths(context:Context,id:String)=withContext(worker){store(context).earlierPaths(id)}
     suspend fun turnDuration(context:Context,id:String)=withContext(worker){store(context).turnDuration(id)}
+    suspend fun bookmark(context:Context,id:String)=withContext(worker){store(context).bookmark(id)}
+    suspend fun effects(context:Context,id:String)=withContext(worker){store(context).effects(id)}
+    suspend fun saveBookmark(context:Context,id:String,value:TurnCheckpoint,previous:String?,effect:String?)=withContext(worker){
+        store(context).saveBookmark(id,value,previous,effect)
+    }
     suspend fun log(context:Context,id:String)=withContext(worker){store(context).log(id)}
+    suspend fun outputVersions(context:Context,id:String,paths:List<String>)=withContext(worker){
+        store(context).outputVersions(id,paths)
+    }
     suspend fun files(context:Context,id:String)=withContext(worker){store(context).files(id)}
     @Synchronized fun begin(context:Context,owner:ExecutionContext,kind:TaskKind,name:String,job:Job,parent:String=""){
         store(context)

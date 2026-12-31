@@ -35,17 +35,19 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class FlowSheet { Library, Create, Rename, Delete, Bind, Unbind, Schedule, Launchers, Dsl, Generate, Import }
+private enum class FlowSheet { Library, Create, Rename, Delete, Bind, Unbind, Schedule, Launchers, Dsl, Generate, Import, Resume, Restart }
 
 @Composable internal fun FlowPage(
     shelf:FlowShelf,session:ModelSession,model:String,thread:String,ready:Boolean,phase:String,tasks:()->Unit,
-    start:(SavedFlow)->Unit,openChat:(String)->Unit,openModel:()->Unit
+    start:(SavedFlow,String?)->Unit,resume:(SavedFlow,ConfirmedStep?)->Unit,openChat:(String)->Unit,openModel:()->Unit
 ) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
     val selected by pref(shelf.store,"selected","")
     val raw by pref(shelf.store,"item.$selected","")
     val receipt by pref(shelf.store,"report.$selected","")
+    val bookmark by pref(shelf.store,"checkpoint.$selected","")
+    val saved=remember(bookmark){FlowBookmark.parse(bookmark)}
     val flow=remember(selected,raw,receipt){if(selected.isBlank())null else shelf.get(selected)}
     LaunchedEffect(shelf){shelf.initialize()}
     val live=FlowRuns.live
@@ -152,9 +154,16 @@ private enum class FlowSheet { Library, Create, Rename, Delete, Bind, Unbind, Sc
             val steps=flow.spec.steps
             val valid=remember(flow.spec){runCatching {FlowDsl.validate(flow.spec)}.exceptionOrNull()?.message}
             FlowOverview(flow,run,model,phase,flow.thread==thread,ready && live==null && !pending,
-                play={if(valid==null){error="";start(flow)}else error=workError(valid)},
+                play={if(valid==null){error="";if(bookmark.isNotBlank())sheet=FlowSheet.Restart else start(flow,null)}else error=workError(valid)},
                 schedule={if(run==null && !pending)sheet=FlowSheet.Schedule},
                 chat=viewChat,generate={sheet=FlowSheet.Generate})
+            PanelExpansion(saved!=null && run==null){
+                if(saved!=null)WorkbenchButton({sheet=FlowSheet.Resume},Modifier.fillMaxWidth().padding(top=8.dp),
+                    enabled=ready && live==null && !pending,emphasis=WorkbenchEmphasis.Secondary){
+                    Glyph("history",17)
+                    Text(uiString(R.string.resume_steps,saved.path.length))
+                }
+            }
             PanelExpansion(error.isNotBlank()){
                 Text(error,Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=9.dp),style=workspaceBody(),color=MaterialTheme.colorScheme.error)
             }
@@ -242,6 +251,53 @@ private enum class FlowSheet { Library, Create, Rename, Delete, Bind, Unbind, Sc
     DialogRequest(sheet){request->
         val close={sheet=null}
         when(request){
+            FlowSheet.Resume,FlowSheet.Restart -> if(flow!=null){
+                val continuing=request==FlowSheet.Resume
+                val unresolved=continuing && saved?.pending?.isNotBlank()==true
+                val missingInput=unresolved && saved?.needsShare==true
+                var manual by remember(flow.id,request,bookmark){mutableStateOf(missingInput)}
+                var response by remember(flow.id,request,bookmark){mutableStateOf("")}
+                val title=uiString(if(continuing)R.string.resume_action else R.string.resume_restart)
+                val node=if(unresolved)remember(flow.spec,saved){
+                    fun find(steps:List<FlowNode>):FlowNode?=steps.firstNotNullOfOrNull {
+                        if(it.id==saved?.pending)it else find(it.yes) ?: find(it.no)
+                    }
+                    find(flow.spec.steps)
+                }else null
+                val condition=node?.kind==FlowKind.Condition
+                WorkspaceDialog(close,title,text={
+                    Column {
+                        Text(uiString(when{
+                            !continuing -> R.string.resume_discard
+                            missingInput -> R.string.resume_shared_input
+                            unresolved -> R.string.resume_pending
+                            else -> R.string.resume_confirm
+                        }),style=workspaceBody())
+                        if(node!=null){
+                            Text(node.title.ifBlank {node.prompt}.take(128),Modifier.padding(vertical=8.dp),
+                                style=workspaceBody(),color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(!missingInput)WorkbenchButton({manual=!manual},Modifier.fillMaxWidth()){
+                                Text(uiString(if(manual)R.string.resume_retry_instead else R.string.resume_record))
+                            }
+                            PanelExpansion(manual){
+                                AideInput(response,{if(it.length<=8192)response=it},
+                                    label=uiString(if(condition)R.string.resume_condition else R.string.resume_result))
+                            }
+                        }
+                    }
+                },confirmButton={WorkbenchButton({
+                    val handoff=if(manual)ConfirmedStep(checkNotNull(saved),response.trim()) else null
+                    close()
+                    if(continuing)resume(flow,handoff) else start(flow,bookmark)
+                },enabled=ready && live==null && !pending && (!manual || (response.isNotBlank() &&
+                    (!condition || response.trim().uppercase() in setOf("YES","NO","是","否"))))){
+                    Text(when{
+                        manual -> uiString(R.string.resume_accept)
+                        unresolved -> uiString(R.string.resume_retry_step)
+                        else -> title
+                    })
+                }}, dismissButton={WorkbenchButton(close){Text(uiString(R.string.work_cancel))}})
+            }
             FlowSheet.Library -> WorkspaceDialog(close,uiString(R.string.work_my_workflows),text={
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
                     for(id in shelf.ids()){

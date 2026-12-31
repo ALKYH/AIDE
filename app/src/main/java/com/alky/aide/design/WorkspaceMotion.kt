@@ -13,7 +13,8 @@ internal val LocalWorkspaceMotion=staticCompositionLocalOf<WorkspaceMotion?> {nu
 
 internal data class WorkspaceReturn(
     val thread:String?,val draft:String,val reference:String,val files:List<ChatAttachment>,
-    val documents:List<DeviceChatFile>,val folder:DeviceChatFolder?,val section:String,val preview:String
+    val documents:List<DeviceChatFile>,val folder:DeviceChatFolder?,val section:String,val preview:String,
+    val resumeReference:String=""
 )
 
 internal data class WorkspaceDestination(

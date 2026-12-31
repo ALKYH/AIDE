@@ -1,6 +1,5 @@
 package com.alky.aide
 
-import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
@@ -12,7 +11,7 @@ import org.junit.Test
 /** Run with a disposable emulator and the v3 component (-e livePython yes). */
 class PythonLiveFilesTest {
     private fun project(block: suspend (Workspace, AgentPython) -> Unit) = runBlocking {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("livePython") == "yes" && Build.HARDWARE=="ranchu")
+        assumeTrue(InstrumentationRegistry.getArguments().getString("livePython") == "yes" && disposableAgentDevice())
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals(CPython.version, CPython.installedVersion(app))
         val id = UUID.randomUUID().toString()
@@ -34,6 +33,23 @@ class PythonLiveFilesTest {
             app.deleteSharedPreferences(projectPrefs(id))
             store.edit().remove("root.$id").remove("mode.$id").remove("opened.$id").commit()
         }
+    }
+
+    @Test fun onlySuccessfulAuthorizedReadsProveEarlierOutputs()=project {ws,engine->
+        ws.write("step.txt","17")
+        val progress=TurnProgress("另存为 step.txt",setOf(pythonTool),priorFacts=setOf("step.txt"))
+        val read="from pathlib import Path\nx=Path('step.txt').read_text()"
+        val files=PythonWorkspace(ws,verifiedRead=progress::verifiedRead){_,_,_->true}
+        files.run(engine,"print('step.txt')")
+        assertNotNull(progress.missing())
+        val denied=PythonWorkspace(ws,verifiedRead=progress::verifiedRead){op,_,_->op!="read_file"}
+        assertTrue(runCatching {denied.run(engine,read)}.isFailure)
+        assertNotNull(progress.missing())
+        assertTrue(runCatching {files.run(engine,read+"\nraise ValueError()")}.isFailure)
+        assertNotNull(progress.missing())
+        files.run(engine,read+"\nPath('final.txt').write_text(str(int(x)+1))")
+        assertEquals("18",ws.readSource("final.txt"))
+        assertNull(progress.missing())
     }
 
     @Test fun dynamicFilesStreamOverTheIsolatedSocket()=project {ws,engine->

@@ -58,6 +58,75 @@ class CodexConversationTest {
         assertEquals(4000L,log.last().last.capacity)
     }
 
+    @Test fun interruptedTurnResumesOneOriginalThreadWithANewTurn(){
+        val point=CodexCheckpoint("scope","t","prior")
+        assertTrue(point.compatible("scope",true,false))
+        assertFalse(point.compatible("changed",true,false))
+        assertFalse(point.compatible("scope",false,false))
+        assertFalse(point.compatible("scope",true,true))
+        val stored=TurnCheckpoint("s",0,"owner",0,"q",false,codex=point)
+        assertEquals(stored,TurnCheckpoint.decode(stored.encode()))
+        val ids=mutableListOf<Pair<String,String>>()
+        val session=CodexSession("t",true,checkpoint=point,onTurnOpened={a,b->ids+=a to b})
+        val sent=run(ready+opened+done,session).second
+        assertEquals(listOf("t" to "r"),ids)
+        assertEquals(1,sent.count {it.optString("method")=="turn/start"})
+        assertTrue(sent[2].getJSONObject("params").getBoolean("excludeTurns"))
+        assertFalse(sent[2].getJSONObject("params").has("dynamicTools"))
+        assertThrows(IllegalStateException::class.java){
+            run(ready+opened+done,session.copy(previous="wrong",checkpoint=point.copy(thread="wrong")))
+        }
+    }
+
+    @Test fun missingRolloutFallsBackOnlyBeforeStartingATurn(){
+        val session=CodexSession("t",true,checkpoint=CodexCheckpoint("scope","t","prior"))
+        val absent="""{"id":2,"error":{"code":-32600,"message":"no rollout found for thread id t"}}"""
+        val lines=listOf(ready[0],absent,ready[1].replace("id\":2","id\":3"),
+            opened.replace("id\":3","id\":4"),done)
+        val sent=run(lines,session).second
+        assertEquals(listOf("initialize","initialized","thread/resume","thread/start","turn/start"),
+            sent.map {it.optString("method")})
+        val params=sent[3].getJSONObject("params")
+        assertFalse(params.has("threadId") || params.has("excludeTurns"))
+        assertTrue(params.has("dynamicTools"))
+        assertThrows(CodexRpcFailure::class.java){
+            run(listOf(ready[0],absent.replace("no rollout found","model provider mismatch")),session)
+        }
+        assertThrows(CodexRpcFailure::class.java){
+            run(ready+absent.replace("id\":2","id\":3"),session)
+        }
+    }
+
+    @Test fun verificationTurnRejectsOldCallbacksAndCannotReplayToolIds(){
+        fun call(id:Int,turn:String,call:String)=
+            """{"id":$id,"method":"item/tool/call","params":{"threadId":"t","turnId":"$turn","callId":"$call","tool":"read_file","arguments":{"path":"a.txt"}}}"""
+        val script=ready+opened+call(41,"r","read-one")+done+
+            """{"id":4,"result":{"turn":{"id":"verify"}}}"""+
+            call(42,"r","stale")+call(43,"verify","read-one")+call(44,"verify","fresh")+
+            """{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"verify","status":"completed"}}}"""
+        val writer=StringWriter()
+        val rpc=CodexRpc(script.joinToString("\n").reader().buffered(),writer.buffered(),"/work","m")
+        val ids=mutableListOf<String>()
+        rpc.session=CodexSession(persistent=true,effort="high",onTurnOpened={_,id->ids+=id})
+        val transcript=JSONArray().put(msg("user","work"))
+        val tools=setOf("read_file")
+        fun answer(call:String){
+            val step=rpc.step(transcript,tools){}
+            assertEquals(call,step.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+            transcript.put(step).put(msg("tool","ok").put("tool_call_id",call).put("aideToolSucceeded",true))
+            rpc.step(transcript,tools){}
+        }
+        answer("read-one")
+        transcript.put(msg("user","[AIDE 验收] 重新读取输出"))
+        answer("fresh")
+        assertEquals(listOf("r","verify"),ids)
+        val frames=writer.toString().lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
+        assertEquals(1,frames.count {it.optString("method")=="thread/start"})
+        assertEquals(2,frames.count {it.optString("method")=="turn/start" && it.getJSONObject("params").optString("effort")=="high"})
+        assertEquals(listOf(42,43),frames.filter {it.has("error")}.map {it.getInt("id")})
+        assertEquals(listOf(41,44),frames.filter {it.has("result")}.map {it.getInt("id")})
+    }
+
     @Test fun resumeAndTurnOptions() {
         val (_,sent)=run(ready+opened+done,CodexSession("stored",true,effort="low"))
         assertEquals("thread/resume",sent[2].getString("method"))

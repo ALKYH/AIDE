@@ -72,6 +72,16 @@ class KnowledgeTurnTest {
         }
     }
 
+    @Test fun localScopeKeepsSkillsReadableWithoutChangingGlobalState(){
+        for(request in listOf("请汇总，只在这个工作区操作。","仅在当前工程和临时目录写入","只能使用沙箱",
+            "Only work in the current project.", "Workspace-only changes")){
+            val turn=state.turn(request)
+            assertEquals(request,setOf(readSkillTool),turn.tools)
+            assertNull(turn.afterExecution("write_file",true))
+        }
+        assertEquals(knowledgeTools,state.turn("请记住每周要汇总项目变更").tools)
+    }
+
     @Test fun toolsAndCatalogRespectPlanAndDisabledEntries(){
         val turn=state.turn("整理周报",false)
         assertEquals(setOf(readSkillTool),turn.tools)

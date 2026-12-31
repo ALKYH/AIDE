@@ -6,14 +6,17 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** One instance for one turn. Foreground and scheduled calls share version checks and receipts. */
 internal class FileToolSession(
-    private val ws:Workspace,private val device:DeviceTurn?,private val snapshots:TurnSnapshots
+    private val ws:Workspace,private val device:DeviceTurn?,private val snapshots:TurnSnapshots,
+    private val selected:Map<String,java.io.File> = emptyMap()
 ){
+    private var fact:ArtifactFact?=null
+    fun takeFact():ArtifactFact?=fact.also {fact=null}
     private val seen=ConcurrentHashMap<String,String>()
     // Both modes enter here only after argument-level approval and workspace checks.
     suspend fun runApproved(name:String,args:JSONObject,author:DeviceAuthor,local:Boolean,policy:()->ToolReviewPolicy):String=when(name){
         "terminal_command" -> ws.runShellTool(args)
         "read_test_results" -> ws.preferences.getString("repoTestResult","该项目尚无测试结果").orEmpty()
-        inspectApkTool -> runInterruptible(Dispatchers.IO){ws.inspectApk(args)}
+        inspectApkTool -> runInterruptible(Dispatchers.IO){ws.inspectApk(args,selected){fact=it}}
         "search_source" -> {
             val query=args.getString("query")
             val review=policy()

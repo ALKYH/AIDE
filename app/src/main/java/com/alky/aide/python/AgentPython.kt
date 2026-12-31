@@ -226,9 +226,11 @@ internal class AgentPython(context: Context, project: String) {
             currentCoroutineContext().ensureActive()
             check(diagnostic || pythonAllowed(settings)) { "Python 执行权限已关闭" }
             val reply = decodePythonResult(response)
-            val output = reply.getString("text").take(14000)
+            val output = reply.getString("text").let {
+                if(it.length<=14000)it else it.take(9000)+"\n…\n"+it.takeLast(4996)
+            }
             val error = reply.getString("error")
-            check(error.isEmpty()) { listOf(output, error.take(3000)).filter(String::isNotBlank).joinToString("\n") }
+            check(error.isEmpty()) { listOf(output.take(1900), error.takeLast(3000)).filter(String::isNotBlank).joinToString("\n") }
             if(mount!=null && project && bridge==null){
                 val entries=PythonFiles.validated(reply.getJSONArray("files"),PythonFiles.MAX_QUOTA)
                 val changes=linkedMapOf<String,ByteArray>()

@@ -24,7 +24,8 @@ internal class PythonFileBridge(
     private val changed: (String, String?) -> Unit,
     private val approve: suspend (String, JSONObject, String) -> Boolean,
     private val owner: CoroutineContext,
-    private val target: (String) -> String
+    private val target: (String) -> String,
+    private val staged:Map<String,java.io.File> = emptyMap()
 ) {
     private val before = linkedMapOf<String, ByteArray>()
     private val metadata = mutableMapOf<String, WorkEntry?>()
@@ -52,14 +53,20 @@ internal class PythonFileBridge(
     private fun attachment(op: Int, path: String): ByteArray {
         val name = path.removePrefix("/input").removePrefix("/")
         val bytes = inputs[name]
-        fun meta(data: ByteArray) = JSONArray().put(false).put(data.size).put(0)
+        val local=staged[name]
+        fun meta(size:Long) = JSONArray().put(false).put(size).put(0)
         return when (op) {
-            1 -> (bytes?.let(::meta)?.toString() ?: "null").toByteArray()
+            1 -> ((bytes?.size?.toLong() ?: local?.length())?.let(::meta)?.toString() ?: "null").toByteArray()
             2 -> {
                 require(name.isEmpty())
-                JSONObject().also { out -> inputs.forEach { (n,b) -> out.put(n,meta(b)) } }.toString().toByteArray()
+                JSONObject().also { out ->
+                    inputs.forEach { (n,b) -> out.put(n,meta(b.size.toLong())) }
+                    staged.forEach { (n,b) -> out.put(n,meta(b.length())) }
+                }.toString().toByteArray()
             }
-            3 -> requireNotNull(bytes)
+            3 -> bytes ?: checkNotNull(local).also {
+                require(it.length() in 1..localPythonLimit){"附件超出 Python 读取上限"}
+            }.readBytes()
             else -> error("附件仅提供临时副本")
         }
     }
@@ -186,8 +193,11 @@ internal class PythonFileBridge(
         }
     }
 
-    suspend fun publish(answer: String): String {
-        if (writes.isEmpty() && directories.isEmpty()) return answer
+    suspend fun publish(answer: String, verifiedRead:(String)->Unit={}): String {
+        if (writes.isEmpty() && directories.isEmpty()) {
+            before.keys.forEach(verifiedRead)
+            return answer
+        }
         prepareAliases()
         // The legacy channel reports file destinations without explicit mkdir events.
         // Include every missing project parent in review, publication and compensation.
@@ -269,6 +279,9 @@ internal class PythonFileBridge(
         }
         writes.keys.forEach { changed(it, text[it]) }
         directories.keys.forEach { changed(it, null) }
+        // Only publish reads once this execution and every checked write have
+        // succeeded. An attachment, listing, attempted open or printed path is not evidence.
+        for(path in before.keys)if(path !in writes)verifiedRead(path)
         return answer+"\n已写入 "+(writes.keys+directories.keys).joinToString("、")
     }
 }
